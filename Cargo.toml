@@ -7,3 +7,4 @@ edition = "2024"
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 tempfile = "3"
+xkbcommon = { version = "0.7", features = ["wayland"] }
