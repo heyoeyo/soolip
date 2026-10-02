@@ -26,6 +26,7 @@ use zwlr_layer_surface_v1::ZwlrLayerSurfaceV1;
 
 // Custom library imports
 mod imports;
+use imports::app_listing::AppList;
 use imports::pixel_buffer::PixelBuffer;
 use imports::text::TextBoxDrawer;
 
@@ -35,13 +36,17 @@ const FONT_BYTES: &[u8] = include_bytes!("resources/SourceCodePro-Regular.ttf");
 const FONT_SIZE: f32 = 24.0;
 
 // Text box geometry and colors (BGRA / BGR byte order to match Argb8888).
-const BOX_MARGIN: i32 = 20;
 const BOX_MARGIN_XY: (i32, i32) = (20, 0);
 const BOX_HEIGHT: i32 = 44;
-const BOX_PADDING: i32 = 0;
 const BOX_COLOR_BGRA: [u8; 4] = [0x22, 0x22, 0x22, 0xFF];
 const PLACEHOLDER_COLOR_BGR: [u8; 3] = [0x99, 0x99, 0x99];
 const PLACEHOLDER_TEXT: &str = "Search...";
+
+// Result list drawn below the text box. Rows share the box height so the
+// drawer's baseline (computed for BOX_HEIGHT) lines up in every row.
+const LIST_ROW_HEIGHT: i32 = BOX_HEIGHT;
+const LIST_MAX_ROWS: usize = 8;
+const LIST_SELECTED_COLOR_BGRA: [u8; 4] = [0x55, 0x55, 0x55, 0xFF];
 
 // Used until the compositor tells us the user's real settings via `RepeatInfo`.
 const DEFAULT_REPEAT_DELAY: Duration = Duration::from_millis(400);
@@ -65,7 +70,7 @@ impl Mode {
 
     fn color_bgra(self) -> [u8; 4] {
         match self {
-            Mode::AppSearch => [0x00, 0x00, 0xFF, 0xFF],
+            Mode::AppSearch => [0x40, 0x40, 0x40, 0xFF],
             Mode::Calculator => [0x00, 0xFF, 0x00, 0xFF],
             Mode::ClipboardHistory => [0xFF, 0x00, 0x00, 0xFF],
         }
@@ -103,6 +108,7 @@ struct AppState {
     key_data: KeyData,
     qh: QueueHandle<AppState>,
     mode: Mode,
+    apps: AppList,
     txtdrawer: TextBoxDrawer,
     canvas: PixelBuffer,
     loop_handle: LoopHandle<'static, AppState>,
@@ -157,12 +163,35 @@ fn redraw(state: &mut AppState) {
     };
     state.txtdrawer.draw_text(&mut state.canvas, text, (0, 0), txt_color);
 
+    if state.mode == Mode::AppSearch {
+        for (row, (app, is_selected)) in state.apps.get_visible_entries(LIST_MAX_ROWS).enumerate() {
+            let y = BOX_HEIGHT + BOX_MARGIN_XY.1 + row as i32 * LIST_ROW_HEIGHT;
+            if is_selected {
+                state
+                    .canvas
+                    .fill_rows((y, y + LIST_ROW_HEIGHT), LIST_SELECTED_COLOR_BGRA);
+            }
+            state.txtdrawer.draw_text(&mut state.canvas, &app.name, (0, y), None);
+        }
+    }
+
     // The frame request takes effect with the commit below, so it must come first.
     state.surface.frame(&state.qh, ());
     state.surface.attach(Some(&state.buffer), 0, 0);
     state.surface.damage_buffer(0, 0, DISPLAY_WH.0, DISPLAY_WH.1);
     state.surface.commit();
     println!("Redrew surface");
+}
+
+/// How many rows a list-navigation key moves the selection, if `sym` is one.
+fn selection_delta(sym: xkb::Keysym) -> Option<isize> {
+    match sym.raw() {
+        xkb::keysyms::KEY_Up => Some(-1),
+        xkb::keysyms::KEY_Down => Some(1),
+        xkb::keysyms::KEY_Page_Up => Some(-(LIST_MAX_ROWS as isize)),
+        xkb::keysyms::KEY_Page_Down => Some(LIST_MAX_ROWS as isize),
+        _ => None,
+    }
 }
 
 /// Performs the action for one key press (or one repeat of it).
@@ -172,6 +201,11 @@ fn apply_key(state: &mut AppState, sym: xkb::Keysym, utf8: &str) {
         std::process::exit(0);
     } else if sym == xkb::Keysym::new(xkb::keysyms::KEY_BackSpace) {
         if state.key_data.query.pop().is_some() {
+            state.apps.order_by_query(&state.key_data.query);
+            request_redraw(state);
+        }
+    } else if let Some(delta) = selection_delta(sym) {
+        if state.mode == Mode::AppSearch && state.apps.move_selection(delta, LIST_MAX_ROWS) {
             request_redraw(state);
         }
     } else if sym == xkb::Keysym::new(xkb::keysyms::KEY_Tab) {
@@ -182,6 +216,7 @@ fn apply_key(state: &mut AppState, sym: xkb::Keysym, utf8: &str) {
         // Keys like Tab/Enter/Escape also report utf8, but as control
         // characters, so only genuine text gets appended.
         state.key_data.query.push_str(utf8);
+        state.apps.order_by_query(&state.key_data.query);
         request_redraw(state);
     }
 }
@@ -429,6 +464,7 @@ fn main() {
         key_data: KeyData::new(),
         qh: qh.clone(),
         mode: Mode::AppSearch,
+        apps: AppList::read_system_entries(),
         txtdrawer: TextBoxDrawer::new_from_font_bytes(FONT_BYTES, FONT_SIZE, BOX_HEIGHT, BOX_MARGIN_XY),
         canvas: PixelBuffer::new(pixels, DISPLAY_WH),
         loop_handle: loop_handle.clone(),
