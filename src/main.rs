@@ -27,10 +27,14 @@ use zwlr_layer_surface_v1::ZwlrLayerSurfaceV1;
 // Custom library imports
 mod imports;
 use imports::app_listing::AppList;
+use imports::launch::launch;
 use imports::pixel_buffer::PixelBuffer;
 use imports::text::TextBoxDrawer;
 
 const DISPLAY_WH: (i32, i32) = (760, 480);
+
+// Terminal used to run `Terminal=true` apps. `None` hides those apps instead.
+const TERMINAL: Option<&str> = Some("footclient");
 
 const FONT_BYTES: &[u8] = include_bytes!("resources/SourceCodePro-Regular.ttf");
 const FONT_SIZE: f32 = 24.0;
@@ -207,6 +211,16 @@ fn apply_key(state: &mut AppState, sym: xkb::Keysym, utf8: &str) {
     } else if let Some(delta) = selection_delta(sym) {
         if state.mode == Mode::AppSearch && state.apps.move_selection(delta, LIST_MAX_ROWS) {
             request_redraw(state);
+        }
+    } else if sym == xkb::Keysym::new(xkb::keysyms::KEY_Return) || sym == xkb::Keysym::new(xkb::keysyms::KEY_KP_Enter) {
+        if state.mode == Mode::AppSearch
+            && let Some(app) = state.apps.selected_entry()
+        {
+            match launch(app) {
+                Ok(()) => std::process::exit(0),
+                // Stay open so a broken entry doesn't make the launcher vanish silently.
+                Err(err) => eprintln!("Failed to launch {}: {err}", app.name),
+            }
         }
     } else if sym == xkb::Keysym::new(xkb::keysyms::KEY_Tab) {
         state.mode = state.mode.next();
@@ -464,7 +478,7 @@ fn main() {
         key_data: KeyData::new(),
         qh: qh.clone(),
         mode: Mode::AppSearch,
-        apps: AppList::read_system_entries(),
+        apps: AppList::read_system_entries(TERMINAL),
         txtdrawer: TextBoxDrawer::new_from_font_bytes(FONT_BYTES, FONT_SIZE, BOX_HEIGHT, BOX_MARGIN_XY),
         canvas: PixelBuffer::new(pixels, DISPLAY_WH),
         loop_handle: loop_handle.clone(),

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 /// One launchable application, as described by a `.desktop` file.
 #[derive(Debug, Clone)]
 pub struct AppEntry {
+    /// The `.desktop` file ID without its extension (e.g. `org.mozilla.firefox`).
+    pub id: String,
     pub name: String,
     /// Lowercased `name`, stored so filtering doesn't allocate per keystroke.
     pub name_lower: String,
@@ -38,13 +40,16 @@ fn application_dirs() -> Vec<PathBuf> {
 }
 
 /// Parses the `[Desktop Entry]` group of a `.desktop` file. Returns `None` for
-/// entries that shouldn't be shown (not an application, hidden, or missing
-/// `Name`/`Exec`).
-fn parse_desktop_entry(contents: &str) -> Option<AppEntry> {
+/// entries that shouldn't be shown (not an application, hidden, missing
+/// `Name`/`Exec`, or needing a terminal when `terminal` is `None`). Apps that
+/// need a terminal get `terminal` prepended to their `exec` and "(terminal)"
+/// appended to their name, so nothing after loading has to treat them specially.
+fn parse_desktop_entry(id: &str, contents: &str, terminal: Option<&str>) -> Option<AppEntry> {
     let mut in_main_group = false;
     let mut name = None;
     let mut exec = None;
     let mut is_application = false;
+    let mut needs_terminal = false;
 
     for line in contents.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') {
@@ -69,6 +74,7 @@ fn parse_desktop_entry(contents: &str) -> Option<AppEntry> {
             "Name" => name = Some(value.trim().to_string()),
             "Exec" => exec = Some(strip_field_codes(value.trim())),
             "NoDisplay" | "Hidden" if value.trim() == "true" => return None,
+            "Terminal" => needs_terminal = value.trim() == "true",
             _ => {}
         }
     }
@@ -76,11 +82,18 @@ fn parse_desktop_entry(contents: &str) -> Option<AppEntry> {
     if !is_application {
         return None;
     }
-    let name = name?;
+    let mut name = name?;
+    let mut exec = exec?;
+    // Done after the loop because `Terminal=` may come before or after `Exec=`.
+    if needs_terminal {
+        exec = format!("{} {exec}", terminal?);
+        name.push_str(" (terminal)");
+    }
     Some(AppEntry {
+        id: id.to_string(),
         name_lower: name.to_lowercase(),
         name,
-        exec: exec?,
+        exec,
     })
 }
 
@@ -103,8 +116,8 @@ fn strip_field_codes(exec: &str) -> String {
 
 /// Scans the XDG application directories and returns all displayable apps,
 /// sorted by name. When the same file ID appears in several directories, the
-/// earliest (highest-priority) one wins.
-fn load_from_app_directories() -> Vec<AppEntry> {
+/// earliest (highest-priority) one wins. `terminal` is passed on to the parser.
+fn load_from_app_directories(terminal: Option<&str>) -> Vec<AppEntry> {
     let mut seen_ids = HashSet::new();
     let mut apps = Vec::new();
 
@@ -122,13 +135,14 @@ fn load_from_app_directories() -> Vec<AppEntry> {
             };
             // Insert even if the entry turns out hidden: a hidden user entry
             // should also shadow the system one.
-            if !seen_ids.insert(id) {
+            if !seen_ids.insert(id.clone()) {
                 continue;
             }
             let Ok(contents) = fs::read_to_string(&path) else {
                 continue;
             };
-            if let Some(app) = parse_desktop_entry(&contents) {
+            let id = id.strip_suffix(".desktop").unwrap_or(&id);
+            if let Some(app) = parse_desktop_entry(id, &contents, terminal) {
                 apps.push(app);
             }
         }
@@ -150,8 +164,9 @@ pub struct AppList {
 
 impl AppList {
     /// Scans the system for app entries; the initial order shows all of them.
-    pub fn read_system_entries() -> Self {
-        let entries = load_from_app_directories();
+    /// `terminal` is the command that runs terminal apps; without one they are left out.
+    pub fn read_system_entries(terminal: Option<&str>) -> Self {
+        let entries = load_from_app_directories(terminal);
         // Capacity for every app, the most a filter can ever return, so it never regrows.
         let order = Vec::with_capacity(entries.len());
         let mut list = Self {
@@ -196,6 +211,11 @@ impl AppList {
         );
     }
 
+    /// The currently highlighted app, or `None` when nothing matches the query.
+    pub fn selected_entry(&self) -> Option<&AppEntry> {
+        self.order.get(self.selected).map(|&i| &self.entries[i])
+    }
+
     /// Moves the selection by `delta` rows (negative is up), clamped to the ends
     /// of the list, and scrolls the minimum amount needed to keep it inside a
     /// window of `visible_rows`. Returns whether the selection changed.
@@ -226,5 +246,42 @@ impl AppList {
             .skip(self.scroll)
             .take(visible_rows)
             .map(|(row, &i)| (&self.entries[i], row == self.selected))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_desktop_entry;
+
+    const TERMINAL_APP: &str = "[Desktop Entry]\nType=Application\nName=Htop\nExec=htop -d 5\nTerminal=true\n";
+
+    #[test]
+    fn terminal_apps_get_the_terminal_and_a_label() {
+        let app = parse_desktop_entry("htop", TERMINAL_APP, Some("footclient")).unwrap();
+        assert_eq!(app.exec, "footclient htop -d 5");
+        assert_eq!(app.name, "Htop (terminal)");
+        assert_eq!(app.name_lower, "htop (terminal)");
+    }
+
+    #[test]
+    fn terminal_apps_are_hidden_without_a_terminal() {
+        assert!(parse_desktop_entry("htop", TERMINAL_APP, None).is_none());
+    }
+
+    #[test]
+    fn terminal_key_before_exec_still_works() {
+        let contents = "[Desktop Entry]\nType=Application\nTerminal=true\nName=Htop\nExec=htop\n";
+        let app = parse_desktop_entry("htop", contents, Some("footclient")).unwrap();
+        assert_eq!(app.exec, "footclient htop");
+    }
+
+    #[test]
+    fn normal_apps_are_unchanged() {
+        let contents = "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox %u\n";
+        for terminal in [Some("footclient"), None] {
+            let app = parse_desktop_entry("firefox", contents, terminal).unwrap();
+            assert_eq!(app.exec, "firefox");
+            assert_eq!(app.name, "Firefox");
+        }
     }
 }
