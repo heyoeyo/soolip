@@ -43,6 +43,18 @@ impl PixelBuffer {
         }
     }
 
+    /// Draws a 1px-wide vertical line at column `x` from `y1` (inclusive) to
+    /// `y2` (exclusive), clipped to the buffer bounds.
+    pub fn draw_vline(&mut self, x: i32, (y1, y2): (i32, i32), color_bgra: [u8; BYTES_PER_PIXEL]) {
+        if x < 0 || x >= self.width {
+            return;
+        }
+        for y in y1.max(0)..y2.min(self.height) {
+            let offset = ((y * self.width + x) * BPP_I32) as usize;
+            self.pixels[offset..offset + BYTES_PER_PIXEL].copy_from_slice(&color_bgra);
+        }
+    }
+
     pub fn get_wh(&self) -> (i32, i32) {
         return (self.width, self.height);
     }

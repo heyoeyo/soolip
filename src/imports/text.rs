@@ -72,6 +72,26 @@ impl TextBoxDrawer {
         return Self::new(cfg, box_height, margin_xy);
     }
 
+    /// Width in pixels of `text`, advancing exactly as `draw_text` does.
+    pub fn text_width(&mut self, text: &str) -> f32 {
+        text.chars().map(|ch| self.font.rasterize(ch).0.advance_width).sum()
+    }
+
+    /// Screen x of the caret when `before_caret` is the text to its left.
+    pub fn caret_x(&mut self, before_caret: &str) -> i32 {
+        self.margin_xy.0 + self.text_width(before_caret).round() as i32
+    }
+
+    /// Screen y range (top inclusive, bottom exclusive) of the caret for a
+    /// row starting at `y`, spanning the font's ascent to descent.
+    pub fn caret_y_range(&self, y: i32) -> (i32, i32) {
+        let base = y + self.baseline + self.margin_xy.1;
+        match self.font.line_metrics() {
+            Some(m) => (base - m.ascent.round() as i32, base - m.descent.round() as i32),
+            None => (base - self.font.size as i32, base),
+        }
+    }
+
     pub fn draw_text(&mut self, buffer: &mut PixelBuffer, text: &str, xy: (i32, i32), color_bgr: Option<[u8; 3]>) {
         let txt_color = color_bgr.unwrap_or(self.color_bgr);
         let (buf_w, buf_h) = buffer.get_wh();
