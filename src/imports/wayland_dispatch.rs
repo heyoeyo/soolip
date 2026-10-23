@@ -30,7 +30,7 @@ impl Dispatch<WlCallback, ()> for AppState {
         _: &QueueHandle<Self>,
     ) {
         if let wl_callback::Event::Done { .. } = event {
-            state.on_frame_done();
+            state.on_compositor_frame_done();
         }
     }
 }

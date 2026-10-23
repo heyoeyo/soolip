@@ -49,17 +49,15 @@ pub struct AppState {
     layer_shell: ZwlrLayerShellV1,
     surface: WlSurface,
     buffer: WlBuffer,
-    // Needed by the keyboard event handler and its repeat timer.
     pub(crate) key_data: KeyData,
-    pub(crate) loop_handle: LoopHandle<'static, AppState>,
-    query: UserTextInput,
-    qh: QueueHandle<AppState>,
-    mode: Mode,
-    apps: AppList,
+    user_input: UserTextInput,
+    qhandle: QueueHandle<AppState>,
+    menu_mode: Mode,
+    apps_list: AppList,
     txtdrawer: TextBoxDrawer,
-    canvas: PixelBuffer,
-    dirty: bool,         // Content has changed since last draw
-    frame_pending: bool, // Callback requested
+    display_buffer: PixelBuffer,
+    needs_redraw: bool,
+    wait_for_compositor: bool,
 }
 
 impl AppState {
@@ -70,7 +68,7 @@ impl AppState {
         surface: WlSurface,
         buffer: WlBuffer,
         pixels: MmapMut,
-        qh: QueueHandle<AppState>,
+        qhandle: QueueHandle<AppState>,
         loop_handle: LoopHandle<'static, AppState>,
     ) -> Self {
         Self {
@@ -79,23 +77,22 @@ impl AppState {
             layer_shell,
             surface,
             buffer,
-            key_data: KeyData::new(),
-            loop_handle,
-            query: UserTextInput::new(),
-            qh,
-            mode: Mode::AppSearch,
-            apps: AppList::read_system_entries(TERMINAL),
+            key_data: KeyData::new(loop_handle),
+            user_input: UserTextInput::new(),
+            qhandle,
+            menu_mode: Mode::AppSearch,
+            apps_list: AppList::read_system_entries(TERMINAL),
             txtdrawer: TextBoxDrawer::new_from_font_bytes(FONT_BYTES, FONT_SIZE, BOX_HEIGHT, BOX_MARGIN_XY),
-            canvas: PixelBuffer::new(pixels, DISPLAY_WH),
-            dirty: false,
-            frame_pending: false,
+            display_buffer: PixelBuffer::new(pixels, DISPLAY_WH),
+            needs_redraw: false,
+            wait_for_compositor: false,
         }
     }
 
     /// Called when the compositor signals the previous frame was presented.
-    pub fn on_frame_done(&mut self) {
-        self.frame_pending = false;
-        if self.dirty {
+    pub fn on_compositor_frame_done(&mut self) {
+        self.wait_for_compositor = false;
+        if self.needs_redraw {
             self.redraw();
         }
     }
@@ -104,45 +101,49 @@ impl AppState {
     /// Otherwise the pending frame callback's `Done` handler does the draw, which
     /// batches bursts of input into one redraw per displayed frame.
     fn request_redraw(&mut self) {
-        self.dirty = true;
-        if !self.frame_pending {
-            self.redraw();
+        self.needs_redraw = true;
+        if self.wait_for_compositor {
+            return;
         }
+        self.redraw();
     }
 
     pub fn redraw(&mut self) {
-        self.dirty = false;
-        self.frame_pending = true;
+        self.needs_redraw = false;
+        self.wait_for_compositor = true;
 
-        self.canvas.fill(self.mode.color_bgra());
+        self.display_buffer.fill(self.menu_mode.color_bgra());
 
         // Text box background: a full-width band of rows near the top.
-        self.canvas.fill_rows((0, BOX_HEIGHT + BOX_MARGIN_XY.1), BOX_COLOR_BGRA);
+        self.display_buffer
+            .fill_rows((0, BOX_HEIGHT + BOX_MARGIN_XY.1), BOX_COLOR_BGRA);
 
-        let (text, txt_color) = if self.query.is_empty() {
+        let (text, txt_color) = if self.user_input.is_empty() {
             (PLACEHOLDER_TEXT, Some(PLACEHOLDER_COLOR_BGR))
         } else {
-            (self.query.as_str(), None)
+            (self.user_input.as_str(), None)
         };
-        self.txtdrawer.draw_text(&mut self.canvas, text, (0, 0), txt_color);
+        self.txtdrawer
+            .draw_text(&mut self.display_buffer, text, (0, 0), txt_color);
 
-        let caret_x = self.txtdrawer.caret_x(self.query.before_cursor());
+        let caret_x = self.txtdrawer.caret_x(self.user_input.before_cursor());
         let caret_y = self.txtdrawer.caret_y_range(0);
-        self.canvas.draw_vline(caret_x, caret_y, CARET_COLOR_BGRA);
+        self.display_buffer.draw_vline(caret_x, caret_y, CARET_COLOR_BGRA);
 
-        if self.mode == Mode::AppSearch {
-            for (row, (app, is_selected)) in self.apps.get_visible_entries(LIST_MAX_ROWS).enumerate() {
+        if self.menu_mode == Mode::AppSearch {
+            for (row, (app, is_selected)) in self.apps_list.get_visible_entries(LIST_MAX_ROWS).enumerate() {
                 let y = BOX_HEIGHT + BOX_MARGIN_XY.1 + row as i32 * LIST_ROW_HEIGHT;
                 if is_selected {
-                    self.canvas
+                    self.display_buffer
                         .fill_rows((y, y + LIST_ROW_HEIGHT), LIST_SELECTED_COLOR_BGRA);
                 }
-                self.txtdrawer.draw_text(&mut self.canvas, &app.name, (0, y), None);
+                self.txtdrawer
+                    .draw_text(&mut self.display_buffer, &app.name, (0, y), None);
             }
         }
 
         // The frame request takes effect with the commit below, so it must come first.
-        self.surface.frame(&self.qh, ());
+        self.surface.frame(&self.qhandle, ());
         self.surface.attach(Some(&self.buffer), 0, 0);
         self.surface.damage_buffer(0, 0, DISPLAY_WH.0, DISPLAY_WH.1);
         self.surface.commit();
@@ -153,18 +154,18 @@ impl AppState {
     pub fn apply_action(&mut self, action: &KeyAction) {
         // Each arm only flags what its action requires, and the follow-up work
         // happens once after the match
-        let mut reorder_apps = false;
+        let mut reorder_apps_list = false;
         let mut redraw = false;
 
-        let query = &mut self.query;
+        let user_input = &mut self.user_input;
         match action {
             KeyAction::Quit => {
                 println!("Escape pressed, exiting");
                 std::process::exit(0);
             }
             KeyAction::Launch => {
-                if self.mode == Mode::AppSearch
-                    && let Some(app) = self.apps.selected_entry()
+                if self.menu_mode == Mode::AppSearch
+                    && let Some(app) = self.apps_list.selected_entry()
                 {
                     match launch(app) {
                         Ok(()) => std::process::exit(0),
@@ -174,44 +175,44 @@ impl AppState {
                 }
             }
             KeyAction::NextMode => {
-                self.mode = self.mode.next();
-                println!("Tab pressed, switching mode");
+                self.menu_mode = self.menu_mode.next();
+                println!("Tab pressed, switching menu mode");
                 redraw = true;
             }
             KeyAction::ScrollRows(delta) => {
-                redraw = self.mode == Mode::AppSearch && self.apps.move_selection(*delta, LIST_MAX_ROWS);
+                redraw = self.menu_mode == Mode::AppSearch && self.apps_list.move_selection(*delta, LIST_MAX_ROWS);
             }
             KeyAction::InsertText(text) => {
-                query.insert_str(text);
-                reorder_apps = true;
+                user_input.insert_str(text);
+                reorder_apps_list = true;
                 redraw = true;
             }
             KeyAction::DeleteCharLeft => {
-                reorder_apps = query.backspace();
-                redraw = reorder_apps;
+                reorder_apps_list = user_input.backspace();
+                redraw = reorder_apps_list;
             }
             KeyAction::DeleteCharRight => {
-                reorder_apps = query.delete();
-                redraw = reorder_apps;
+                reorder_apps_list = user_input.delete();
+                redraw = reorder_apps_list;
             }
             KeyAction::DeleteWordLeft => {
-                reorder_apps = query.delete_word_left();
-                redraw = reorder_apps;
+                reorder_apps_list = user_input.delete_word_left();
+                redraw = reorder_apps_list;
             }
             KeyAction::DeleteWordRight => {
-                reorder_apps = query.delete_word_right();
-                redraw = reorder_apps;
+                reorder_apps_list = user_input.delete_word_right();
+                redraw = reorder_apps_list;
             }
-            KeyAction::MoveCharLeft => redraw = query.move_left(),
-            KeyAction::MoveCharRight => redraw = query.move_right(),
-            KeyAction::MoveWordLeft => redraw = query.move_word_left(),
-            KeyAction::MoveWordRight => redraw = query.move_word_right(),
-            KeyAction::MoveToStart => redraw = query.home(),
-            KeyAction::MoveToEnd => redraw = query.end(),
+            KeyAction::MoveCharLeft => redraw = user_input.move_left(),
+            KeyAction::MoveCharRight => redraw = user_input.move_right(),
+            KeyAction::MoveWordLeft => redraw = user_input.move_word_left(),
+            KeyAction::MoveWordRight => redraw = user_input.move_word_right(),
+            KeyAction::MoveToStart => redraw = user_input.home(),
+            KeyAction::MoveToEnd => redraw = user_input.end(),
         }
 
-        if reorder_apps {
-            self.apps.order_by_query(self.query.as_str());
+        if reorder_apps_list {
+            self.apps_list.order_by_query(self.user_input.as_str());
         }
         if redraw {
             self.request_redraw();
