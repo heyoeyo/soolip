@@ -181,6 +181,12 @@ impl AppState {
             KeyAction::ScrollRows(delta) => {
                 redraw = self.menu_mode == Mode::AppSearch && self.apps_list.move_selection(*delta, LIST_MAX_ROWS);
             }
+            KeyAction::ScrollToStart => {
+                redraw = self.menu_mode == Mode::AppSearch && self.apps_list.move_selection_to_start(LIST_MAX_ROWS);
+            }
+            KeyAction::ScrollToEnd => {
+                redraw = self.menu_mode == Mode::AppSearch && self.apps_list.move_selection_to_end(LIST_MAX_ROWS);
+            }
             KeyAction::InsertText(text) => {
                 user_input.insert_str(text);
                 reorder_apps_list = true;

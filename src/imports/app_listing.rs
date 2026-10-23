@@ -251,6 +251,23 @@ impl AppList {
         true
     }
 
+    pub fn move_selection_to_start(&mut self, visible_rows: usize) -> bool {
+        let delta: isize = 0 - (self.selected as isize);
+        if delta == 0 {
+            return false;
+        }
+        self.move_selection(delta, visible_rows)
+    }
+
+    pub fn move_selection_to_end(&mut self, visible_rows: usize) -> bool {
+        let last_idx = self.order.len().saturating_sub(1);
+        let delta = last_idx.saturating_sub(self.selected);
+        if delta == 0 {
+            return false;
+        }
+        self.move_selection(delta as isize, visible_rows)
+    }
+
     /// Up to `visible_rows` matching entries starting at the scroll position,
     /// best match first, each paired with whether it is the selected one.
     pub fn get_visible_entries(&self, visible_rows: usize) -> impl Iterator<Item = (&AppEntry, bool)> {
