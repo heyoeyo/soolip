@@ -216,19 +216,33 @@ impl AppList {
         self.order.get(self.selected).map(|&i| &self.entries[i])
     }
 
-    /// Moves the selection by `delta` rows (negative is up), clamped to the ends
-    /// of the list, and scrolls the minimum amount needed to keep it inside a
-    /// window of `visible_rows`. Returns whether the selection changed.
+    /// Moves the selection by `delta` rows (negative is up).
+    /// Allows wrap-around on single row deltas, otherwise clamps to edges.
+    /// Returns true if the selection actually changed.
     pub fn move_selection(&mut self, delta: isize, visible_rows: usize) -> bool {
-        let Some(last) = self.order.len().checked_sub(1) else {
+        // Bail if we can't move the selection
+        let num_entries = self.order.len();
+        if num_entries < 2 {
             return false;
+        }
+        let num_entries = num_entries as isize;
+
+        // Handle selection update with proper edge handling
+        let allow_wrap_around = delta.abs() == 1;
+        let new_selected_unbounded = self.selected as isize + delta;
+        let new_selected = if allow_wrap_around {
+            ((new_selected_unbounded + num_entries) % num_entries) as usize
+        } else {
+            new_selected_unbounded.clamp(0, num_entries - 1) as usize
         };
-        let new_selected = (self.selected as isize + delta).clamp(0, last as isize) as usize;
+
+        // Bail if no change occurs
         if new_selected == self.selected {
             return false;
         }
         self.selected = new_selected;
 
+        // Update scroll position if new entry wouldn't be visible
         if new_selected < self.scroll {
             self.scroll = new_selected;
         } else if new_selected >= self.scroll + visible_rows {
