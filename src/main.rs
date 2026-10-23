@@ -1,6 +1,6 @@
 use std::os::fd::AsFd;
 
-use calloop::EventLoop;
+use calloop::{EventLoop, channel};
 use calloop_wayland_source::WaylandSource;
 use memmap2::MmapMut;
 use wayland_client::globals::registry_queue_init;
@@ -17,6 +17,7 @@ use zwlr_layer_shell_v1::ZwlrLayerShellV1;
 mod imports;
 use imports::app_state::AppState;
 use imports::config::DISPLAY_WH;
+use imports::keyboard::{KeyAction, KeyData};
 
 /// Allocates a single shm-backed buffer for the lifetime of the app, mmap'd for
 /// direct pixel writes so redrawing doesn't require recreating the buffer each time.
@@ -80,6 +81,16 @@ fn main() {
     let mut event_loop: EventLoop<'static, AppState> = EventLoop::try_new().expect("Failed to create event loop");
     let loop_handle = event_loop.handle();
 
+    // Key presses and key repeats send actions here; the loop hands them to AppState
+    let (action_sender, action_channel) = channel::channel::<KeyAction>();
+    loop_handle
+        .insert_source(action_channel, |event, _, state| {
+            if let channel::Event::Msg(action) = event {
+                state.apply_action(&action);
+            }
+        })
+        .expect("Failed to insert action channel into event loop");
+
     let mut state = AppState::new(
         compositor,
         shm,
@@ -88,7 +99,7 @@ fn main() {
         buffer,
         pixels,
         qh.clone(),
-        loop_handle.clone(),
+        KeyData::new(loop_handle.clone(), action_sender),
     );
 
     // Process the initial configure event (and draw the first frame) before

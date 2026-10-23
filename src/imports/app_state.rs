@@ -1,4 +1,3 @@
-use calloop::LoopHandle;
 use memmap2::MmapMut;
 use wayland_client::QueueHandle;
 use wayland_client::protocol::{
@@ -69,7 +68,7 @@ impl AppState {
         buffer: WlBuffer,
         pixels: MmapMut,
         qhandle: QueueHandle<AppState>,
-        loop_handle: LoopHandle<'static, AppState>,
+        key_data: KeyData,
     ) -> Self {
         Self {
             compositor,
@@ -77,7 +76,7 @@ impl AppState {
             layer_shell,
             surface,
             buffer,
-            key_data: KeyData::new(loop_handle),
+            key_data,
             user_input: UserTextInput::new(),
             qhandle,
             menu_mode: Mode::AppSearch,

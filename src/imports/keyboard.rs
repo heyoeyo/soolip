@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use calloop::channel::Sender;
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{LoopHandle, RegistrationToken};
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
@@ -10,45 +11,86 @@ use crate::imports;
 use imports::app_state::AppState;
 use imports::config::{DEFAULT_REPEAT_DELAY, DEFAULT_REPEAT_INTERVAL, LIST_MAX_ROWS};
 
-/// Keyboard state: the xkb keymap/modifier tracking plus key-repeat settings
-/// and the currently repeating key (if any).
-pub struct KeyData {
-    xkb_context: xkb::Context,
-    xkb_state: Option<xkb::State>,
-    repeat_delay: Duration,
-    repeat_interval: Option<Duration>,
-    repeat_state: Option<(u32, RegistrationToken)>,
+/// Key repeat settings plus the currently repeating key (if any). Note that there is no
+/// repeat event from the compositor -> We manually repeat until we see that the key is released
+struct KeyRepeater {
+    delay: Duration,
+    interval: Option<Duration>,
+    active: Option<(u32, RegistrationToken)>,
     loop_handle: LoopHandle<'static, AppState>,
+    action_sender: Sender<KeyAction>,
 }
-impl KeyData {
-    pub fn new(loop_handle: LoopHandle<'static, AppState>) -> Self {
-        return KeyData {
-            xkb_context: xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
-            xkb_state: None,
-            repeat_delay: DEFAULT_REPEAT_DELAY,
-            repeat_interval: Some(DEFAULT_REPEAT_INTERVAL),
-            repeat_state: None,
+impl KeyRepeater {
+    fn new(loop_handle: LoopHandle<'static, AppState>, action_sender: Sender<KeyAction>) -> Self {
+        return KeyRepeater {
+            delay: DEFAULT_REPEAT_DELAY,
+            interval: Some(DEFAULT_REPEAT_INTERVAL),
+            active: None,
             loop_handle: loop_handle,
+            action_sender: action_sender,
         };
     }
 
-    fn set_key_repeat(&mut self, key: u32, loop_token: RegistrationToken) {
-        self.repeat_state = Some((key, loop_token));
+    /// Updates the settings from the compositor (rate in repeats/s, delay in ms)
+    fn set_rate(&mut self, rate: i32, delay: i32) {
+        self.delay = Duration::from_millis(delay.max(0) as u64);
+        self.interval = (rate > 0).then(|| Duration::from_secs_f64(1.0 / rate as f64));
     }
 
-    fn cancel_any_key_repeat(&mut self) {
-        if let Some((_, loop_token)) = self.repeat_state.take() {
+    /// Re-sends `action` after the initial delay, then once per interval, until stopped.
+    /// Replaces any existing repeat. Does nothing if repeating is disabled.
+    fn start(&mut self, key: u32, action: KeyAction) {
+        let Some(interval) = self.interval else {
+            return;
+        };
+        self.cancel();
+        let timer = Timer::from_duration(self.delay);
+        let action_sender = self.action_sender.clone();
+        let loop_token = self
+            .loop_handle
+            .insert_source(timer, move |_, _, _| {
+                let _ = action_sender.send(action.clone());
+                TimeoutAction::ToDuration(interval)
+            })
+            .expect("Failed to insert repeat timer");
+        self.active = Some((key, loop_token));
+    }
+
+    /// Stops repeating, but only if `key` is the one repeating
+    fn stop(&mut self, key: u32) {
+        if matches!(self.active, Some((active_key, _)) if active_key == key) {
+            self.cancel();
+        }
+    }
+
+    fn cancel(&mut self) {
+        if let Some((_, loop_token)) = self.active.take() {
             self.loop_handle.remove(loop_token);
         }
     }
+}
 
-    fn release_key(&mut self, key: u32) {
-        if let Some((key_to_repeat, loop_token)) = self.repeat_state {
-            if key_to_repeat == key {
-                self.repeat_state = None;
-                self.loop_handle.remove(loop_token);
-            }
-        }
+/// Keyboard state: the xkb keymap/modifier tracking, key repeating, and the
+/// channel that actions are sent through.
+pub struct KeyData {
+    xkb_context: xkb::Context,
+    xkb_state: Option<xkb::State>,
+    repeater: KeyRepeater,
+    action_sender: Sender<KeyAction>,
+}
+impl KeyData {
+    pub fn new(loop_handle: LoopHandle<'static, AppState>, action_sender: Sender<KeyAction>) -> Self {
+        return KeyData {
+            xkb_context: xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
+            xkb_state: None,
+            repeater: KeyRepeater::new(loop_handle, action_sender.clone()),
+            action_sender: action_sender,
+        };
+    }
+
+    fn send_action(&self, action: KeyAction) {
+        // Only fails if the receiving end was dropped, i.e. the loop is shutting down
+        let _ = self.action_sender.send(action);
     }
 }
 
@@ -159,40 +201,27 @@ impl Dispatch<WlKeyboard, ()> for AppState {
                     );
 
                     // Decide which action to take based on key (can be text input or control command)
-                    let action = action_from_keypress(sym, &utf8, is_ctrl_held);
-                    if let Some(action) = &action {
-                        app_state.apply_action(action);
-                    }
+                    // Presses and repeats both go through the action channel, which the
+                    // event loop drains into `AppState::apply_action`
+                    let Some(action) = action_from_keypress(sym, &utf8, is_ctrl_held) else {
+                        return;
+                    };
+                    app_state.key_data.send_action(action.clone());
 
-                    // Handle key repeating. Note that there is no repeat event from the compositor
-                    // -> We manually repeat until we see that the key is released
-                    if let (true, Some(interval)) = (is_allowed_to_repeat, app_state.key_data.repeat_interval) {
-                        app_state.key_data.cancel_any_key_repeat();
-                        let timer = Timer::from_duration(app_state.key_data.repeat_delay);
-                        let loop_token = app_state
-                            .key_data
-                            .loop_handle
-                            .insert_source(timer, move |_, _, app_state: &mut AppState| {
-                                if let Some(action) = &action {
-                                    app_state.apply_action(action);
-                                }
-                                TimeoutAction::ToDuration(interval)
-                            })
-                            .expect("Failed to insert repeat timer");
-                        app_state.key_data.set_key_repeat(key, loop_token);
+                    if is_allowed_to_repeat {
+                        app_state.key_data.repeater.start(key, action);
                     }
                 } else {
-                    app_state.key_data.release_key(key);
+                    app_state.key_data.repeater.stop(key);
                 }
             }
             wl_keyboard::Event::RepeatInfo { rate, delay } => {
-                app_state.key_data.repeat_delay = Duration::from_millis(delay.max(0) as u64);
-                app_state.key_data.repeat_interval = (rate > 0).then(|| Duration::from_secs_f64(1.0 / rate as f64));
+                app_state.key_data.repeater.set_rate(rate, delay);
                 println!("Repeat info: rate={rate}/s delay={delay}ms");
             }
             wl_keyboard::Event::Leave { .. } => {
                 // We won't get the release for a held key once focus is gone.
-                app_state.key_data.cancel_any_key_repeat();
+                app_state.key_data.repeater.cancel();
             }
             _ => {}
         }
