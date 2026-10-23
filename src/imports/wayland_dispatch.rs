@@ -1,24 +1,30 @@
-//! Wayland event handlers that need little or no app logic. Keyboard events
-//! live in `keyboard.rs`.
+//! Wayland event handlers. These are meant to contain minimal event handling logic.
+//! Instead, they route the handling to the appropriate state handlers
 
 use wayland_client::globals::GlobalListContents;
+use wayland_client::protocol::wl_keyboard::{Event as KeyEvent, KeyState};
 use wayland_client::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use wl_buffer::WlBuffer;
 use wl_callback::WlCallback;
 use wl_compositor::WlCompositor;
+use wl_keyboard::WlKeyboard;
 use wl_registry::WlRegistry;
-use wl_seat::WlSeat;
+use wl_seat::{Capability as SeatCapability, Event as SeatEvent, WlSeat};
 use wl_shm::WlShm;
 use wl_shm_pool::WlShmPool;
 use wl_surface::WlSurface;
 use zwlr_layer_shell_v1::ZwlrLayerShellV1;
-use zwlr_layer_surface_v1::ZwlrLayerSurfaceV1;
+use zwlr_layer_surface_v1::{Event as LayerSurfaceEvent, ZwlrLayerSurfaceV1};
 
 use crate::imports::app_state::AppState;
+
+// For clarity
+const KEYPRESSED: WEnum<KeyState> = WEnum::Value(KeyState::Pressed);
+const KEYRELEASE: WEnum<KeyState> = WEnum::Value(KeyState::Released);
 
 impl Dispatch<WlCallback, ()> for AppState {
     fn event(
@@ -67,11 +73,36 @@ impl Dispatch<WlSurface, ()> for AppState {
     fn event(_: &mut Self, _: &WlSurface, _: wl_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
+impl Dispatch<WlKeyboard, ()> for AppState {
+    fn event(state: &mut Self, _: &WlKeyboard, event: KeyEvent, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        let key_data = &mut state.key_data;
+        match event {
+            KeyEvent::Keymap { format, fd, size } => key_data.on_keymap(format, fd, size),
+            KeyEvent::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => key_data.on_modifiers(mods_depressed, mods_latched, mods_locked, group),
+            KeyEvent::Key {
+                key, state: KEYPRESSED, ..
+            } => key_data.on_key_press(key),
+            KeyEvent::Key {
+                key, state: KEYRELEASE, ..
+            } => key_data.on_key_release(key),
+            KeyEvent::RepeatInfo { rate, delay } => key_data.on_repeat_info(rate, delay),
+            KeyEvent::Leave { .. } => key_data.on_focus_lost(),
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<WlSeat, ()> for AppState {
-    fn event(_: &mut Self, seat: &WlSeat, event: wl_seat::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
-        if let wl_seat::Event::Capabilities { capabilities } = event {
-            if let wayland_client::WEnum::Value(capabilities) = capabilities {
-                if capabilities.contains(wl_seat::Capability::Keyboard) {
+    fn event(_: &mut Self, seat: &WlSeat, event: SeatEvent, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+        if let SeatEvent::Capabilities { capabilities } = event {
+            if let WEnum::Value(capabilities) = capabilities {
+                if capabilities.contains(SeatCapability::Keyboard) {
                     println!("Seat has a keyboard, binding it");
                     seat.get_keyboard(qh, ());
                 }
@@ -96,18 +127,18 @@ impl Dispatch<ZwlrLayerSurfaceV1, WlSurface> for AppState {
     fn event(
         _: &mut Self,
         layer_surface: &ZwlrLayerSurfaceV1,
-        event: zwlr_layer_surface_v1::Event,
+        event: LayerSurfaceEvent,
         surface: &WlSurface,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         match event {
-            zwlr_layer_surface_v1::Event::Configure { serial, width, height } => {
+            LayerSurfaceEvent::Configure { serial, width, height } => {
                 println!("layer_surface configure received ({width}x{height}), acking");
                 layer_surface.ack_configure(serial);
                 surface.commit();
             }
-            zwlr_layer_surface_v1::Event::Closed => {
+            LayerSurfaceEvent::Closed => {
                 std::process::exit(0);
             }
             _ => {}
