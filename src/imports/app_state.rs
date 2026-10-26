@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::time::Instant;
+
 use memmap2::MmapMut;
 use wayland_client::QueueHandle;
 use wayland_client::protocol::{
@@ -5,16 +8,19 @@ use wayland_client::protocol::{
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
-use crate::imports::app_listing::AppList;
-use crate::imports::config::{
-    BOX_COLOR_BGRA, BOX_HEIGHT, BOX_MARGIN_XY, CARET_COLOR_BGRA, DISPLAY_WH, FONT_BYTES, FONT_SIZE, LIST_MAX_ROWS,
-    LIST_ROW_HEIGHT, LIST_SELECTED_COLOR_BGRA, PLACEHOLDER_COLOR_BGR, PLACEHOLDER_TEXT, TERMINAL,
+use crate::imports;
+use imports::app_listing::AppList;
+use imports::config::{
+    BOX_COLOR_BGRA, BOX_HEIGHT, BOX_MARGIN_XY, CARET_COLOR_BGRA, DISPLAY_WH, FONT_BYTES, FONT_SIZE, ICON_SIZE,
+    ICON_TEXT_GAP, LIST_MAX_ROWS, LIST_ROW_HEIGHT, LIST_SELECTED_COLOR_BGRA, PLACEHOLDER_COLOR_BGR, PLACEHOLDER_TEXT,
+    SHOW_RENDER_TIME, TERMINAL,
 };
-use crate::imports::keyboard::{KeyAction, KeyData};
-use crate::imports::launch::launch;
-use crate::imports::pixel_buffer::PixelBuffer;
-use crate::imports::text::TextBoxDrawer;
-use crate::imports::text_input::UserTextInput;
+use imports::icons::{Icon, IconLoader};
+use imports::keyboard::{KeyAction, KeyData};
+use imports::launch::launch;
+use imports::pixel_buffer::PixelBuffer;
+use imports::text::TextBoxDrawer;
+use imports::text_input::UserTextInput;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -55,6 +61,8 @@ pub struct AppState {
     apps_list: AppList,
     txtdrawer: TextBoxDrawer,
     display_buffer: PixelBuffer,
+    icon_cache: HashMap<String, Option<Icon>>,
+    icon_loader: IconLoader,
     needs_redraw: bool,
     wait_for_compositor: bool,
 }
@@ -83,6 +91,8 @@ impl AppState {
             apps_list: AppList::read_system_entries(TERMINAL),
             txtdrawer: TextBoxDrawer::new_from_font_bytes(FONT_BYTES, FONT_SIZE, BOX_HEIGHT, BOX_MARGIN_XY),
             display_buffer: PixelBuffer::new(pixels, DISPLAY_WH),
+            icon_cache: HashMap::new(),
+            icon_loader: IconLoader::new(ICON_SIZE),
             needs_redraw: false,
             wait_for_compositor: false,
         }
@@ -108,6 +118,7 @@ impl AppState {
     }
 
     pub fn redraw(&mut self) {
+        let redraw_start = Instant::now();
         self.needs_redraw = false;
         self.wait_for_compositor = true;
 
@@ -136,9 +147,48 @@ impl AppState {
                     self.display_buffer
                         .fill_rows((y, y + LIST_ROW_HEIGHT), LIST_SELECTED_COLOR_BGRA);
                 }
+
+                // Load on first sight (visible rows only), then reuse from the cache.
+                if let Some(icon_str) = &app.icon_str {
+                    if !self.icon_cache.contains_key(icon_str) {
+                        let start = Instant::now();
+                        let icon = self.icon_loader.load(icon_str);
+                        if SHOW_RENDER_TIME {
+                            println!(
+                                "Icon '{icon_str}': {} in {:.2?}",
+                                if icon.is_some() {
+                                    "loaded"
+                                } else {
+                                    "not found/unsupported"
+                                },
+                                start.elapsed()
+                            );
+                        }
+                        self.icon_cache.insert(icon_str.clone(), icon);
+                    }
+                    if let Some(Some(icon)) = self.icon_cache.get(icon_str) {
+                        let icon_y = y + (LIST_ROW_HEIGHT - ICON_SIZE) / 2;
+                        self.display_buffer.draw_icon(icon, (BOX_MARGIN_XY.0, icon_y));
+                    }
+                }
+
+                // The text always leaves room for an icon so names line up
+                // whether or not an icon was found.
+                let text_x = ICON_SIZE + ICON_TEXT_GAP;
                 self.txtdrawer
-                    .draw_text(&mut self.display_buffer, &app.name, (0, y), None);
+                    .draw_text(&mut self.display_buffer, &app.name, (text_x, y), None);
             }
+        }
+
+        if SHOW_RENDER_TIME {
+            // Drawn last so it covers everything above; its own drawing isn't counted.
+            let label = format!("{:.2?}", redraw_start.elapsed());
+            let label_w = self.txtdrawer.text_width(&label).round() as i32;
+            // draw_text adds the left margin to x, so subtract it twice to leave a right margin.
+            let x = DISPLAY_WH.0 - 2 * BOX_MARGIN_XY.0 - label_w;
+            let y = DISPLAY_WH.1 - LIST_ROW_HEIGHT;
+            self.txtdrawer
+                .draw_text(&mut self.display_buffer, &label, (x, y), Some(PLACEHOLDER_COLOR_BGR));
         }
 
         // The frame request takes effect with the commit below, so it must come first.

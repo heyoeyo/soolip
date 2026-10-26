@@ -12,3 +12,6 @@ xkbcommon = { version = "0.7", features = ["wayland"] }
 calloop = "0.14.4"
 calloop-wayland-source = "0.4.1"
 fontdue = "0.9.4"
+png = "0.18.1"
+freedesktop-icons = "0.4.0"
+resvg = { version = "0.48.1", default-features = false }

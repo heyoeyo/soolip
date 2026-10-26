@@ -6,12 +6,11 @@ use std::path::{Path, PathBuf};
 /// One launchable application, as described by a `.desktop` file.
 #[derive(Debug, Clone)]
 pub struct AppEntry {
-    /// The `.desktop` file ID without its extension (e.g. `org.mozilla.firefox`).
     pub id: String,
-    pub name: String,
-    /// Lowercased `name`, stored so filtering doesn't allocate per keystroke.
-    pub name_lower: String,
-    pub exec: String,
+    pub name: String,             // Name that appears in menu
+    pub name_lower: String,       // Lowercase copy of name, for filtering by keystroke
+    pub exec: String,             // Execution command
+    pub icon_str: Option<String>, // 'Icon' in .desktop entry (can be a name or path or missing)
 }
 
 /// Directories that may contain `applications/*.desktop`, highest priority first
@@ -48,6 +47,7 @@ fn parse_desktop_entry(id: &str, contents: &str, terminal: Option<&str>) -> Opti
     let mut in_main_group = false;
     let mut name = None;
     let mut exec = None;
+    let mut icon_str = None;
     let mut is_application = false;
     let mut needs_terminal = false;
 
@@ -73,6 +73,7 @@ fn parse_desktop_entry(id: &str, contents: &str, terminal: Option<&str>) -> Opti
             "Type" => is_application = value.trim() == "Application",
             "Name" => name = Some(value.trim().to_string()),
             "Exec" => exec = Some(strip_field_codes(value.trim())),
+            "Icon" => icon_str = Some(value.trim().to_string()).filter(|v| !v.is_empty()),
             "NoDisplay" | "Hidden" if value.trim() == "true" => return None,
             "Terminal" => needs_terminal = value.trim() == "true",
             _ => {}
@@ -89,11 +90,13 @@ fn parse_desktop_entry(id: &str, contents: &str, terminal: Option<&str>) -> Opti
         exec = format!("{} {exec}", terminal?);
         name.push_str(" (terminal)");
     }
+
     Some(AppEntry {
         id: id.to_string(),
         name_lower: name.to_lowercase(),
         name,
         exec,
+        icon_str,
     })
 }
 

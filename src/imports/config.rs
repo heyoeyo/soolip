@@ -2,6 +2,9 @@ use std::time::Duration;
 
 pub const DISPLAY_WH: (i32, i32) = (760, 480);
 
+// Debug: draw each frame's render time in the bottom-right corner and print per-icon load times.
+pub const SHOW_RENDER_TIME: bool = true;
+
 // Terminal used to run `Terminal=true` apps. `None` hides those apps instead.
 pub const TERMINAL: Option<&str> = Some("footclient");
 
@@ -21,6 +24,11 @@ pub const CARET_COLOR_BGRA: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
 pub const LIST_ROW_HEIGHT: i32 = BOX_HEIGHT;
 pub const LIST_MAX_ROWS: usize = 8;
 pub const LIST_SELECTED_COLOR_BGRA: [u8; 4] = [0x55, 0x55, 0x55, 0xFF];
+
+// App icons settings
+pub const ICON_SIZE: i32 = 32;
+pub const ICON_TEXT_GAP: i32 = 12; // Space between the icon and the app name
+pub const ICON_THEME: &str = "default";
 
 // Used until the compositor tells us the user's real settings via `RepeatInfo`.
 pub const DEFAULT_REPEAT_DELAY: Duration = Duration::from_millis(400);

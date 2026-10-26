@@ -1,5 +1,7 @@
 use memmap2::MmapMut;
 
+use crate::imports::icons::Icon;
+
 pub const BYTES_PER_PIXEL: usize = 4;
 pub const BPP_I32: i32 = BYTES_PER_PIXEL as i32;
 
@@ -52,6 +54,47 @@ impl PixelBuffer {
         for y in y1.max(0)..y2.min(self.height) {
             let offset = ((y * self.width + x) * BPP_I32) as usize;
             self.pixels[offset..offset + BYTES_PER_PIXEL].copy_from_slice(&color_bgra);
+        }
+    }
+
+    /// Draws `icon` with its top-left corner at `(x, y)`, clipped to the buffer
+    /// bounds (the position may be partly or fully off-screen). Uses the
+    /// premultiplied "over" blend: `dst = src + dst * (1 - src_alpha)`.
+    pub fn draw_icon(&mut self, icon: &Icon, (x, y): (i32, i32)) {
+        let (icon_w, icon_h) = icon.get_wh();
+        let x1 = x.max(0);
+        let x2 = (x + icon_w).min(self.width);
+        let y1 = y.max(0);
+        let y2 = (y + icon_h).min(self.height);
+        if x1 >= x2 || y1 >= y2 {
+            return;
+        }
+
+        let row_bytes = (x2 - x1) as usize * BYTES_PER_PIXEL;
+        for dst_y in y1..y2 {
+            let src_start = (((dst_y - y) * icon_w + (x1 - x)) * BPP_I32) as usize;
+            let dst_start = ((dst_y * self.width + x1) * BPP_I32) as usize;
+            let src_row = icon.get_slice(src_start, row_bytes);
+            let dst_row = &mut self.pixels[dst_start..dst_start + row_bytes];
+
+            for (dst, src) in dst_row
+                .chunks_exact_mut(BYTES_PER_PIXEL)
+                .zip(src_row.chunks_exact(BYTES_PER_PIXEL))
+            {
+                match src[3] {
+                    0xFF => dst.copy_from_slice(src),
+                    0x00 => {}
+                    alpha => {
+                        let inv_alpha = 255 - alpha as u32;
+                        for (d, s) in dst.iter_mut().zip(src) {
+                            // Rounded divide by 255; saturating guards against
+                            // malformed (non-premultiplied) source data.
+                            let faded = ((*d as u32 * inv_alpha + 127) / 255) as u8;
+                            *d = s.saturating_add(faded);
+                        }
+                    }
+                }
+            }
         }
     }
 
