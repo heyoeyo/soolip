@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use fontdue::{Font, FontSettings, LineMetrics, Metrics};
 
+use crate::imports::layout::Rect;
 use crate::imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
 
 const DEFAULT_COLOR_BGR: [u8; 3] = [255, 255, 255];
@@ -39,37 +40,34 @@ impl FontConfig {
     }
 }
 
+/// Draws single lines of text into rectangles: starting at the rectangle's left
+/// edge and vertically centered in it. The rectangle only positions the text;
+/// nothing is clipped to it (only to the buffer), so callers that want padding
+/// pass an already-inset rectangle (see `Rect::pad_x`).
 pub struct TextBoxDrawer {
     font: FontConfig,
-    baseline: i32,
-    margin_xy: (i32, i32),
     color_bgr: [u8; 3],
-    _box_height: f32,
 }
 
 impl TextBoxDrawer {
-    pub fn new(font: FontConfig, box_height: i32, margin_xy: (i32, i32)) -> Self {
-        // Compute base-line offset (used to center text drawing within box)
-        let bheight = box_height as f32;
-        let line_metrics = font.line_metrics();
-        let bline = if let Some(metrics) = line_metrics {
-            (bheight + metrics.descent + metrics.ascent) * 0.5
-        } else {
-            bheight
-        };
-
-        return Self {
+    pub fn new(font: FontConfig) -> Self {
+        Self {
             font,
-            baseline: bline.round() as i32,
-            margin_xy: margin_xy,
             color_bgr: DEFAULT_COLOR_BGR,
-            _box_height: box_height as f32,
-        };
+        }
     }
 
-    pub fn new_from_font_bytes(font_bytes: &[u8], size: f32, box_height: i32, margin_xy: (i32, i32)) -> Self {
-        let cfg = FontConfig::new(font_bytes, size);
-        return Self::new(cfg, box_height, margin_xy);
+    pub fn new_from_font_bytes(font_bytes: &[u8], size: f32) -> Self {
+        Self::new(FontConfig::new(font_bytes, size))
+    }
+
+    /// Offset from the top of a `height`-tall row down to the text baseline,
+    /// placing the font's ascent-to-descent span in the middle of the row.
+    fn baseline(&self, height: i32) -> i32 {
+        match self.font.line_metrics() {
+            Some(m) => ((height as f32 + m.descent + m.ascent) * 0.5).round() as i32,
+            None => height,
+        }
     }
 
     /// Width in pixels of `text`, advancing exactly as `draw_text` does.
@@ -77,33 +75,47 @@ impl TextBoxDrawer {
         text.chars().map(|ch| self.font.rasterize(ch).0.advance_width).sum()
     }
 
-    /// Screen x of the caret when `before_caret` is the text to its left.
-    pub fn caret_x(&mut self, before_caret: &str) -> i32 {
-        self.margin_xy.0 + self.text_width(before_caret).round() as i32
+    /// Screen x of the caret when `before_caret` is the text to its left, for
+    /// text drawn into `rect`.
+    pub fn caret_x(&mut self, rect: Rect, before_caret: &str) -> i32 {
+        rect.x + self.text_width(before_caret).round() as i32
     }
 
-    /// Screen y range (top inclusive, bottom exclusive) of the caret for a
-    /// row starting at `y`, spanning the font's ascent to descent.
-    pub fn caret_y_range(&self, y: i32) -> (i32, i32) {
-        let base = y + self.baseline + self.margin_xy.1;
+    /// Screen y range (top inclusive, bottom exclusive) of the caret for text
+    /// drawn into `rect`, spanning the font's ascent to descent.
+    pub fn caret_y_range(&self, rect: Rect) -> (i32, i32) {
+        let base = rect.y + self.baseline(rect.h);
         match self.font.line_metrics() {
             Some(m) => (base - m.ascent.round() as i32, base - m.descent.round() as i32),
             None => (base - self.font.size as i32, base),
         }
     }
 
-    pub fn draw_text(&mut self, buffer: &mut PixelBuffer, text: &str, xy: (i32, i32), color_bgr: Option<[u8; 3]>) {
+    /// Like `draw_text`, but the text ends at the right edge of `rect` instead
+    /// of starting at the left.
+    pub fn draw_text_right(&mut self, buffer: &mut PixelBuffer, text: &str, rect: Rect, color_bgr: Option<[u8; 3]>) {
+        let text_w = self.text_width(text).round() as i32;
+        let rect = Rect {
+            x: rect.right() - text_w,
+            w: text_w,
+            ..rect
+        };
+        self.draw_text(buffer, text, rect, color_bgr);
+    }
+
+    pub fn draw_text(&mut self, buffer: &mut PixelBuffer, text: &str, rect: Rect, color_bgr: Option<[u8; 3]>) {
         let txt_color = color_bgr.unwrap_or(self.color_bgr);
         let (buf_w, buf_h) = buffer.get_wh();
+        let baseline = self.baseline(rect.h);
 
-        let mut curr_x_pos: f32 = xy.0 as f32;
+        let mut curr_x_pos: f32 = rect.x as f32;
         for ch in text.chars() {
             let (metrics, coverage) = self.font.rasterize(ch);
 
             // fontdue's ymin is the distance from the baseline up to the bottom
             // of the bitmap, so the top edge on screen is baseline - height - ymin.
-            let char_x = curr_x_pos.round() as i32 + metrics.xmin + self.margin_xy.0;
-            let char_y = xy.1 + self.baseline - metrics.height as i32 - metrics.ymin + self.margin_xy.1;
+            let char_x = curr_x_pos.round() as i32 + metrics.xmin;
+            let char_y = rect.y + baseline - metrics.height as i32 - metrics.ymin;
 
             for row in 0..metrics.height {
                 // Skip drawing if we go out of bounds

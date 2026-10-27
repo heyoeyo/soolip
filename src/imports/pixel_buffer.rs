@@ -1,6 +1,6 @@
 use memmap2::MmapMut;
 
-use crate::imports::icons::Icon;
+use crate::imports::layout::Rect;
 
 pub const BYTES_PER_PIXEL: usize = 4;
 pub const BPP_I32: i32 = BYTES_PER_PIXEL as i32;
@@ -29,19 +29,36 @@ impl PixelBuffer {
         }
     }
 
-    /// Fills the full-width rows from `y1` (inclusive) to `y2` (exclusive) with
-    /// a solid BGRA color, clipped to the buffer bounds.
-    pub fn fill_rows(&mut self, (y1, y2): (i32, i32), color_bgra: [u8; BYTES_PER_PIXEL]) {
-        let y1 = y1.max(0);
-        let y2 = y2.min(self.height);
-        if y1 >= y2 {
+    /// Fills `rect` with a solid BGRA color, clipped to the buffer bounds.
+    pub fn fill_rect(&mut self, rect: Rect, color_bgra: [u8; BYTES_PER_PIXEL]) {
+        let x1 = rect.x.max(0);
+        let x2 = rect.right().min(self.width);
+        let y1 = rect.y.max(0);
+        let y2 = rect.bottom().min(self.height);
+        if x1 >= x2 || y1 >= y2 {
             return;
         }
 
-        let start = (y1 * self.width * BPP_I32) as usize;
-        let end = (y2 * self.width * BPP_I32) as usize;
-        for pixel in self.pixels[start..end].chunks_exact_mut(BYTES_PER_PIXEL) {
-            pixel.copy_from_slice(&color_bgra);
+        for y in y1..y2 {
+            let start = ((y * self.width + x1) * BPP_I32) as usize;
+            let end = ((y * self.width + x2) * BPP_I32) as usize;
+            for pixel in self.pixels[start..end].chunks_exact_mut(BYTES_PER_PIXEL) {
+                pixel.copy_from_slice(&color_bgra);
+            }
+        }
+    }
+
+    /// Draws a `thickness`-wide frame along the buffer's outer edge.
+    pub fn draw_border(&mut self, thickness: i32, color_bgra: [u8; BYTES_PER_PIXEL]) {
+        let (w, h) = (self.width, self.height);
+        let side_h = h - 2 * thickness; // Side strips sit between the top and bottom ones
+        for strip in [
+            Rect { x: 0, y: 0, w, h: thickness },
+            Rect { x: 0, y: h - thickness, w, h: thickness },
+            Rect { x: 0, y: thickness, w: thickness, h: side_h },
+            Rect { x: w - thickness, y: thickness, w: thickness, h: side_h },
+        ] {
+            self.fill_rect(strip, color_bgra);
         }
     }
 
@@ -57,11 +74,13 @@ impl PixelBuffer {
         }
     }
 
-    /// Draws `icon` with its top-left corner at `(x, y)`, clipped to the buffer
-    /// bounds (the position may be partly or fully off-screen). Uses the
-    /// premultiplied "over" blend: `dst = src + dst * (1 - src_alpha)`.
-    pub fn draw_icon(&mut self, icon: &Icon, (x, y): (i32, i32)) {
-        let (icon_w, icon_h) = icon.get_wh();
+    /// Draws `icon`, a `size` x `size` square of premultiplied BGRA pixels, with
+    /// its top-left corner at `(x, y)`, clipped to the buffer bounds (the
+    /// position may be partly or fully off-screen). Uses the premultiplied
+    /// "over" blend: `dst = src + dst * (1 - src_alpha)`.
+    pub fn draw_icon(&mut self, icon: &[u8], size: i32, (x, y): (i32, i32)) {
+        assert_eq!(icon.len(), (size * size * BPP_I32) as usize, "icon isn't size x size pixels");
+        let (icon_w, icon_h) = (size, size);
         let x1 = x.max(0);
         let x2 = (x + icon_w).min(self.width);
         let y1 = y.max(0);
@@ -74,7 +93,7 @@ impl PixelBuffer {
         for dst_y in y1..y2 {
             let src_start = (((dst_y - y) * icon_w + (x1 - x)) * BPP_I32) as usize;
             let dst_start = ((dst_y * self.width + x1) * BPP_I32) as usize;
-            let src_row = icon.get_slice(src_start, row_bytes);
+            let src_row = &icon[src_start..src_start + row_bytes];
             let dst_row = &mut self.pixels[dst_start..dst_start + row_bytes];
 
             for (dst, src) in dst_row

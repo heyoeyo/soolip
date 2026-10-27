@@ -1,6 +1,7 @@
 use std::time::Duration;
 
-pub const DISPLAY_WH: (i32, i32) = (760, 480);
+// The window's height isn't set here: it follows from the rows below (see `Layout`).
+pub const DISPLAY_WIDTH: i32 = 640;
 
 // Debug: draw each frame's render time in the bottom-right corner and print per-icon load times.
 pub const SHOW_RENDER_TIME: bool = true;
@@ -9,21 +10,46 @@ pub const SHOW_RENDER_TIME: bool = true;
 pub const TERMINAL: Option<&str> = Some("footclient");
 
 pub const FONT_BYTES: &[u8] = include_bytes!("../resources/SourceCodePro-Regular.ttf");
-pub const FONT_SIZE: f32 = 24.0;
+pub const MISSING_ICON_SVG_BYTES: &[u8] = include_bytes!("../resources/missing_icon.svg");
+
+// Each section (input, list, footer) has its own text drawer, so its own font size.
+pub const INPUT_FONT_SIZE: f32 = 28.0;
+pub const LIST_FONT_SIZE: f32 = 20.0;
+pub const FOOTER_FONT_SIZE: f32 = 20.0;
+
+// Thin border around the whole window, inside the window's width.
+pub const BORDER_WIDTH: i32 = 2;
+pub const BORDER_COLOR_BGRA: [u8; 4] = [0x00, 0x00, 0x00, 0xFF];
+
+// Divider line between the text box and the list. Any space around it comes from the
+// neighbouring sections (the input's height and the list's padding).
+pub const DIVIDER_HEIGHT: i32 = 2;
+pub const DIVIDER_INSET_X: i32 = 0; // Stops the line short of the border on both sides
+pub const DIVIDER_COLOR_BGRA: [u8; 4] = [0x00, 0x00, 0x00, 0xFF];
 
 // Text box geometry and colors (BGRA / BGR byte order to match Argb8888).
-pub const BOX_MARGIN_XY: (i32, i32) = (20, 0);
-pub const BOX_HEIGHT: i32 = 44;
-pub const BOX_COLOR_BGRA: [u8; 4] = [0x22, 0x22, 0x22, 0xFF];
-pub const PLACEHOLDER_COLOR_BGR: [u8; 3] = [0x99, 0x99, 0x99];
+pub const INPUT_PADDING_X: i32 = 20;
+pub const INPUT_HEIGHT: i32 = 64;
+pub const INPUT_BG_COLOR_BGRA: [u8; 4] = [0x40, 0x40, 0x40, 0xFF];
+pub const PLACEHOLDER_TXT_COLOR_BGR: [u8; 3] = [0x99, 0x99, 0x99];
 pub const PLACEHOLDER_TEXT: &str = "Search...";
 pub const CARET_COLOR_BGRA: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
 
-// Result list drawn below the text box. Rows share the box height so the
-// drawer's baseline (computed for BOX_HEIGHT) lines up in every row.
-pub const LIST_ROW_HEIGHT: i32 = BOX_HEIGHT;
+// Result list drawn below the text box. All rows sit inside the list's padding,
+// and each row's highlight and content are inset further, as set below.
+pub const LIST_ROW_HEIGHT: i32 = 48;
 pub const LIST_MAX_ROWS: usize = 8;
-pub const LIST_SELECTED_COLOR_BGRA: [u8; 4] = [0x55, 0x55, 0x55, 0xFF];
+pub const LIST_INSET_X: i32 = 8;
+pub const LIST_INSET_Y: i32 = 8;
+pub const LIST_HIGHLIGHT_INSET_X: i32 = 0;
+pub const LIST_HIGHLIGHT_INSET_Y: i32 = 0;
+pub const LIST_ROW_PADDING_X: i32 = 12; // Space left and right of a row's icon and name
+pub const LIST_SELECTED_BG_COLOR_BGRA: [u8; 4] = [0x55, 0x55, 0x55, 0xFF];
+
+// Footer below the list, reserved for diagnostics text.
+pub const FOOTER_HEIGHT: i32 = 36;
+pub const FOOTER_PADDING_X: i32 = 20; // Space left and right of the footer text
+pub const FOOTER_BG_COLOR_BGRA: [u8; 4] = [0x37, 0x37, 0x37, 0xFF];
 
 // App icons settings
 pub const ICON_SIZE: i32 = 32;

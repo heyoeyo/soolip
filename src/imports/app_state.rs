@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::time::Instant;
 
 use memmap2::MmapMut;
@@ -9,15 +8,12 @@ use wayland_client::protocol::{
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
 use crate::imports;
-use imports::app_listing::AppList;
-use imports::config::{
-    BOX_COLOR_BGRA, BOX_HEIGHT, BOX_MARGIN_XY, CARET_COLOR_BGRA, DISPLAY_WH, FONT_BYTES, FONT_SIZE, ICON_SIZE,
-    ICON_TEXT_GAP, LIST_MAX_ROWS, LIST_ROW_HEIGHT, LIST_SELECTED_COLOR_BGRA, PLACEHOLDER_COLOR_BGR, PLACEHOLDER_TEXT,
-    SHOW_RENDER_TIME, TERMINAL,
-};
-use imports::icons::{Icon, IconLoader};
+use imports::app_listing::{AppList, print_desktop_entry_info};
+use imports::config as cfg;
+use imports::icons::IconData;
 use imports::keyboard::{KeyAction, KeyData};
-use imports::launch::launch;
+use imports::launch::{launch, show_notification};
+use imports::layout::Layout;
 use imports::pixel_buffer::PixelBuffer;
 use imports::text::TextBoxDrawer;
 use imports::text_input::UserTextInput;
@@ -59,10 +55,12 @@ pub struct AppState {
     qhandle: QueueHandle<AppState>,
     menu_mode: Mode,
     apps_list: AppList,
-    txtdrawer: TextBoxDrawer,
+    input_text: TextBoxDrawer,
+    list_text: TextBoxDrawer,
+    footer_text: TextBoxDrawer,
     display_buffer: PixelBuffer,
-    icon_cache: HashMap<String, Option<Icon>>,
-    icon_loader: IconLoader,
+    layout: Layout,
+    icons: IconData,
     needs_redraw: bool,
     wait_for_compositor: bool,
 }
@@ -77,7 +75,10 @@ impl AppState {
         pixels: MmapMut,
         qhandle: QueueHandle<AppState>,
         key_data: KeyData,
+        layout: Layout,
     ) -> Self {
+        let (apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL);
+        let icons = IconData::new(cfg::ICON_SIZE, icon_names);
         Self {
             compositor,
             shm,
@@ -88,11 +89,13 @@ impl AppState {
             user_input: UserTextInput::new(),
             qhandle,
             menu_mode: Mode::AppSearch,
-            apps_list: AppList::read_system_entries(TERMINAL),
-            txtdrawer: TextBoxDrawer::new_from_font_bytes(FONT_BYTES, FONT_SIZE, BOX_HEIGHT, BOX_MARGIN_XY),
-            display_buffer: PixelBuffer::new(pixels, DISPLAY_WH),
-            icon_cache: HashMap::new(),
-            icon_loader: IconLoader::new(ICON_SIZE),
+            apps_list,
+            input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
+            list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE),
+            footer_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::FOOTER_FONT_SIZE),
+            display_buffer: PixelBuffer::new(pixels, layout.size),
+            layout,
+            icons,
             needs_redraw: false,
             wait_for_compositor: false,
         }
@@ -126,75 +129,85 @@ impl AppState {
 
         // Text box background: a full-width band of rows near the top.
         self.display_buffer
-            .fill_rows((0, BOX_HEIGHT + BOX_MARGIN_XY.1), BOX_COLOR_BGRA);
+            .fill_rect(self.layout.input, cfg::INPUT_BG_COLOR_BGRA);
+        self.display_buffer
+            .fill_rect(self.layout.top_divider, cfg::DIVIDER_COLOR_BGRA);
+        self.display_buffer
+            .fill_rect(self.layout.bot_divider, cfg::DIVIDER_COLOR_BGRA);
+        self.display_buffer
+            .fill_rect(self.layout.footer, cfg::FOOTER_BG_COLOR_BGRA);
 
         let (text, txt_color) = if self.user_input.is_empty() {
-            (PLACEHOLDER_TEXT, Some(PLACEHOLDER_COLOR_BGR))
+            (cfg::PLACEHOLDER_TEXT, Some(cfg::PLACEHOLDER_TXT_COLOR_BGR))
         } else {
             (self.user_input.as_str(), None)
         };
-        self.txtdrawer
-            .draw_text(&mut self.display_buffer, text, (0, 0), txt_color);
+        let input_text_rect = self.layout.input.inset(cfg::INPUT_PADDING_X, 0);
+        self.input_text
+            .draw_text(&mut self.display_buffer, text, input_text_rect, txt_color);
 
-        let caret_x = self.txtdrawer.caret_x(self.user_input.before_cursor());
-        let caret_y = self.txtdrawer.caret_y_range(0);
-        self.display_buffer.draw_vline(caret_x, caret_y, CARET_COLOR_BGRA);
+        let caret_x = self
+            .input_text
+            .caret_x(input_text_rect, self.user_input.before_cursor());
+        let caret_y = self.input_text.caret_y_range(input_text_rect);
+        self.display_buffer.draw_vline(caret_x, caret_y, cfg::CARET_COLOR_BGRA);
 
         if self.menu_mode == Mode::AppSearch {
-            for (row, (app, is_selected)) in self.apps_list.get_visible_entries(LIST_MAX_ROWS).enumerate() {
-                let y = BOX_HEIGHT + BOX_MARGIN_XY.1 + row as i32 * LIST_ROW_HEIGHT;
+            for (row, (app, is_selected)) in self.apps_list.get_visible_entries(cfg::LIST_MAX_ROWS).enumerate() {
+                let row_rect = self.layout.list_row(row);
+                // Content is padded from the row itself, independent of the highlight's inset.
+                let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
                 if is_selected {
-                    self.display_buffer
-                        .fill_rows((y, y + LIST_ROW_HEIGHT), LIST_SELECTED_COLOR_BGRA);
+                    self.display_buffer.fill_rect(
+                        row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y),
+                        cfg::LIST_SELECTED_BG_COLOR_BGRA,
+                    );
                 }
 
-                // Load on first sight (visible rows only), then reuse from the cache.
-                if let Some(icon_str) = &app.icon_str {
-                    if !self.icon_cache.contains_key(icon_str) {
-                        let start = Instant::now();
-                        let icon = self.icon_loader.load(icon_str);
-                        if SHOW_RENDER_TIME {
-                            println!(
-                                "Icon '{icon_str}': {} in {:.2?}",
-                                if icon.is_some() {
-                                    "loaded"
-                                } else {
-                                    "not found/unsupported"
-                                },
-                                start.elapsed()
-                            );
-                        }
-                        self.icon_cache.insert(icon_str.clone(), icon);
-                    }
-                    if let Some(Some(icon)) = self.icon_cache.get(icon_str) {
-                        let icon_y = y + (LIST_ROW_HEIGHT - ICON_SIZE) / 2;
-                        self.display_buffer.draw_icon(icon, (BOX_MARGIN_XY.0, icon_y));
-                    }
-                }
+                // Icons load on first sight (visible rows only) and are cached.
+                // Missing icons (including apps with no `Icon=`) draw the placeholder.
+                let icon_y = content_rect.y + (content_rect.h - cfg::ICON_SIZE) / 2;
+                self.display_buffer.draw_icon(
+                    self.icons.get_pixels(app.icon_id),
+                    cfg::ICON_SIZE,
+                    (content_rect.x, icon_y),
+                );
 
                 // The text always leaves room for an icon so names line up
                 // whether or not an icon was found.
-                let text_x = ICON_SIZE + ICON_TEXT_GAP;
-                self.txtdrawer
-                    .draw_text(&mut self.display_buffer, &app.name, (text_x, y), None);
+                let name_rect = content_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
+                self.list_text
+                    .draw_text(&mut self.display_buffer, &app.name, name_rect, None);
             }
         }
 
-        if SHOW_RENDER_TIME {
+        self.display_buffer
+            .draw_border(cfg::BORDER_WIDTH, cfg::BORDER_COLOR_BGRA);
+
+        if cfg::SHOW_RENDER_TIME {
             // Drawn last so it covers everything above; its own drawing isn't counted.
             let label = format!("{:.2?}", redraw_start.elapsed());
-            let label_w = self.txtdrawer.text_width(&label).round() as i32;
-            // draw_text adds the left margin to x, so subtract it twice to leave a right margin.
-            let x = DISPLAY_WH.0 - 2 * BOX_MARGIN_XY.0 - label_w;
-            let y = DISPLAY_WH.1 - LIST_ROW_HEIGHT;
-            self.txtdrawer
-                .draw_text(&mut self.display_buffer, &label, (x, y), Some(PLACEHOLDER_COLOR_BGR));
+            let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+            if let Some(selected_entry) = self.apps_list.selected_entry() {
+                self.footer_text.draw_text(
+                    &mut self.display_buffer,
+                    &selected_entry.id,
+                    footer_text_rect,
+                    Some(cfg::PLACEHOLDER_TXT_COLOR_BGR),
+                );
+            }
+            self.footer_text.draw_text_right(
+                &mut self.display_buffer,
+                &label,
+                footer_text_rect,
+                Some(cfg::PLACEHOLDER_TXT_COLOR_BGR),
+            );
         }
 
         // The frame request takes effect with the commit below, so it must come first.
         self.surface.frame(&self.qhandle, ());
         self.surface.attach(Some(&self.buffer), 0, 0);
-        self.surface.damage_buffer(0, 0, DISPLAY_WH.0, DISPLAY_WH.1);
+        self.surface.damage_buffer(0, 0, self.layout.size.0, self.layout.size.1);
         self.surface.commit();
         println!("Redrew surface");
     }
@@ -229,13 +242,14 @@ impl AppState {
                 redraw = true;
             }
             KeyAction::ScrollRows(delta) => {
-                redraw = self.menu_mode == Mode::AppSearch && self.apps_list.move_selection(*delta, LIST_MAX_ROWS);
+                redraw = self.menu_mode == Mode::AppSearch && self.apps_list.move_selection(*delta, cfg::LIST_MAX_ROWS);
             }
             KeyAction::ScrollToStart => {
-                redraw = self.menu_mode == Mode::AppSearch && self.apps_list.move_selection_to_start(LIST_MAX_ROWS);
+                redraw =
+                    self.menu_mode == Mode::AppSearch && self.apps_list.move_selection_to_start(cfg::LIST_MAX_ROWS);
             }
             KeyAction::ScrollToEnd => {
-                redraw = self.menu_mode == Mode::AppSearch && self.apps_list.move_selection_to_end(LIST_MAX_ROWS);
+                redraw = self.menu_mode == Mode::AppSearch && self.apps_list.move_selection_to_end(cfg::LIST_MAX_ROWS);
             }
             KeyAction::InsertText(text) => {
                 user_input.insert_str(text);
@@ -264,6 +278,19 @@ impl AppState {
             KeyAction::MoveWordRight => redraw = user_input.move_word_right(),
             KeyAction::MoveToStart => redraw = user_input.home(),
             KeyAction::MoveToEnd => redraw = user_input.end(),
+            KeyAction::DebugInfo => {
+                if self.menu_mode == Mode::AppSearch
+                    && let Some(app) = self.apps_list.selected_entry()
+                {
+                    println!();
+                    println!("--- {} ---", app.name);
+                    let desktop_path = print_desktop_entry_info(&app.id);
+                    self.icons.print_info(app.icon_id);
+                    let path_text =
+                        desktop_path.map_or_else(|| "desktop file not found".to_string(), |p| p.display().to_string());
+                    show_notification(&app.name, &path_text, 15000);
+                }
+            }
         }
 
         if reorder_apps_list {

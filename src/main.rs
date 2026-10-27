@@ -16,8 +16,8 @@ use zwlr_layer_shell_v1::ZwlrLayerShellV1;
 // Custom library imports
 mod imports;
 use imports::app_state::AppState;
-use imports::config::DISPLAY_WH;
 use imports::keyboard::{KeyAction, KeyData};
+use imports::layout::Layout;
 
 /// Allocates a single shm-backed buffer for the lifetime of the app, mmap'd for
 /// direct pixel writes so redrawing doesn't require recreating the buffer each time.
@@ -72,11 +72,13 @@ fn main() {
         &qh,
         surface.clone(),
     );
-    layer_surface.set_size(DISPLAY_WH.0 as u32, DISPLAY_WH.1 as u32);
+    let layout = Layout::new();
+    let (display_w, display_h) = layout.size;
+    layer_surface.set_size(display_w as u32, display_h as u32);
     layer_surface.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand);
     surface.commit();
 
-    let (buffer, pixels) = create_buffer(DISPLAY_WH, &shm, &qh);
+    let (buffer, pixels) = create_buffer(layout.size, &shm, &qh);
 
     let mut event_loop: EventLoop<'static, AppState> = EventLoop::try_new().expect("Failed to create event loop");
     let loop_handle = event_loop.handle();
@@ -100,6 +102,7 @@ fn main() {
         pixels,
         qh.clone(),
         KeyData::new(loop_handle.clone(), action_sender),
+        layout,
     );
 
     // Process the initial configure event (and draw the first frame) before

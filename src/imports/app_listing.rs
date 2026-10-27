@@ -1,16 +1,19 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use crate::imports::icons::{IconId, MISSING_ICON};
 
 /// One launchable application, as described by a `.desktop` file.
 #[derive(Debug, Clone)]
 pub struct AppEntry {
     pub id: String,
-    pub name: String,             // Name that appears in menu
-    pub name_lower: String,       // Lowercase copy of name, for filtering by keystroke
-    pub exec: String,             // Execution command
-    pub icon_str: Option<String>, // 'Icon' in .desktop entry (can be a name or path or missing)
+    pub name: String,       // Name that appears in menu
+    pub name_lower: String, // Lowercase copy of name, for filtering by keystroke
+    pub exec: String,       // Execution command
+    pub icon_id: IconId,    // Which icon to draw; `MISSING_ICON` if there's no `Icon=` entry
+    icon_str: Option<String>,
 }
 
 /// Directories that may contain `applications/*.desktop`, highest priority first
@@ -36,6 +39,52 @@ fn application_dirs() -> Vec<PathBuf> {
     }
 
     dirs
+}
+
+/// Finds the `.desktop` file that the entry `id` was loaded from. The loader keeps
+/// the first file with a given name in priority order, so the first match here is it.
+fn find_desktop_file(id: &str) -> Option<PathBuf> {
+    let file_name = format!("{id}.desktop");
+    application_dirs()
+        .into_iter()
+        .map(|dir| dir.join(&file_name))
+        .find(|path| path.is_file())
+}
+
+/// Debugging aid: prints where the entry `id` came from and every plain key of
+/// its `[Desktop Entry]` group, re-reading the file rather than storing the data.
+/// Returns the file's path, if it was found.
+pub fn print_desktop_entry_info(id: &str) -> Option<PathBuf> {
+    let Some(path) = find_desktop_file(id) else {
+        println!("Desktop file: not found for id '{id}'");
+        return None;
+    };
+    println!("Desktop file: {}", path.display());
+    let Ok(contents) = fs::read_to_string(&path) else {
+        println!("  (couldn't read file)");
+        return Some(path);
+    };
+
+    let mut in_main_group = false;
+    for line in contents.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_main_group = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_main_group {
+            continue;
+        }
+        // Localized keys like `Name[de]` are skipped to keep the output short.
+        if let Some((key, value)) = line.split_once('=')
+            && !key.contains('[')
+        {
+            println!("  {} = {}", key.trim(), value.trim());
+        }
+    }
+    Some(path)
 }
 
 /// Parses the `[Desktop Entry]` group of a `.desktop` file. Returns `None` for
@@ -97,7 +146,28 @@ fn parse_desktop_entry(id: &str, contents: &str, terminal: Option<&str>) -> Opti
         name,
         exec,
         icon_str,
+        icon_id: MISSING_ICON,
     })
+}
+
+/// Gives each distinct `Icon=` value an `IconId` and stores it in the entries
+/// that use it, so apps sharing an icon share an id. Ids count up in the order
+/// icons are first seen. Returns the names indexed by id; index 0 is the
+/// missing-icon placeholder and has no name (empty string).
+fn assign_icon_ids(entries: &mut [AppEntry]) -> Vec<String> {
+    let mut names = vec![String::new()];
+    let mut ids: HashMap<String, IconId> = HashMap::new();
+    for app in entries {
+        let Some(name) = app.icon_str.take() else {
+            continue;
+        };
+        let next_id = names.len() as IconId;
+        app.icon_id = *ids.entry(name.clone()).or_insert_with(|| {
+            names.push(name);
+            next_id
+        });
+    }
+    names
 }
 
 /// Removes field codes such as `%u` / `%F` from an `Exec` line (they stand in
@@ -168,8 +238,11 @@ pub struct AppList {
 impl AppList {
     /// Scans the system for app entries; the initial order shows all of them.
     /// `terminal` is the command that runs terminal apps; without one they are left out.
-    pub fn read_system_entries(terminal: Option<&str>) -> Self {
-        let entries = load_from_app_directories(terminal);
+    /// Also returns the `Icon=` values (theme names or paths) indexed by `IconId`,
+    /// where index 0 is the placeholder. The list itself doesn't keep them.
+    pub fn read_system_entries(terminal: Option<&str>) -> (Self, Vec<String>) {
+        let mut entries = load_from_app_directories(terminal);
+        let icon_names = assign_icon_ids(&mut entries);
         // Capacity for every app, the most a filter can ever return, so it never regrows.
         let order = Vec::with_capacity(entries.len());
         let mut list = Self {
@@ -179,7 +252,7 @@ impl AppList {
             scroll: 0,
         };
         list.order_by_query("");
-        list
+        (list, icon_names)
     }
 
     /// Recomputes which apps match `query` (case-insensitive substring) and
@@ -285,7 +358,28 @@ impl AppList {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_desktop_entry;
+    use super::{assign_icon_ids, parse_desktop_entry};
+    use crate::imports::icons::MISSING_ICON;
+
+    fn app_with_icon(icon: Option<&str>) -> super::AppEntry {
+        let icon_line = icon.map(|i| format!("Icon={i}\n")).unwrap_or_default();
+        let contents = format!("[Desktop Entry]\nType=Application\nName=App\nExec=app\n{icon_line}");
+        parse_desktop_entry("app", &contents, None).unwrap()
+    }
+
+    #[test]
+    fn apps_sharing_an_icon_share_an_id() {
+        let mut apps = [
+            app_with_icon(Some("a")),
+            app_with_icon(None),
+            app_with_icon(Some("b")),
+            app_with_icon(Some("a")),
+        ];
+        let names = assign_icon_ids(&mut apps);
+        assert_eq!(names, ["", "a", "b"]);
+        let ids: Vec<_> = apps.iter().map(|a| a.icon_id).collect();
+        assert_eq!(ids, [1, MISSING_ICON, 2, 1]);
+    }
 
     const TERMINAL_APP: &str = "[Desktop Entry]\nType=Application\nName=Htop\nExec=htop -d 5\nTerminal=true\n";
 

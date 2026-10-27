@@ -3,6 +3,7 @@ pub mod app_state;
 pub mod config;
 pub mod icons;
 pub mod keyboard;
+pub mod layout;
 pub mod launch;
 pub mod pixel_buffer;
 pub mod text;

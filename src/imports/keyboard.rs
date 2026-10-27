@@ -10,7 +10,7 @@ use xkbcommon::xkb;
 
 use crate::imports;
 use imports::app_state::AppState;
-use imports::config::{DEFAULT_REPEAT_DELAY, DEFAULT_REPEAT_INTERVAL, LIST_MAX_ROWS};
+use imports::config as cfg;
 
 /// Key repeat settings plus the currently repeating key (if any). Note that there is no
 /// repeat event from the compositor -> We manually repeat until we see that the key is released
@@ -24,8 +24,8 @@ struct KeyRepeater {
 impl KeyRepeater {
     fn new(loop_handle: LoopHandle<'static, AppState>, action_sender: Sender<KeyAction>) -> Self {
         return KeyRepeater {
-            delay: DEFAULT_REPEAT_DELAY,
-            interval: Some(DEFAULT_REPEAT_INTERVAL),
+            delay: cfg::DEFAULT_REPEAT_DELAY,
+            interval: Some(cfg::DEFAULT_REPEAT_INTERVAL),
             active: None,
             loop_handle: loop_handle,
             action_sender: action_sender,
@@ -180,6 +180,7 @@ pub enum KeyAction {
     MoveWordRight,
     MoveToStart,
     MoveToEnd,
+    DebugInfo,
 }
 
 /// Maps a key press to its action, or `None` if the key does nothing.
@@ -191,8 +192,8 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool) -> Option<KeyA
         (k::KEY_Tab, _) => Some(KeyAction::NextMode),
         (k::KEY_Up, _) => Some(KeyAction::ScrollRows(-1)),
         (k::KEY_Down, _) => Some(KeyAction::ScrollRows(1)),
-        (k::KEY_Page_Up, _) => Some(KeyAction::ScrollRows(-(LIST_MAX_ROWS as isize))),
-        (k::KEY_Page_Down, _) => Some(KeyAction::ScrollRows(LIST_MAX_ROWS as isize)),
+        (k::KEY_Page_Up, _) => Some(KeyAction::ScrollRows(-(cfg::LIST_MAX_ROWS as isize))),
+        (k::KEY_Page_Down, _) => Some(KeyAction::ScrollRows(cfg::LIST_MAX_ROWS as isize)),
         (k::KEY_BackSpace, false) => Some(KeyAction::DeleteCharLeft),
         (k::KEY_Delete, false) => Some(KeyAction::DeleteCharRight),
         (k::KEY_BackSpace, true) => Some(KeyAction::DeleteWordLeft),
@@ -205,6 +206,7 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool) -> Option<KeyA
         (k::KEY_End, false) => Some(KeyAction::MoveToEnd),
         (k::KEY_Home, true) => Some(KeyAction::ScrollToStart),
         (k::KEY_End, true) => Some(KeyAction::ScrollToEnd),
+        (k::KEY_i | k::KEY_I, true) => Some(KeyAction::DebugInfo),
         // Keys like Tab/Enter/Escape also report utf8, but as control
         // characters (as does Ctrl+letter), so only genuine text is inserted.
         _ if !utf8.is_empty() && !utf8.chars().any(char::is_control) => Some(KeyAction::InsertText(utf8.to_owned())),

@@ -49,7 +49,13 @@ fn split_exec(exec: &str) -> Vec<String> {
 /// Replaces anything systemd doesn't allow in a unit name with `_`.
 fn sanitize_unit_part(part: &str) -> String {
     part.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
@@ -106,10 +112,7 @@ mod tests {
 
     #[test]
     fn keeps_quoted_sections_together() {
-        assert_eq!(
-            split_exec(r#""/opt/My App/run" --flag"#),
-            ["/opt/My App/run", "--flag"]
-        );
+        assert_eq!(split_exec(r#""/opt/My App/run" --flag"#), ["/opt/My App/run", "--flag"]);
         assert_eq!(split_exec(r#"sh -c "echo hi""#), ["sh", "-c", "echo hi"]);
     }
 
@@ -122,5 +125,23 @@ mod tests {
     fn drops_empty_arguments() {
         assert_eq!(split_exec(r#"app "" --x"#), ["app", "--x"]);
         assert!(split_exec("   ").is_empty());
+    }
+}
+
+/// Shows a desktop notification by running `notify-send` (it talks to the
+/// notification daemon over D-Bus). Doesn't wait for it; if `notify-send`
+/// isn't installed the error is only printed. `body` may contain markup in
+/// some daemons, so `&`, `<` and `>` are escaped.
+pub fn show_notification(title: &str, body: &str, timeout_ms: u32) {
+    let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    if let Err(err) = Command::new("notify-send")
+        .arg("-t")
+        .arg(timeout_ms.to_string())
+        .arg("--")
+        .arg(title)
+        .arg(body)
+        .spawn()
+    {
+        eprintln!("Couldn't run notify-send: {err}");
     }
 }

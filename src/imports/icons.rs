@@ -5,54 +5,134 @@ use std::path::{Path, PathBuf};
 use freedesktop_icons::lookup;
 
 use crate::imports;
-use imports::config::ICON_THEME;
+use imports::config as cfg;
 
+pub type IconId = u32;
+pub const MISSING_ICON: IconId = 0; // First slot used to hold 'missing' icon image
 pub const BYTES_PER_PIXEL: usize = 4;
 
-/// A decoded image in the same format as `PixelBuffer`: BGRA bytes with
-/// premultiplied alpha (each color channel already multiplied by alpha),
-/// stored row by row with no padding.
-pub struct Icon {
-    width: i32,
-    height: i32,
-    data: Vec<u8>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IconState {
+    NotLoaded,
+    Missing,
+    Loaded,
 }
 
-impl Icon {
-    /// Panics if `data` isn't exactly `width * height` BGRA pixels, since a
-    /// wrong length would make `PixelBuffer::blit` read out of bounds.
-    pub fn new(width: i32, height: i32, data: Vec<u8>) -> Self {
-        assert_eq!(
-            data.len(),
-            width as usize * height as usize * BYTES_PER_PIXEL,
-            "icon data length doesn't match its dimensions"
-        );
-        Self { width, height, data }
+/// Everything needed to draw icons: the names to load, the loader that reads
+/// them, and the atlas that caches the result. Icons are loaded on first use.
+pub struct IconData {
+    atlas: IconAtlas,
+    loader: IconLoader,
+    names: Vec<String>, // `Icon=` value of each icon id (index 0 is the placeholder)
+}
+
+impl IconData {
+    /// `names` is indexed by `IconId`; index 0 is the placeholder and has no name.
+    pub fn new(size_px: i32, names: Vec<String>) -> Self {
+        Self {
+            atlas: IconAtlas::new(size_px, names.len() - 1),
+            loader: IconLoader::new(size_px),
+            names,
+        }
     }
 
-    pub fn get_wh(&self) -> (i32, i32) {
-        (self.width, self.height)
+    /// The pixels to draw for `id`, loading the icon first if this is the first
+    /// request for it. Icons that can't be loaded give the placeholder instead.
+    pub fn get_pixels(&mut self, id: IconId) -> &[u8] {
+        if self.atlas.needs_load(id) {
+            self.atlas.load(id, &mut self.loader, &self.names[id as usize]);
+        }
+        self.atlas.get_pixels(id)
     }
 
-    pub fn get_slice(&self, start_index: usize, length: usize) -> &[u8] {
-        return &self.data[start_index..start_index + length];
+    /// Debugging aid: prints the icon's name, the file it resolves to and its load state.
+    pub fn print_info(&self, id: IconId) {
+        if id == MISSING_ICON {
+            println!("Icon: none (no `Icon=` entry, drawing placeholder)");
+            return;
+        }
+        let name = &self.names[id as usize];
+        match self.loader.resolve_path(name) {
+            Some(path) => println!("Using icon: {}", path.display()),
+            None => println!("Icon path: not found in theme '{}'", cfg::ICON_THEME),
+        }
     }
 }
 
-/// Loads icons, keeping the large temporary buffers between loads. Both only
-/// ever grow, so after the first big icon later loads usually allocate nothing
-/// but the finished `Icon`'s own pixels.
-pub struct IconLoader {
+/// All icons packed into one buffer. Every icon is the same size.
+/// Icon data is stored at index: `id * bytes per icon`.
+/// Slot 0 is the missing-icon placeholder. Real icons use ids 1 and up
+struct IconAtlas {
+    pixels: Vec<u8>,
+    state: Vec<IconState>,
+    bytes_per_icon: usize,
+}
+
+impl IconAtlas {
+    /// Room for `icon_count` real icons plus the placeholder in slot 0.
+    pub fn new(size_px: i32, icon_count: usize) -> Self {
+        let bytes_per_icon = size_px as usize * size_px as usize * BYTES_PER_PIXEL;
+        let slots = icon_count + 1;
+        let mut atlas = Self {
+            pixels: vec![0; slots * bytes_per_icon],
+            state: vec![IconState::NotLoaded; slots],
+            bytes_per_icon: bytes_per_icon,
+        };
+
+        // Fill in 'missing' icon image
+        render_svg_data(cfg::MISSING_ICON_SVG_BYTES, size_px, atlas.get_pixels_mut(MISSING_ICON))
+            .expect("embedded missing-icon svg is valid");
+        atlas.state[MISSING_ICON as usize] = IconState::Loaded;
+
+        atlas
+    }
+
+    pub fn needs_load(&self, id: IconId) -> bool {
+        self.state[id as usize] == IconState::NotLoaded
+    }
+
+    /// Loads the icon named `name` into slot `id`. If that fails the slot is
+    /// marked missing, so `slice` returns the placeholder instead.
+    pub fn load(&mut self, id: IconId, loader: &mut IconLoader, name: &str) {
+        let loaded = loader.load_into(name, self.get_pixels_mut(id)).is_some();
+        self.state[id as usize] = if loaded { IconState::Loaded } else { IconState::Missing };
+    }
+
+    /// The pixels to draw for `id`: its own, or the placeholder if it's missing.
+    /// Not-yet-loaded slots are all zeros (transparent).
+    pub fn get_pixels(&self, id: IconId) -> &[u8] {
+        let id = if self.state[id as usize] == IconState::Missing {
+            MISSING_ICON
+        } else {
+            id
+        };
+        let len = self.bytes_per_icon;
+        let start = id as usize * len;
+        &self.pixels[start..start + len]
+    }
+
+    fn get_pixels_mut(&mut self, id: IconId) -> &mut [u8] {
+        let len = self.bytes_per_icon;
+        let start = id as usize * len;
+        &mut self.pixels[start..start + len]
+    }
+}
+
+/// Helper used to load icon data without excessive memory allocations
+/// Keeps two 'scratch' spaces. One for raw loaded data (eg. png bytes or svg text)
+/// and another for holding full-size loaded image data (from pngs).
+/// Final (sized) icons are written directly into the atlas memory.
+struct IconLoader {
     size_px: i32,
-    load_cache: Vec<u8>, // Used for holding raw loaded data (e.g. png bytes of svg strings)
-    px_buffer: Vec<u8>,
+    load_cache: Vec<u8>,      // Used for holding raw loaded data (e.g. png bytes of svg strings)
+    full_png_buffer: Vec<u8>, // Holds full-sized image (eg. when loading pngs) before scaling to icon size
 }
 
 impl IconLoader {
     pub fn new(icon_size_px: i32) -> Self {
         // For debugging
         let themes = freedesktop_icons::list_themes();
-        println!("Using theme: {}", ICON_THEME);
+        println!("Using theme: {}", cfg::ICON_THEME);
         println!("Valid icon themes:");
         for entry in themes {
             println!("  {}", entry);
@@ -63,29 +143,36 @@ impl IconLoader {
         Self {
             size_px: icon_size_px,
             load_cache: Vec::with_capacity(init_capacity),
-            px_buffer: Vec::with_capacity(init_capacity),
+            full_png_buffer: Vec::with_capacity(init_capacity),
         }
     }
 
-    /// Loads the icon named by a `.desktop` `Icon=` value as a `size` x `size`
-    /// premultiplied-BGRA `Icon`. Returns `None` if no icon is found or it can't
-    /// be used (e.g. an unsupported format like xpm).
-    pub fn load(&mut self, name: &str) -> Option<Icon> {
-        let path = self.resolve_path(name)?;
-        let data = match path.extension()?.to_str()? {
+    /// Loads the icon named by a `.desktop` `Icon=` value as `size` x `size`
+    /// premultiplied-BGRA pixels, written into `dst`, which must be exactly one
+    /// icon slot (`size` x `size` x 4 bytes). Returns `None` if no icon is found
+    /// or it can't be used (e.g. an unsupported format like xpm), in which case
+    /// `dst` may be left partly written.
+    pub fn load_into(&mut self, name: &str, dst: &mut [u8]) -> Option<()> {
+        let path = self.resolve_path(name);
+        let path = path?;
+        self.load_icon_image(path, dst)
+    }
+
+    fn load_icon_image(&mut self, path: PathBuf, dst: &mut [u8]) -> Option<()> {
+        match path.extension()?.to_str()? {
             "png" => {
                 let (src_w, src_h) = self.decode_png_to_premultiplied_bgra(&path)?;
                 let size_px = self.size_px as usize;
                 if src_w == size_px && src_h == size_px {
-                    self.px_buffer.clone()
+                    dst.copy_from_slice(&self.full_png_buffer);
                 } else {
-                    resize_with_avg(&self.px_buffer, (src_w, src_h), size_px)
+                    resize_with_avg(&self.full_png_buffer, (src_w, src_h), dst, size_px);
                 }
             }
-            "svg" => self.render_svg_to_premultiplied_bgra(&path)?,
+            "svg" => self.render_svg_to_premultiplied_bgra(&path, dst)?,
             _ => return None,
-        };
-        Some(Icon::new(self.size_px, self.size_px, data))
+        }
+        Some(())
     }
 
     /// Decodes a PNG into 'pre-multiplied alpha bgra` format. The pixel data is stored
@@ -109,8 +196,8 @@ impl IconLoader {
             png::ColorType::Indexed => return None, // Already expanded above
         };
 
-        self.px_buffer.clear();
-        self.px_buffer.reserve(width * height * BYTES_PER_PIXEL);
+        self.full_png_buffer.clear();
+        self.full_png_buffer.reserve(width * height * BYTES_PER_PIXEL);
         for row in self.load_cache.chunks_exact(info.line_size).take(height) {
             for px in row[..width * channels].chunks_exact(channels) {
                 let (r, g, b, a) = match info.color_type {
@@ -119,40 +206,20 @@ impl IconLoader {
                     png::ColorType::Rgb => (px[0], px[1], px[2], 0xFF),
                     _ => (px[0], px[1], px[2], px[3]),
                 };
-                self.px_buffer.push(premultiply_alpha(b, a));
-                self.px_buffer.push(premultiply_alpha(g, a));
-                self.px_buffer.push(premultiply_alpha(r, a));
-                self.px_buffer.push(a);
+                self.full_png_buffer.push(premultiply_alpha(b, a));
+                self.full_png_buffer.push(premultiply_alpha(g, a));
+                self.full_png_buffer.push(premultiply_alpha(r, a));
+                self.full_png_buffer.push(a);
             }
         }
         Some((width, height))
     }
 
-    /// Renders an SVG to the given size as pre-multiplied BGRA bytes.
-    fn render_svg_to_premultiplied_bgra(&mut self, path: &Path) -> Option<Vec<u8>> {
+    /// Reads the SVG file at `path` and renders it at the loader's size into `dst`.
+    fn render_svg_to_premultiplied_bgra(&mut self, path: &Path, dst: &mut [u8]) -> Option<()> {
         self.load_cache.clear();
         File::open(path).ok()?.read_to_end(&mut self.load_cache).ok()?;
-        let tree = resvg::usvg::Tree::from_data(&self.load_cache, &resvg::usvg::Options::default()).ok()?;
-
-        // For convenience
-        let size_usize = self.size_px as usize;
-        let size_u32 = self.size_px as u32;
-        let size_f32 = self.size_px as f32;
-
-        // Render directly into the bytes that become the Icon, with no intermediate pixmap.
-        let mut bytes = vec![0u8; size_usize * size_usize * BYTES_PER_PIXEL];
-        let mut pixmap = resvg::tiny_skia::PixmapMut::from_bytes(&mut bytes, size_u32, size_u32)?;
-        // Scale the SVG's own coordinate space to fill the pixmap (non-square SVGs stretch).
-        let svg_size = tree.size();
-        let transform =
-            resvg::tiny_skia::Transform::from_scale(size_f32 / svg_size.width(), size_f32 / svg_size.height());
-        resvg::render(&tree, transform, &mut pixmap);
-
-        // tiny-skia produces premultiplied RGBA, so only the byte order differs from our BGRA.
-        for px in bytes.chunks_exact_mut(BYTES_PER_PIXEL) {
-            px.swap(0, 2);
-        }
-        Some(bytes)
+        render_svg_data(&self.load_cache, self.size_px, dst)
     }
 
     /// `Icon=` is either an absolute path or a theme icon name to look up.
@@ -164,10 +231,34 @@ impl IconLoader {
         // `find` prefers PNG over SVG, and falls back through the theme's parents,
         lookup(name)
             .with_size(self.size_px as u16)
-            .with_theme(ICON_THEME)
-            .with_cache()
+            .with_theme(cfg::ICON_THEME)
             .find()
     }
+}
+
+/// Renders SVG `svg` (the file's bytes) at `size_px` x `size_px` as pre-multiplied
+/// BGRA bytes into `dst`. Returns `None` if the SVG can't be parsed.
+fn render_svg_data(svg: &[u8], size_px: i32, dst: &mut [u8]) -> Option<()> {
+    let tree = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default()).ok()?;
+
+    // For convenience
+    let size_u32 = size_px as u32;
+    let size_f32 = size_px as f32;
+
+    // Render directly into `dst`, with no intermediate pixmap. Rendering draws
+    // over what's already there, so start from transparent.
+    dst.fill(0);
+    let mut pixmap = resvg::tiny_skia::PixmapMut::from_bytes(dst, size_u32, size_u32)?;
+    // Scale the SVG's own coordinate space to fill the pixmap (non-square SVGs stretch).
+    let svg_size = tree.size();
+    let transform = resvg::tiny_skia::Transform::from_scale(size_f32 / svg_size.width(), size_f32 / svg_size.height());
+    resvg::render(&tree, transform, &mut pixmap);
+
+    // tiny-skia produces premultiplied RGBA, so only the byte order differs from our BGRA.
+    for px in dst.chunks_exact_mut(BYTES_PER_PIXEL) {
+        px.swap(0, 2);
+    }
+    Some(())
 }
 
 /// Multiplies a color channel by alpha (both 0-255), rounding to nearest.
@@ -180,8 +271,8 @@ fn premultiply_alpha(channel: u8, alpha: u8) -> u8 {
 /// suits shrinking well; when enlarging, each block is a single pixel, so it
 /// degrades to nearest-neighbour. Non-square sources are stretched to fit.
 /// Averaging is valid because the data is premultiplied.
-fn resize_with_avg(src: &[u8], (src_w, src_h): (usize, usize), size: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(size * size * BYTES_PER_PIXEL);
+fn resize_with_avg(src: &[u8], (src_w, src_h): (usize, usize), dst: &mut [u8], size: usize) {
+    let mut out_px = dst.chunks_exact_mut(BYTES_PER_PIXEL);
     for dy in 0..size {
         let y0 = dy * src_h / size;
         let y1 = ((dy + 1) * src_h).div_ceil(size).clamp(y0 + 1, src_h);
@@ -199,8 +290,10 @@ fn resize_with_avg(src: &[u8], (src_w, src_h): (usize, usize), size: usize) -> V
                 }
             }
             let count = ((y1 - y0) * (x1 - x0)) as u32;
-            out.extend(sums.iter().map(|&sum| ((sum + count / 2) / count) as u8));
+            let out = out_px.next().expect("dst holds size * size pixels");
+            for (o, &sum) in out.iter_mut().zip(&sums) {
+                *o = ((sum + count / 2) / count) as u8;
+            }
         }
     }
-    out
 }
