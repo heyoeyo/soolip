@@ -7,6 +7,7 @@ use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use wl_buffer::WlBuffer;
 use wl_callback::WlCallback;
@@ -17,6 +18,9 @@ use wl_seat::{Capability as SeatCapability, Event as SeatEvent, WlSeat};
 use wl_shm::WlShm;
 use wl_shm_pool::WlShmPool;
 use wl_surface::WlSurface;
+use xdg_surface::XdgSurface;
+use xdg_toplevel::XdgToplevel;
+use xdg_wm_base::XdgWmBase;
 use zwlr_layer_shell_v1::ZwlrLayerShellV1;
 use zwlr_layer_surface_v1::{Event as LayerSurfaceEvent, ZwlrLayerSurfaceV1};
 
@@ -123,12 +127,12 @@ impl Dispatch<ZwlrLayerShellV1, ()> for AppState {
     }
 }
 
-impl Dispatch<ZwlrLayerSurfaceV1, WlSurface> for AppState {
+impl Dispatch<ZwlrLayerSurfaceV1, ()> for AppState {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         layer_surface: &ZwlrLayerSurfaceV1,
         event: LayerSurfaceEvent,
-        surface: &WlSurface,
+        _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
@@ -136,12 +140,61 @@ impl Dispatch<ZwlrLayerSurfaceV1, WlSurface> for AppState {
             LayerSurfaceEvent::Configure { serial, width, height } => {
                 println!("layer_surface configure received ({width}x{height}), acking");
                 layer_surface.ack_configure(serial);
-                surface.commit();
+                state.on_configure();
             }
             LayerSurfaceEvent::Closed => {
                 std::process::exit(0);
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<XdgWmBase, ()> for AppState {
+    fn event(
+        _: &mut Self,
+        wm_base: &XdgWmBase,
+        event: xdg_wm_base::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // The compositor pings to check we're responsive; we must answer.
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm_base.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<XdgSurface, ()> for AppState {
+    fn event(
+        state: &mut Self,
+        xdg_surface: &XdgSurface,
+        event: xdg_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            println!("xdg_surface configure received, acking");
+            xdg_surface.ack_configure(serial);
+            state.on_configure();
+        }
+    }
+}
+
+impl Dispatch<XdgToplevel, ()> for AppState {
+    fn event(
+        _: &mut Self,
+        _: &XdgToplevel,
+        event: xdg_toplevel::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // Size suggestions in `Configure` are ignored for now; we keep our fixed size.
+        if let xdg_toplevel::Event::Close = event {
+            std::process::exit(0);
         }
     }
 }

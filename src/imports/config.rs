@@ -3,6 +3,10 @@ use std::time::Duration;
 // The window's height isn't set here: it follows from the rows below (see `Layout`).
 pub const DISPLAY_WIDTH: i32 = 640;
 
+// Show a regular (xdg_shell) window instead of a wlr-layer-shell overlay.
+// Needed on compositors without layer-shell support, such as GNOME.
+pub const WINDOWED: bool = false;
+
 // Debug: draw each frame's render time in the bottom-right corner and print per-icon load times.
 pub const SHOW_RENDER_TIME: bool = true;
 

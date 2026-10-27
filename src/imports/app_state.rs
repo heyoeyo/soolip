@@ -1,11 +1,6 @@
 use std::time::Instant;
 
 use memmap2::MmapMut;
-use wayland_client::QueueHandle;
-use wayland_client::protocol::{
-    wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_shm::WlShm, wl_surface::WlSurface,
-};
-use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
 use crate::imports;
 use imports::app_listing::{AppList, print_desktop_entry_info};
@@ -17,6 +12,7 @@ use imports::layout::Layout;
 use imports::pixel_buffer::PixelBuffer;
 use imports::text::TextBoxDrawer;
 use imports::text_input::UserTextInput;
+use imports::wayland_window::WaylandWindow;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -43,16 +39,10 @@ impl Mode {
     }
 }
 
-#[allow(unused)]
 pub struct AppState {
-    compositor: WlCompositor,
-    shm: WlShm,
-    layer_shell: ZwlrLayerShellV1,
-    surface: WlSurface,
-    buffer: WlBuffer,
+    window: WaylandWindow,
     pub(crate) key_data: KeyData,
     user_input: UserTextInput,
-    qhandle: QueueHandle<AppState>,
     menu_mode: Mode,
     apps_list: AppList,
     input_text: TextBoxDrawer,
@@ -62,32 +52,21 @@ pub struct AppState {
     layout: Layout,
     icons: IconData,
     needs_redraw: bool,
-    wait_for_compositor: bool,
 }
 
 impl AppState {
     pub fn new(
-        compositor: WlCompositor,
-        shm: WlShm,
-        layer_shell: ZwlrLayerShellV1,
-        surface: WlSurface,
-        buffer: WlBuffer,
+        window: WaylandWindow,
         pixels: MmapMut,
-        qhandle: QueueHandle<AppState>,
         key_data: KeyData,
         layout: Layout,
     ) -> Self {
         let (apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL);
         let icons = IconData::new(cfg::ICON_SIZE, icon_names);
         Self {
-            compositor,
-            shm,
-            layer_shell,
-            surface,
-            buffer,
+            window,
             key_data,
             user_input: UserTextInput::new(),
-            qhandle,
             menu_mode: Mode::AppSearch,
             apps_list,
             input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
@@ -97,33 +76,39 @@ impl AppState {
             layout,
             icons,
             needs_redraw: false,
-            wait_for_compositor: false,
+        }
+    }
+
+    /// Called after a shell surface `configure` has been acked. Attaching a buffer
+    /// before the first one is a protocol error, so the first frame is drawn here.
+    pub fn on_configure(&mut self) {
+        if self.window.on_configure() {
+            self.redraw();
         }
     }
 
     /// Called when the compositor signals the previous frame was presented.
     pub fn on_compositor_frame_done(&mut self) {
-        self.wait_for_compositor = false;
+        self.window.on_frame_done();
         if self.needs_redraw {
             self.redraw();
         }
     }
 
-    /// Marks the content as changed and draws immediately if no frame is in flight.
-    /// Otherwise the pending frame callback's `Done` handler does the draw, which
-    /// batches bursts of input into one redraw per displayed frame.
+    /// Marks the content as changed and draws immediately if the window can show a
+    /// frame. Otherwise (still waiting for the first configure, or a frame is in
+    /// flight) the later `on_configure`/frame callback does the draw, which batches
+    /// bursts of input into one redraw per displayed frame.
     fn request_redraw(&mut self) {
         self.needs_redraw = true;
-        if self.wait_for_compositor {
-            return;
+        if self.window.can_present() {
+            self.redraw();
         }
-        self.redraw();
     }
 
     pub fn redraw(&mut self) {
         let redraw_start = Instant::now();
         self.needs_redraw = false;
-        self.wait_for_compositor = true;
 
         self.display_buffer.fill(self.menu_mode.color_bgra());
 
@@ -204,11 +189,7 @@ impl AppState {
             );
         }
 
-        // The frame request takes effect with the commit below, so it must come first.
-        self.surface.frame(&self.qhandle, ());
-        self.surface.attach(Some(&self.buffer), 0, 0);
-        self.surface.damage_buffer(0, 0, self.layout.size.0, self.layout.size.1);
-        self.surface.commit();
+        self.window.present();
         println!("Redrew surface");
     }
 

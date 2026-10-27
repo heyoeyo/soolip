@@ -9,3 +9,4 @@ pub mod pixel_buffer;
 pub mod text;
 pub mod text_input;
 pub mod wayland_dispatch;
+pub mod wayland_window;
