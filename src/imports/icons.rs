@@ -79,20 +79,22 @@ struct IconAtlas {
     pixels: Vec<u8>,
     state: Vec<IconState>,
     bytes_per_icon: usize,
+    no_icon_idx: usize,
 }
 
 impl IconAtlas {
     fn new(size_px: i32, icon_count: usize) -> Self {
         let bytes_per_icon = size_px as usize * size_px as usize * BYTES_PER_PIXEL;
         let num_icons = icon_count + 1;
+        let no_icon_idx = icon_count;
         let mut atlas = Self {
             pixels: vec![0; num_icons * bytes_per_icon],
             state: vec![IconState::NotLoaded; num_icons],
             bytes_per_icon: bytes_per_icon,
+            no_icon_idx: no_icon_idx,
         };
 
         // Fill in 'missing' icon image
-        let no_icon_idx = icon_count;
         render_svg_data(cfg::MISSING_ICON_SVG_BYTES, size_px, atlas.get_pixels_mut(no_icon_idx))
             .expect("embedded missing-icon svg is valid");
         atlas.state[no_icon_idx] = IconState::Loaded;
@@ -120,7 +122,7 @@ impl IconAtlas {
     /// Not-yet-loaded slots are all zeros (transparent).
     fn get_pixels(&self, icon_index: usize) -> &[u8] {
         let idx = if self.state[icon_index] == IconState::Missing {
-            self.pixels.len() // Last entry holds icon for 'missing' case
+            self.no_icon_idx // Last entry holds icon for 'missing' case
         } else {
             icon_index
         };
