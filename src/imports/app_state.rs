@@ -1,6 +1,6 @@
-use std::time::Instant;
-
 use memmap2::MmapMut;
+use std::fmt::Write;
+use std::time::Instant;
 
 use crate::imports;
 use imports::app_listing::{AppList, print_desktop_entry_info};
@@ -49,15 +49,23 @@ pub struct AppState {
     list_text: TextBoxDrawer,
     footer_text: TextBoxDrawer,
     display_buffer: PixelBuffer,
+    scratch_string: String,
     layout: Layout,
     icons: IconData,
     needs_redraw: bool,
+    is_focused: bool,
 }
 
 impl AppState {
     pub fn new(window: WaylandWindow, pixels: MmapMut, key_data: KeyData, layout: Layout) -> Self {
-        let (apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL_EXEC);
+        let (mut apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL_EXEC);
         let icons = IconData::new(cfg::ICON_SIZE, icon_names);
+
+        // Comments are shortened to the footer's width once here, not on every draw.
+        let mut footer_text = TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::FOOTER_FONT_SIZE);
+        let footer_text_w = layout.footer.inset(cfg::FOOTER_PADDING_X, 0).w;
+        apps_list.map_comments(|c| footer_text.truncate_to_width(c, footer_text_w));
+
         Self {
             window,
             key_data,
@@ -66,11 +74,13 @@ impl AppState {
             apps_list,
             input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
             list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE),
-            footer_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::FOOTER_FONT_SIZE),
+            footer_text,
             display_buffer: PixelBuffer::new(pixels, layout.size),
+            scratch_string: String::with_capacity(64),
             layout,
             icons,
             needs_redraw: false,
+            is_focused: false,
         }
     }
 
@@ -87,6 +97,14 @@ impl AppState {
         self.window.on_frame_done();
         if self.needs_redraw {
             self.redraw();
+        }
+    }
+
+    /// Records whether our surface has keyboard focus (the border color follows it).
+    pub fn set_focused(&mut self, focused: bool) {
+        if self.is_focused != focused {
+            self.is_focused = focused;
+            self.request_redraw();
         }
     }
 
@@ -118,7 +136,7 @@ impl AppState {
             .fill_rect(self.layout.footer, cfg::FOOTER_BG_COLOR_BGRA);
 
         let (text, txt_color) = if self.user_input.is_empty() {
-            (cfg::PLACEHOLDER_TEXT, Some(cfg::PLACEHOLDER_TXT_COLOR_BGR))
+            (cfg::PLACEHOLDER_TEXT, Some(cfg::DIM_TXT_COLOR_BGR))
         } else {
             (self.user_input.as_str(), None)
         };
@@ -132,12 +150,18 @@ impl AppState {
         let caret_y = self.input_text.caret_y_range(input_text_rect);
         self.display_buffer.draw_vline(caret_x, caret_y, cfg::CARET_COLOR_BGRA);
 
+        // Draw outer-most border
+        let border_color = if self.is_focused {
+            cfg::BORDER_FOCUSED_COLOR_BGRA
+        } else {
+            cfg::BORDER_UNFOCUSED_COLOR_BGRA
+        };
+        self.display_buffer.draw_border(cfg::BORDER_WIDTH, border_color);
+
         if self.menu_mode == Mode::AppSearch {
             for (row, (app_index, app, is_selected)) in
                 self.apps_list.get_visible_entries(cfg::LIST_MAX_ROWS).enumerate()
             {
-                let app_timer = Instant::now();
-
                 let row_rect = self.layout.list_row(row);
                 // Content is padded from the row itself, independent of the highlight's inset.
                 let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
@@ -169,13 +193,9 @@ impl AppState {
                             &mut self.display_buffer,
                             app_type,
                             name_rect,
-                            Some(cfg::PLACEHOLDER_TXT_COLOR_BGR),
+                            Some(cfg::DIM_TXT_COLOR_BGR),
                         );
                     }
-                }
-
-                if cfg::SHOW_RENDER_TIME {
-                    println!("Rendered {} in {} us", app.name, app_timer.elapsed().as_micros());
                 }
             }
 
@@ -187,17 +207,23 @@ impl AppState {
                         &mut self.display_buffer,
                         comment,
                         footer_text_rect,
-                        Some(cfg::PLACEHOLDER_TXT_COLOR_BGR),
+                        Some(cfg::DIM_TXT_COLOR_BGR),
                     );
                 }
             }
-        }
 
-        self.display_buffer
-            .draw_border(cfg::BORDER_WIDTH, cfg::BORDER_COLOR_BGRA);
-
-        if cfg::SHOW_RENDER_TIME {
-            println!("Frame rendered in {} us", redraw_start.elapsed().as_micros())
+            // Draw frame render timing
+            if cfg::SHOW_RENDER_TIME {
+                let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+                self.scratch_string.clear();
+                let _ = write!(&mut self.scratch_string, "{}us", redraw_start.elapsed().as_micros());
+                self.footer_text.draw_text_right(
+                    &mut self.display_buffer,
+                    &self.scratch_string,
+                    footer_text_rect,
+                    Some(cfg::DIM_TXT_COLOR_BGR),
+                );
+            }
         }
 
         self.window.present();

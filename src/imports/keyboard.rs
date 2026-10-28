@@ -130,7 +130,6 @@ impl KeyData {
         let utf8 = xkb_state.key_get_utf8(keycode);
         let is_allowed_to_repeat = xkb_state.get_keymap().key_repeats(keycode);
         let is_ctrl_held = xkb_state.mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE);
-        println!("Key: sym={sym:?} utf8={utf8:?} ctrl={is_ctrl_held} repeat={is_allowed_to_repeat}");
 
         // Decide which action to take based on key (can be text input or control command).
         // Presses and repeats both go through the action channel, which the

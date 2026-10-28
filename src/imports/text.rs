@@ -6,6 +6,7 @@ use crate::imports::layout::Rect;
 use crate::imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
 
 const DEFAULT_COLOR_BGR: [u8; 3] = [255, 255, 255];
+const ELLIPSIS_STR: &str = "...";
 
 /// A font together with the pixel size it is rendered at, plus a cache of the
 /// glyphs rasterized so far. The cache is keyed on `char` alone because the
@@ -73,6 +74,32 @@ impl TextBoxDrawer {
     /// Width in pixels of `text`, advancing exactly as `draw_text` does.
     pub fn text_width(&mut self, text: &str) -> f32 {
         text.chars().map(|ch| self.font.rasterize(ch).0.advance_width).sum()
+    }
+
+    /// `text` cut so it fits within `max_w` pixels, ending in "..." if anything
+    /// was removed. Text that already fits is returned unchanged. If even the
+    /// ellipsis doesn't fit, the result is just the ellipsis.
+    pub fn truncate_to_width(&mut self, text: &str, max_w: i32) -> String {
+        let max_w = max_w as f32;
+        if self.text_width(text) <= max_w {
+            return text.to_string();
+        }
+
+        // Keep chars while there is still room for the ellipsis after them.
+        let budget = max_w - self.text_width(ELLIPSIS_STR);
+        let mut used = 0.0;
+        let mut keep_bytes = 0;
+        for (idx, ch) in text.char_indices() {
+            used += self.font.rasterize(ch).0.advance_width;
+            if used > budget {
+                break;
+            }
+            keep_bytes = idx + ch.len_utf8();
+        }
+
+        let mut out = text[..keep_bytes].trim_end().to_string();
+        out.push_str(ELLIPSIS_STR);
+        out
     }
 
     /// Screen x of the caret when `before_caret` is the text to its left, for

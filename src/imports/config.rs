@@ -5,7 +5,7 @@ pub const DISPLAY_WIDTH: i32 = 640;
 
 // Show a regular (xdg_shell) window instead of a wlr-layer-shell overlay.
 // Needed on compositors without layer-shell support, such as GNOME.
-pub const WINDOWED: bool = true;
+pub const WINDOWED: bool = false;
 
 // Debug: draw each frame's render time in the bottom-right corner and print per-icon load times.
 pub const SHOW_RENDER_TIME: bool = true;
@@ -25,7 +25,8 @@ pub const FOOTER_FONT_SIZE: f32 = 12.0;
 
 // Thin border around the whole window, inside the window's width.
 pub const BORDER_WIDTH: i32 = 2;
-pub const BORDER_COLOR_BGRA: [u8; 4] = [0x00, 0x00, 0x00, 0xFF];
+pub const BORDER_FOCUSED_COLOR_BGRA: [u8; 4] = [0x63, 0xAA, 0xDF, 0xFF];
+pub const BORDER_UNFOCUSED_COLOR_BGRA: [u8; 4] = [0x00, 0x00, 0x00, 0xFF];
 
 // Divider line between the text box and the list. Any space around it comes from the
 // neighbouring sections (the input's height and the list's padding).
@@ -37,7 +38,7 @@ pub const DIVIDER_COLOR_BGRA: [u8; 4] = [0x00, 0x00, 0x00, 0xFF];
 pub const INPUT_PADDING_X: i32 = 20;
 pub const INPUT_HEIGHT: i32 = 64;
 pub const INPUT_BG_COLOR_BGRA: [u8; 4] = [0x40, 0x40, 0x40, 0xFF];
-pub const PLACEHOLDER_TXT_COLOR_BGR: [u8; 3] = [0x99, 0x99, 0x99];
+pub const DIM_TXT_COLOR_BGR: [u8; 3] = [0x99, 0x99, 0x99];
 pub const PLACEHOLDER_TEXT: &str = "Search...";
 pub const CARET_COLOR_BGRA: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
 

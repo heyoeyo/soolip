@@ -1,6 +1,7 @@
 pub mod app_listing;
 pub mod app_state;
 pub mod config;
+pub mod icon_theming;
 pub mod icons;
 pub mod keyboard;
 pub mod layout;

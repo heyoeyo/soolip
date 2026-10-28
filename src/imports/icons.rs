@@ -3,10 +3,9 @@ use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use freedesktop_icons::lookup;
-
 use crate::imports;
 use imports::config as cfg;
+use imports::icon_theming::IconThemes;
 
 pub const BYTES_PER_PIXEL: usize = 4;
 
@@ -144,24 +143,27 @@ impl IconAtlas {
 /// Final (sized) icons are written directly into the atlas memory.
 struct IconLoader {
     size_px: i32,
+    themes: IconThemes,
     load_cache: Vec<u8>,      // Used for holding raw loaded data (e.g. png bytes of svg strings)
     full_png_buffer: Vec<u8>, // Holds full-sized image (eg. when loading pngs) before scaling to icon size
 }
 
 impl IconLoader {
     fn new(icon_size_px: i32) -> Self {
-        // For debugging
-        let themes = freedesktop_icons::list_themes();
-        println!("Using theme: {}", cfg::ICON_THEME);
-        println!("Valid icon themes:");
-        for entry in themes {
-            println!("  {}", entry);
+        let timer = Instant::now();
+        let themes = IconThemes::load(cfg::ICON_THEME, icon_size_px as u16);
+        if cfg::SHOW_LOAD_TIME {
+            println!(
+                "Loaded icon themes in {} us: {}",
+                timer.elapsed().as_micros(),
+                themes.summary()
+            );
         }
-        println!("Default GTK: {:?}", freedesktop_icons::default_theme_gtk());
 
         let init_capacity = BYTES_PER_PIXEL * 1024 * 1024;
         Self {
             size_px: icon_size_px,
+            themes,
             load_cache: Vec::with_capacity(init_capacity),
             full_png_buffer: Vec::with_capacity(init_capacity),
         }
@@ -243,11 +245,7 @@ impl IconLoader {
         if as_path.is_absolute() {
             return Some(as_path.to_path_buf());
         }
-        // `find` prefers PNG over SVG, and falls back through the theme's parents,
-        lookup(name)
-            .with_size(self.size_px as u16)
-            .with_theme(cfg::ICON_THEME)
-            .find()
+        self.themes.find(name)
     }
 }
 

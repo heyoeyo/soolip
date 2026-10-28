@@ -7,12 +7,11 @@ edition = "2024"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32.13", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
-tempfile = "3"
-memmap2 = "0.9"
 xkbcommon = { version = "0.7", features = ["wayland"] }
 calloop = "0.14.4"
 calloop-wayland-source = "0.4.1"
 fontdue = "0.9.4"
 png = "0.18.1"
-freedesktop-icons = "0.4.0"
 resvg = { version = "0.48.1", default-features = false }
+tempfile = "3"
+memmap2 = "0.9"

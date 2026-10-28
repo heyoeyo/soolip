@@ -79,24 +79,29 @@ impl Dispatch<WlSurface, ()> for AppState {
 
 impl Dispatch<WlKeyboard, ()> for AppState {
     fn event(state: &mut Self, _: &WlKeyboard, event: KeyEvent, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        let key_data = &mut state.key_data;
         match event {
-            KeyEvent::Keymap { format, fd, size } => key_data.on_keymap(format, fd, size),
+            KeyEvent::Keymap { format, fd, size } => state.key_data.on_keymap(format, fd, size),
             KeyEvent::Modifiers {
                 mods_depressed,
                 mods_latched,
                 mods_locked,
                 group,
                 ..
-            } => key_data.on_modifiers(mods_depressed, mods_latched, mods_locked, group),
+            } => state
+                .key_data
+                .on_modifiers(mods_depressed, mods_latched, mods_locked, group),
             KeyEvent::Key {
                 key, state: KEYPRESSED, ..
-            } => key_data.on_key_press(key),
+            } => state.key_data.on_key_press(key),
             KeyEvent::Key {
                 key, state: KEYRELEASE, ..
-            } => key_data.on_key_release(key),
-            KeyEvent::RepeatInfo { rate, delay } => key_data.on_repeat_info(rate, delay),
-            KeyEvent::Leave { .. } => key_data.on_focus_lost(),
+            } => state.key_data.on_key_release(key),
+            KeyEvent::RepeatInfo { rate, delay } => state.key_data.on_repeat_info(rate, delay),
+            KeyEvent::Enter { .. } => state.set_focused(true),
+            KeyEvent::Leave { .. } => {
+                state.key_data.on_focus_lost();
+                state.set_focused(false);
+            }
             _ => {}
         }
     }

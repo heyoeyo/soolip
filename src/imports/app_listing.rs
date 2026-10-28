@@ -297,6 +297,14 @@ impl AppList {
         (list, icon_names)
     }
 
+    /// Replaces every comment with `f(comment)`, e.g. to shorten them once up
+    /// front instead of on every draw.
+    pub fn map_comments(&mut self, mut f: impl FnMut(&str) -> String) {
+        for comment in self.details.iter_mut().filter_map(|d| d.comment.as_mut()) {
+            *comment = f(comment);
+        }
+    }
+
     /// Recomputes which apps match `query` (case-insensitive substring) and
     /// their order, best first: names starting with the query come before names
     /// that merely contain it, which come before apps matched only by their generic
