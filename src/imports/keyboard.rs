@@ -180,7 +180,8 @@ pub enum KeyAction {
     MoveWordRight,
     MoveToStart,
     MoveToEnd,
-    DebugInfo,
+    DebugDesktopEntry,
+    DebugExec,
 }
 
 /// Maps a key press to its action, or `None` if the key does nothing.
@@ -206,7 +207,8 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool) -> Option<KeyA
         (k::KEY_End, false) => Some(KeyAction::MoveToEnd),
         (k::KEY_Home, true) => Some(KeyAction::ScrollToStart),
         (k::KEY_End, true) => Some(KeyAction::ScrollToEnd),
-        (k::KEY_i | k::KEY_I, true) => Some(KeyAction::DebugInfo),
+        (k::KEY_i | k::KEY_I, true) => Some(KeyAction::DebugDesktopEntry),
+        (k::KEY_e | k::KEY_E, true) => Some(KeyAction::DebugExec),
         // Keys like Tab/Enter/Escape also report utf8, but as control
         // characters (as does Ctrl+letter), so only genuine text is inserted.
         _ if !utf8.is_empty() && !utf8.chars().any(char::is_control) => Some(KeyAction::InsertText(utf8.to_owned())),

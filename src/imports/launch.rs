@@ -2,7 +2,7 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
-use super::app_listing::AppEntry;
+use super::app_listing::AppDetails;
 
 /// Splits an `Exec` string into arguments using the Desktop Entry quoting
 /// rules: arguments are separated by unquoted whitespace, and a double-quoted
@@ -62,7 +62,7 @@ fn sanitize_unit_part(part: &str) -> String {
 /// The `systemd-run` arguments that put the app in its own transient scope
 /// (cgroup), named per the XDG convention `app-<launcher>-<appid>-<random>.scope`.
 /// An empty prefix would launch the app directly instead.
-fn systemd_prefix(app: &AppEntry) -> Vec<String> {
+fn systemd_prefix(app: &AppDetails) -> Vec<String> {
     let unit = format!(
         "app-launcher-{}-{}.scope",
         sanitize_unit_part(&app.id),
@@ -83,7 +83,7 @@ fn systemd_prefix(app: &AppEntry) -> Vec<String> {
 /// Starts `app` detached from the launcher and returns without waiting for it.
 /// `Ok` only means the process was spawned; if the app itself fails later, we
 /// won't see it. (Spawning is where a missing `systemd-run`/binary shows up.)
-pub fn launch(app: &AppEntry) -> io::Result<()> {
+pub fn launch(app: &AppDetails) -> io::Result<()> {
     let mut argv = systemd_prefix(app);
     argv.extend(split_exec(&app.exec));
 

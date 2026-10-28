@@ -55,13 +55,8 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(
-        window: WaylandWindow,
-        pixels: MmapMut,
-        key_data: KeyData,
-        layout: Layout,
-    ) -> Self {
-        let (apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL);
+    pub fn new(window: WaylandWindow, pixels: MmapMut, key_data: KeyData, layout: Layout) -> Self {
+        let (apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL_EXEC);
         let icons = IconData::new(cfg::ICON_SIZE, icon_names);
         Self {
             window,
@@ -138,7 +133,11 @@ impl AppState {
         self.display_buffer.draw_vline(caret_x, caret_y, cfg::CARET_COLOR_BGRA);
 
         if self.menu_mode == Mode::AppSearch {
-            for (row, (app, is_selected)) in self.apps_list.get_visible_entries(cfg::LIST_MAX_ROWS).enumerate() {
+            for (row, (app_index, app, is_selected)) in
+                self.apps_list.get_visible_entries(cfg::LIST_MAX_ROWS).enumerate()
+            {
+                let app_timer = Instant::now();
+
                 let row_rect = self.layout.list_row(row);
                 // Content is padded from the row itself, independent of the highlight's inset.
                 let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
@@ -153,7 +152,7 @@ impl AppState {
                 // Missing icons (including apps with no `Icon=`) draw the placeholder.
                 let icon_y = content_rect.y + (content_rect.h - cfg::ICON_SIZE) / 2;
                 self.display_buffer.draw_icon(
-                    self.icons.get_pixels(app.icon_id),
+                    self.icons.get_pixels(app_index),
                     cfg::ICON_SIZE,
                     (content_rect.x, icon_y),
                 );
@@ -163,6 +162,34 @@ impl AppState {
                 let name_rect = content_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
                 self.list_text
                     .draw_text(&mut self.display_buffer, &app.name, name_rect, None);
+
+                if cfg::INDICATE_APP_TYPES {
+                    if let Some(app_type) = &app.type_indicator {
+                        self.list_text.draw_text_right(
+                            &mut self.display_buffer,
+                            app_type,
+                            name_rect,
+                            Some(cfg::PLACEHOLDER_TXT_COLOR_BGR),
+                        );
+                    }
+                }
+
+                if cfg::SHOW_RENDER_TIME {
+                    println!("Rendered {} in {} us", app.name, app_timer.elapsed().as_micros());
+                }
+            }
+
+            // Draw comment text
+            if let Some((_, _, details)) = self.apps_list.get_selection() {
+                if let Some(comment) = &details.comment {
+                    let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+                    self.footer_text.draw_text(
+                        &mut self.display_buffer,
+                        comment,
+                        footer_text_rect,
+                        Some(cfg::PLACEHOLDER_TXT_COLOR_BGR),
+                    );
+                }
             }
         }
 
@@ -170,27 +197,10 @@ impl AppState {
             .draw_border(cfg::BORDER_WIDTH, cfg::BORDER_COLOR_BGRA);
 
         if cfg::SHOW_RENDER_TIME {
-            // Drawn last so it covers everything above; its own drawing isn't counted.
-            let label = format!("{:.2?}", redraw_start.elapsed());
-            let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
-            if let Some(selected_entry) = self.apps_list.selected_entry() {
-                self.footer_text.draw_text(
-                    &mut self.display_buffer,
-                    &selected_entry.id,
-                    footer_text_rect,
-                    Some(cfg::PLACEHOLDER_TXT_COLOR_BGR),
-                );
-            }
-            self.footer_text.draw_text_right(
-                &mut self.display_buffer,
-                &label,
-                footer_text_rect,
-                Some(cfg::PLACEHOLDER_TXT_COLOR_BGR),
-            );
+            println!("Frame rendered in {} us", redraw_start.elapsed().as_micros())
         }
 
         self.window.present();
-        println!("Redrew surface");
     }
 
     /// Carries out one action (from a key press or one repeat of it).
@@ -208,9 +218,9 @@ impl AppState {
             }
             KeyAction::Launch => {
                 if self.menu_mode == Mode::AppSearch
-                    && let Some(app) = self.apps_list.selected_entry()
+                    && let Some((_, app, details)) = self.apps_list.get_selection()
                 {
-                    match launch(app) {
+                    match launch(details) {
                         Ok(()) => std::process::exit(0),
                         // Stay open so a broken entry doesn't make the launcher vanish silently.
                         Err(err) => eprintln!("Failed to launch {}: {err}", app.name),
@@ -259,17 +269,27 @@ impl AppState {
             KeyAction::MoveWordRight => redraw = user_input.move_word_right(),
             KeyAction::MoveToStart => redraw = user_input.home(),
             KeyAction::MoveToEnd => redraw = user_input.end(),
-            KeyAction::DebugInfo => {
+            KeyAction::DebugDesktopEntry => {
                 if self.menu_mode == Mode::AppSearch
-                    && let Some(app) = self.apps_list.selected_entry()
+                    && let Some((app_index, app, details)) = self.apps_list.get_selection()
                 {
                     println!();
                     println!("--- {} ---", app.name);
-                    let desktop_path = print_desktop_entry_info(&app.id);
-                    self.icons.print_info(app.icon_id);
+                    let desktop_path = print_desktop_entry_info(&details.id);
+                    self.icons.print_info(app_index);
                     let path_text =
                         desktop_path.map_or_else(|| "desktop file not found".to_string(), |p| p.display().to_string());
                     show_notification(&app.name, &path_text, 15000);
+                }
+            }
+            KeyAction::DebugExec => {
+                if self.menu_mode == Mode::AppSearch
+                    && let Some((_, app, details)) = self.apps_list.get_selection()
+                {
+                    println!();
+                    println!("{} exec:", app.name);
+                    println!("{}", details.exec);
+                    show_notification(&app.name, &details.exec, 15000);
                 }
             }
         }

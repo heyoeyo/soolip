@@ -5,13 +5,15 @@ pub const DISPLAY_WIDTH: i32 = 640;
 
 // Show a regular (xdg_shell) window instead of a wlr-layer-shell overlay.
 // Needed on compositors without layer-shell support, such as GNOME.
-pub const WINDOWED: bool = false;
+pub const WINDOWED: bool = true;
 
 // Debug: draw each frame's render time in the bottom-right corner and print per-icon load times.
 pub const SHOW_RENDER_TIME: bool = true;
+pub const SHOW_LOAD_TIME: bool = true;
 
 // Terminal used to run `Terminal=true` apps. `None` hides those apps instead.
-pub const TERMINAL: Option<&str> = Some("footclient");
+pub const TERMINAL_EXEC: Option<&str> = Some("footclient");
+pub const INDICATE_APP_TYPES: bool = true;
 
 pub const FONT_BYTES: &[u8] = include_bytes!("../resources/SourceCodePro-Regular.ttf");
 pub const MISSING_ICON_SVG_BYTES: &[u8] = include_bytes!("../resources/missing_icon.svg");
@@ -19,7 +21,7 @@ pub const MISSING_ICON_SVG_BYTES: &[u8] = include_bytes!("../resources/missing_i
 // Each section (input, list, footer) has its own text drawer, so its own font size.
 pub const INPUT_FONT_SIZE: f32 = 28.0;
 pub const LIST_FONT_SIZE: f32 = 20.0;
-pub const FOOTER_FONT_SIZE: f32 = 20.0;
+pub const FOOTER_FONT_SIZE: f32 = 12.0;
 
 // Thin border around the whole window, inside the window's width.
 pub const BORDER_WIDTH: i32 = 2;

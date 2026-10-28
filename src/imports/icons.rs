@@ -1,14 +1,13 @@
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use freedesktop_icons::lookup;
 
 use crate::imports;
 use imports::config as cfg;
 
-pub type IconId = u32;
-pub const MISSING_ICON: IconId = 0; // First slot used to hold 'missing' icon image
 pub const BYTES_PER_PIXEL: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,38 +19,52 @@ enum IconState {
 
 /// Everything needed to draw icons: the names to load, the loader that reads
 /// them, and the atlas that caches the result. Icons are loaded on first use.
+/// Each app has its own icon, identified by its index in the app list.
 pub struct IconData {
     atlas: IconAtlas,
     loader: IconLoader,
-    names: Vec<String>, // `Icon=` value of each icon id (index 0 is the placeholder)
+    names: Vec<Option<String>>, // `Icon=` value of each app, or `None` if it has no icon
 }
 
 impl IconData {
-    /// `names` is indexed by `IconId`; index 0 is the placeholder and has no name.
-    pub fn new(size_px: i32, names: Vec<String>) -> Self {
+    /// `names` is indexed by app index. Apps without a name draw the placeholder.
+    pub fn new(size_px: i32, names: Vec<Option<String>>) -> Self {
+        let mut atlas = IconAtlas::new(size_px, names.len());
+        for (app_index, name) in names.iter().enumerate() {
+            if name.is_none() {
+                atlas.mark_missing(app_index);
+            }
+        }
         Self {
-            atlas: IconAtlas::new(size_px, names.len() - 1),
+            atlas,
             loader: IconLoader::new(size_px),
             names,
         }
     }
 
-    /// The pixels to draw for `id`, loading the icon first if this is the first
-    /// request for it. Icons that can't be loaded give the placeholder instead.
-    pub fn get_pixels(&mut self, id: IconId) -> &[u8] {
-        if self.atlas.needs_load(id) {
-            self.atlas.load(id, &mut self.loader, &self.names[id as usize]);
+    /// The pixels to draw for the app at `app_index`, loading the icon first if
+    /// this is the first request for it. Icons that can't be loaded give the
+    /// placeholder instead.
+    pub fn get_pixels(&mut self, app_index: usize) -> &[u8] {
+        // Apps without an `Icon=` were marked missing up front, so they never need a load.
+        if self.atlas.needs_load(app_index)
+            && let Some(name) = self.names[app_index].as_deref()
+        {
+            let t1 = Instant::now();
+            self.atlas.load(app_index, &mut self.loader, name);
+            if cfg::SHOW_LOAD_TIME {
+                println!("Loaded {} in {} us", name, t1.elapsed().as_micros());
+            }
         }
-        self.atlas.get_pixels(id)
+        self.atlas.get_pixels(app_index)
     }
 
     /// Debugging aid: prints the icon's name, the file it resolves to and its load state.
-    pub fn print_info(&self, id: IconId) {
-        if id == MISSING_ICON {
+    pub fn print_info(&self, app_index: usize) {
+        let Some(name) = self.names[app_index].as_deref() else {
             println!("Icon: none (no `Icon=` entry, drawing placeholder)");
             return;
-        }
-        let name = &self.names[id as usize];
+        };
         match self.loader.resolve_path(name) {
             Some(path) => println!("Using icon: {}", path.display()),
             None => println!("Icon path: not found in theme '{}'", cfg::ICON_THEME),
@@ -60,8 +73,8 @@ impl IconData {
 }
 
 /// All icons packed into one buffer. Every icon is the same size.
-/// Icon data is stored at index: `id * bytes per icon`.
-/// Slot 0 is the missing-icon placeholder. Real icons use ids 1 and up
+/// Icon data is stored at index: idx * bytes per icon
+/// The last-most icon stores the image data to use for missing icons
 struct IconAtlas {
     pixels: Vec<u8>,
     state: Vec<IconState>,
@@ -69,51 +82,56 @@ struct IconAtlas {
 }
 
 impl IconAtlas {
-    /// Room for `icon_count` real icons plus the placeholder in slot 0.
-    pub fn new(size_px: i32, icon_count: usize) -> Self {
+    fn new(size_px: i32, icon_count: usize) -> Self {
         let bytes_per_icon = size_px as usize * size_px as usize * BYTES_PER_PIXEL;
-        let slots = icon_count + 1;
+        let num_icons = icon_count + 1;
         let mut atlas = Self {
-            pixels: vec![0; slots * bytes_per_icon],
-            state: vec![IconState::NotLoaded; slots],
+            pixels: vec![0; num_icons * bytes_per_icon],
+            state: vec![IconState::NotLoaded; num_icons],
             bytes_per_icon: bytes_per_icon,
         };
 
         // Fill in 'missing' icon image
-        render_svg_data(cfg::MISSING_ICON_SVG_BYTES, size_px, atlas.get_pixels_mut(MISSING_ICON))
+        let no_icon_idx = icon_count;
+        render_svg_data(cfg::MISSING_ICON_SVG_BYTES, size_px, atlas.get_pixels_mut(no_icon_idx))
             .expect("embedded missing-icon svg is valid");
-        atlas.state[MISSING_ICON as usize] = IconState::Loaded;
+        atlas.state[no_icon_idx] = IconState::Loaded;
 
         atlas
     }
 
-    pub fn needs_load(&self, id: IconId) -> bool {
-        self.state[id as usize] == IconState::NotLoaded
+    /// Marks index as having no icon, so `get_pixels` returns the placeholder for it.
+    fn mark_missing(&mut self, icon_index: usize) {
+        self.state[icon_index] = IconState::Missing;
     }
 
-    /// Loads the icon named `name` into slot `id`. If that fails the slot is
-    /// marked missing, so `slice` returns the placeholder instead.
-    pub fn load(&mut self, id: IconId, loader: &mut IconLoader, name: &str) {
-        let loaded = loader.load_into(name, self.get_pixels_mut(id)).is_some();
-        self.state[id as usize] = if loaded { IconState::Loaded } else { IconState::Missing };
+    fn needs_load(&self, icon_index: usize) -> bool {
+        self.state[icon_index] == IconState::NotLoaded
     }
 
-    /// The pixels to draw for `id`: its own, or the placeholder if it's missing.
+    /// Loads the icon named `name` into the given index
+    /// If loading fails then it's marked as missing
+    fn load(&mut self, icon_index: usize, loader: &mut IconLoader, name: &str) {
+        let loaded = loader.load_icon_image(name, self.get_pixels_mut(icon_index)).is_some();
+        self.state[icon_index] = if loaded { IconState::Loaded } else { IconState::Missing };
+    }
+
+    /// The pixels to draw for the icon or the placeholder if it's missing.
     /// Not-yet-loaded slots are all zeros (transparent).
-    pub fn get_pixels(&self, id: IconId) -> &[u8] {
-        let id = if self.state[id as usize] == IconState::Missing {
-            MISSING_ICON
+    fn get_pixels(&self, icon_index: usize) -> &[u8] {
+        let idx = if self.state[icon_index] == IconState::Missing {
+            self.pixels.len() // Last entry holds icon for 'missing' case
         } else {
-            id
+            icon_index
         };
         let len = self.bytes_per_icon;
-        let start = id as usize * len;
+        let start = idx * len;
         &self.pixels[start..start + len]
     }
 
-    fn get_pixels_mut(&mut self, id: IconId) -> &mut [u8] {
+    fn get_pixels_mut(&mut self, icon_index: usize) -> &mut [u8] {
         let len = self.bytes_per_icon;
-        let start = id as usize * len;
+        let start = icon_index * len;
         &mut self.pixels[start..start + len]
     }
 }
@@ -129,7 +147,7 @@ struct IconLoader {
 }
 
 impl IconLoader {
-    pub fn new(icon_size_px: i32) -> Self {
+    fn new(icon_size_px: i32) -> Self {
         // For debugging
         let themes = freedesktop_icons::list_themes();
         println!("Using theme: {}", cfg::ICON_THEME);
@@ -152,13 +170,8 @@ impl IconLoader {
     /// icon slot (`size` x `size` x 4 bytes). Returns `None` if no icon is found
     /// or it can't be used (e.g. an unsupported format like xpm), in which case
     /// `dst` may be left partly written.
-    pub fn load_into(&mut self, name: &str, dst: &mut [u8]) -> Option<()> {
-        let path = self.resolve_path(name);
-        let path = path?;
-        self.load_icon_image(path, dst)
-    }
-
-    fn load_icon_image(&mut self, path: PathBuf, dst: &mut [u8]) -> Option<()> {
+    fn load_icon_image(&mut self, name: &str, dst: &mut [u8]) -> Option<()> {
+        let path = self.resolve_path(name)?;
         match path.extension()?.to_str()? {
             "png" => {
                 let (src_w, src_h) = self.decode_png_to_premultiplied_bgra(&path)?;
