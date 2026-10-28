@@ -61,7 +61,7 @@ impl Layout {
     pub fn new() -> Self {
         let x = cfg::BORDER_WIDTH;
         let w = cfg::DISPLAY_WIDTH - 2 * cfg::BORDER_WIDTH;
-        let list_row_h = cfg::LIST_MAX_ROWS as i32 * cfg::LIST_ROW_HEIGHT + 2 * cfg::LIST_INSET_Y;
+        let list_row_h = cfg::NUM_ROWS as i32 * cfg::LIST_ROW_HEIGHT + 2 * cfg::LIST_INSET_Y;
         let input = Rect::new((x, cfg::BORDER_WIDTH), (w, cfg::INPUT_HEIGHT));
         let top_divider = Rect::new((x, input.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset(cfg::DIVIDER_INSET_X, 0);
         let list = Rect::new((x, top_divider.bottom()), (w, list_row_h));

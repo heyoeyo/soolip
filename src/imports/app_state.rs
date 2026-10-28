@@ -7,9 +7,10 @@ use imports::app_listing::{AppList, print_desktop_entry_info};
 use imports::config as cfg;
 use imports::icons::IconData;
 use imports::keyboard::{KeyAction, KeyData};
-use imports::launch::{launch, show_notification};
+use imports::launch::{copy_to_clipboard, launch, show_notification};
 use imports::layout::Layout;
 use imports::pixel_buffer::PixelBuffer;
+use imports::spellcheck::{SpellList, spell_query_word};
 use imports::text::TextBoxDrawer;
 use imports::text_input::UserTextInput;
 use imports::wayland_window::WaylandWindow;
@@ -32,7 +33,7 @@ impl Mode {
 
     fn color_bgra(self) -> [u8; 4] {
         match self {
-            Mode::AppSearch => [0x40, 0x40, 0x40, 0xFF],
+            Mode::AppSearch => cfg::SEARCH_WINDOW_BG_COLOR_BGRA,
             Mode::Calculator => [0x00, 0xFF, 0x00, 0xFF],
             Mode::ClipboardHistory => [0xFF, 0x00, 0x00, 0xFF],
         }
@@ -45,6 +46,7 @@ pub struct AppState {
     user_input: UserTextInput,
     menu_mode: Mode,
     apps_list: AppList,
+    spell: Option<SpellList>, // Set while the query starts or ends with '?'; replaces the app list
     input_text: TextBoxDrawer,
     list_text: TextBoxDrawer,
     footer_text: TextBoxDrawer,
@@ -72,6 +74,7 @@ impl AppState {
             user_input: UserTextInput::new(),
             menu_mode: Mode::AppSearch,
             apps_list,
+            spell: None,
             input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
             list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE),
             footer_text,
@@ -158,10 +161,8 @@ impl AppState {
         };
         self.display_buffer.draw_border(cfg::BORDER_WIDTH, border_color);
 
-        if self.menu_mode == Mode::AppSearch {
-            for (row, (app_index, app, is_selected)) in
-                self.apps_list.get_visible_entries(cfg::LIST_MAX_ROWS).enumerate()
-            {
+        if self.menu_mode == Mode::AppSearch && self.spell.is_none() {
+            for (row, (app_index, app, is_selected)) in self.apps_list.get_visible_entries(cfg::NUM_ROWS).enumerate() {
                 let row_rect = self.layout.list_row(row);
                 // Content is padded from the row itself, independent of the highlight's inset.
                 let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
@@ -211,6 +212,34 @@ impl AppState {
                     );
                 }
             }
+        }
+
+        if self.menu_mode == Mode::AppSearch {
+            // Spell-check rows: plain text, no icons
+            if let Some(spell) = &self.spell {
+                for (row, (text, is_selected)) in spell.rows().enumerate() {
+                    let row_rect = self.layout.list_row(row);
+                    let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
+                    if is_selected {
+                        self.display_buffer.fill_rect(
+                            row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y),
+                            cfg::LIST_SELECTED_BG_COLOR_BGRA,
+                        );
+                    }
+                    self.list_text
+                        .draw_text_center(&mut self.display_buffer, text, content_rect, None);
+                }
+
+                if let Some(note) = spell.note() {
+                    let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+                    self.footer_text.draw_text(
+                        &mut self.display_buffer,
+                        note,
+                        footer_text_rect,
+                        Some(cfg::DIM_TXT_COLOR_BGR),
+                    );
+                }
+            }
 
             // Draw frame render timing
             if cfg::SHOW_RENDER_TIME {
@@ -233,7 +262,7 @@ impl AppState {
     pub fn apply_action(&mut self, action: &KeyAction) {
         // Each arm only flags what its action requires, and the follow-up work
         // happens once after the match
-        let mut reorder_apps_list = false;
+        let mut query_changed = false;
         let mut redraw = false;
 
         let user_input = &mut self.user_input;
@@ -243,13 +272,21 @@ impl AppState {
                 std::process::exit(0);
             }
             KeyAction::Launch => {
-                if self.menu_mode == Mode::AppSearch
-                    && let Some((_, app, details)) = self.apps_list.get_selection()
-                {
-                    match launch(details) {
-                        Ok(()) => std::process::exit(0),
-                        // Stay open so a broken entry doesn't make the launcher vanish silently.
-                        Err(err) => eprintln!("Failed to launch {}: {err}", app.name),
+                if self.menu_mode == Mode::AppSearch {
+                    if let Some(spell) = &self.spell {
+                        // Stay open after copying, so several words can be copied in turn.
+                        if let Some(word) = spell.selection() {
+                            match copy_to_clipboard(word) {
+                                Ok(()) => show_notification("Copied to clipboard", word, 3000),
+                                Err(err) => eprintln!("Failed to copy '{word}': {err}"),
+                            }
+                        }
+                    } else if let Some((_, app, details)) = self.apps_list.get_selection() {
+                        match launch(details) {
+                            Ok(()) => std::process::exit(0),
+                            // Stay open so a broken entry doesn't make the launcher vanish silently.
+                            Err(err) => eprintln!("Failed to launch {}: {err}", app.name),
+                        }
                     }
                 }
             }
@@ -259,35 +296,46 @@ impl AppState {
                 redraw = true;
             }
             KeyAction::ScrollRows(delta) => {
-                redraw = self.menu_mode == Mode::AppSearch && self.apps_list.move_selection(*delta, cfg::LIST_MAX_ROWS);
+                redraw = self.menu_mode == Mode::AppSearch
+                    && match &mut self.spell {
+                        Some(spell) => spell.move_selection(*delta),
+                        None => self.apps_list.move_selection(*delta, cfg::NUM_ROWS),
+                    };
             }
             KeyAction::ScrollToStart => {
-                redraw =
-                    self.menu_mode == Mode::AppSearch && self.apps_list.move_selection_to_start(cfg::LIST_MAX_ROWS);
+                redraw = self.menu_mode == Mode::AppSearch
+                    && match &mut self.spell {
+                        Some(spell) => spell.move_selection_to_start(),
+                        None => self.apps_list.move_selection_to_start(cfg::NUM_ROWS),
+                    };
             }
             KeyAction::ScrollToEnd => {
-                redraw = self.menu_mode == Mode::AppSearch && self.apps_list.move_selection_to_end(cfg::LIST_MAX_ROWS);
+                redraw = self.menu_mode == Mode::AppSearch
+                    && match &mut self.spell {
+                        Some(spell) => spell.move_selection_to_end(),
+                        None => self.apps_list.move_selection_to_end(cfg::NUM_ROWS),
+                    };
             }
             KeyAction::InsertText(text) => {
                 user_input.insert_str(text);
-                reorder_apps_list = true;
+                query_changed = true;
                 redraw = true;
             }
             KeyAction::DeleteCharLeft => {
-                reorder_apps_list = user_input.backspace();
-                redraw = reorder_apps_list;
+                query_changed = user_input.backspace();
+                redraw = query_changed;
             }
             KeyAction::DeleteCharRight => {
-                reorder_apps_list = user_input.delete();
-                redraw = reorder_apps_list;
+                query_changed = user_input.delete();
+                redraw = query_changed;
             }
             KeyAction::DeleteWordLeft => {
-                reorder_apps_list = user_input.delete_word_left();
-                redraw = reorder_apps_list;
+                query_changed = user_input.delete_word_left();
+                redraw = query_changed;
             }
             KeyAction::DeleteWordRight => {
-                reorder_apps_list = user_input.delete_word_right();
-                redraw = reorder_apps_list;
+                query_changed = user_input.delete_word_right();
+                redraw = query_changed;
             }
             KeyAction::MoveCharLeft => redraw = user_input.move_left(),
             KeyAction::MoveCharRight => redraw = user_input.move_right(),
@@ -320,8 +368,17 @@ impl AppState {
             }
         }
 
-        if reorder_apps_list {
-            self.apps_list.order_by_query(self.user_input.as_str());
+        if query_changed {
+            // A '?' at either end switches to spell-check; the app list is left alone
+            // until the '?' goes away, then re-filtered for whatever the query is now.
+            let query = self.user_input.as_str();
+            match spell_query_word(query) {
+                Some(word) => self.spell = Some(SpellList::for_word(word)),
+                None => {
+                    self.spell = None;
+                    self.apps_list.order_by_query(query);
+                }
+            }
         }
         if redraw {
             self.request_redraw();

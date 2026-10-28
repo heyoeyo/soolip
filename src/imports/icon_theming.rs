@@ -1,8 +1,9 @@
 use std::cmp::Reverse;
 use std::collections::VecDeque;
-use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+use crate::imports::xdg_pathing as xdg;
 
 /// Every theme ends up inheriting from this one (per the icon theme spec).
 const FALLBACK_THEME: &str = "hicolor";
@@ -122,37 +123,14 @@ impl IconThemes {
 /// path: the user's data dir, `~/.icons`, then each `$XDG_DATA_DIRS` entry).
 fn icon_base_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(data_home) = data_home() {
-        dirs.push(data_home.join("icons"));
-    }
-    if let Ok(home) = env::var("HOME") {
-        dirs.push(Path::new(&home).join(".icons"));
-    }
-    dirs.extend(data_dirs().into_iter().map(|d| d.join("icons")));
+    dirs.extend(xdg::data_home().map(|d| d.join("icons")));
+    dirs.extend(xdg::home_dir().map(|h| h.join(".icons")));
+    dirs.extend(xdg::data_dirs().into_iter().map(|d| d.join("icons")));
     dirs
 }
 
 fn pixmap_dirs() -> Vec<PathBuf> {
-    data_dirs().into_iter().map(|d| d.join("pixmaps")).collect()
-}
-
-fn data_home() -> Option<PathBuf> {
-    env::var("XDG_DATA_HOME")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env::var("HOME").ok().map(|h| PathBuf::from(h).join(".local/share")))
-}
-
-fn data_dirs() -> Vec<PathBuf> {
-    env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_string())
-        .split(':')
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .collect()
+    xdg::data_dirs().into_iter().map(|d| d.join("pixmaps")).collect()
 }
 
 /// Reads the `Inherits=` list from `[Icon Theme]`, and the nominal `Size` of every

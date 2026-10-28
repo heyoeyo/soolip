@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 // The window's height isn't set here: it follows from the rows below (see `Layout`).
-pub const DISPLAY_WIDTH: i32 = 640;
+pub const DISPLAY_WIDTH: i32 = 680;
+pub const NUM_ROWS: usize = 10;
+pub const SEARCH_WINDOW_BG_COLOR_BGRA: [u8; 4] = [0x40, 0x40, 0x40, 0xFF];
 
 // Show a regular (xdg_shell) window instead of a wlr-layer-shell overlay.
 // Needed on compositors without layer-shell support, such as GNOME.
@@ -14,6 +16,9 @@ pub const SHOW_LOAD_TIME: bool = true;
 // Terminal used to run `Terminal=true` apps. `None` hides those apps instead.
 pub const TERMINAL_EXEC: Option<&str> = Some("footclient");
 pub const INDICATE_APP_TYPES: bool = true;
+
+// Dictionary hunspell uses when the query starts or ends with '?' (see `/usr/share/hunspell`).
+pub const SPELLCHECK_LOCALE: &str = "en_US";
 
 pub const FONT_BYTES: &[u8] = include_bytes!("../resources/SourceCodePro-Regular.ttf");
 pub const MISSING_ICON_SVG_BYTES: &[u8] = include_bytes!("../resources/missing_icon.svg");
@@ -45,13 +50,12 @@ pub const CARET_COLOR_BGRA: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
 // Result list drawn below the text box. All rows sit inside the list's padding,
 // and each row's highlight and content are inset further, as set below.
 pub const LIST_ROW_HEIGHT: i32 = 48;
-pub const LIST_MAX_ROWS: usize = 8;
 pub const LIST_INSET_X: i32 = 8;
 pub const LIST_INSET_Y: i32 = 8;
 pub const LIST_HIGHLIGHT_INSET_X: i32 = 0;
 pub const LIST_HIGHLIGHT_INSET_Y: i32 = 0;
 pub const LIST_ROW_PADDING_X: i32 = 12; // Space left and right of a row's icon and name
-pub const LIST_SELECTED_BG_COLOR_BGRA: [u8; 4] = [0x55, 0x55, 0x55, 0xFF];
+pub const LIST_SELECTED_BG_COLOR_BGRA: [u8; 4] = [0x50, 0x55, 0x60, 0xFF];
 
 // Footer below the list, reserved for diagnostics text.
 pub const FOOTER_HEIGHT: i32 = 36;

@@ -1,11 +1,11 @@
 use std::collections::HashSet;
-use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::imports;
 use imports::config as cfg;
+use imports::xdg_pathing as xdg;
 
 /// The hot part of an application: what drawing and filtering touch for many apps
 /// at a time. Everything else lives in the parallel `AppDetails`, at the same index.
@@ -37,26 +37,7 @@ struct ParsedEntry {
 /// Directories that may contain `applications/*.desktop`, highest priority first
 /// (user directory, then each entry of `$XDG_DATA_DIRS`).
 fn application_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-
-    let data_home = env::var("XDG_DATA_HOME")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env::var("HOME").ok().map(|h| PathBuf::from(h).join(".local/share")));
-    if let Some(dir) = data_home {
-        dirs.push(dir.join("applications"));
-    }
-
-    let data_dirs = env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_string());
-    for dir in data_dirs.split(':').filter(|d| !d.is_empty()) {
-        dirs.push(Path::new(dir).join("applications"));
-    }
-
-    dirs
+    xdg::data_search_dirs("applications")
 }
 
 /// Finds the `.desktop` file that the entry `id` was loaded from. The loader keeps

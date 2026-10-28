@@ -130,6 +130,18 @@ impl TextBoxDrawer {
         self.draw_text(buffer, text, rect, color_bgr);
     }
 
+    /// Like `draw_text`, but the text is centered horizontally in `rect`. Text wider
+    /// than `rect` starts at the left edge instead of overflowing on both sides.
+    pub fn draw_text_center(&mut self, buffer: &mut PixelBuffer, text: &str, rect: Rect, color_bgr: Option<[u8; 3]>) {
+        let text_w = self.text_width(text).round() as i32;
+        let rect = Rect {
+            x: rect.x + ((rect.w - text_w) / 2).max(0),
+            w: text_w,
+            ..rect
+        };
+        self.draw_text(buffer, text, rect, color_bgr);
+    }
+
     pub fn draw_text(&mut self, buffer: &mut PixelBuffer, text: &str, rect: Rect, color_bgr: Option<[u8; 3]>) {
         let txt_color = color_bgr.unwrap_or(self.color_bgr);
         let (buf_w, buf_h) = buffer.get_wh();

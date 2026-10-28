@@ -1,4 +1,4 @@
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
@@ -125,6 +125,28 @@ mod tests {
     fn drops_empty_arguments() {
         assert_eq!(split_exec(r#"app "" --x"#), ["app", "--x"]);
         assert!(split_exec("   ").is_empty());
+    }
+}
+
+/// Puts `text` on the Wayland clipboard using `wl-copy`. The text goes in through
+/// stdin (so a leading `-` isn't read as an option). `wl-copy` forks a background
+/// process that keeps serving the clipboard contents to whatever pastes them, so
+/// they stay available even after the launcher exits; the foreground process we
+/// wait for exits right after that fork.
+pub fn copy_to_clipboard(text: &str) -> io::Result<()> {
+    let mut child = Command::new("wl-copy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(text.as_bytes())?;
+    }
+    let status = child.wait()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("wl-copy exited with {status}")))
     }
 }
 
