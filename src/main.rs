@@ -5,6 +5,9 @@ use wayland_client::protocol::wl_seat;
 use wayland_client::{Connection, Proxy};
 use wl_seat::WlSeat;
 
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::UnixListener;
+
 // Custom library imports
 mod imports;
 use imports::app_state::AppState;
@@ -13,6 +16,12 @@ use imports::layout::Layout;
 use imports::wayland_window::WaylandWindow;
 
 fn main() {
+    // Prevent multiple instances of the launcher
+    let lock = get_single_instance_lock(); // Must store this to the end of the program!
+    if lock.is_err() {
+        return;
+    }
+
     let conn = Connection::connect_to_env().expect("Failed to connect to Wayland server");
     println!("Connected to Wayland server!");
 
@@ -47,4 +56,11 @@ fn main() {
         .expect("Failed to insert Wayland source into event loop");
 
     event_loop.run(None, &mut state, |_state| {}).expect("Event loop error");
+}
+
+fn get_single_instance_lock() -> Result<UnixListener, std::io::Error> {
+    let socket_name = b"com.heyoeyo.applauncher.lock";
+    let addr = std::os::unix::net::SocketAddr::from_abstract_name(socket_name)
+        .expect("Failed to create abstract address structure");
+    UnixListener::bind_addr(&addr)
 }
