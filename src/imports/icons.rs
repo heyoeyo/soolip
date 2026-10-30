@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::config as cfg;
-use imports::icon_theming::IconThemes;
+use imports::icon_theming::IconThemeIndex;
 
 pub const BYTES_PER_PIXEL: usize = 4;
 
@@ -143,7 +143,7 @@ impl IconAtlas {
 /// Final (sized) icons are written directly into the atlas memory.
 struct IconLoader {
     size_px: i32,
-    themes: IconThemes,
+    theming: IconThemeIndex,
     load_cache: Vec<u8>,      // Used for holding raw loaded data (e.g. png bytes of svg strings)
     full_png_buffer: Vec<u8>, // Holds full-sized image (eg. when loading pngs) before scaling to icon size
 }
@@ -151,19 +151,16 @@ struct IconLoader {
 impl IconLoader {
     fn new(icon_size_px: i32) -> Self {
         let timer = Instant::now();
-        let themes = IconThemes::load(cfg::ICON_THEME, icon_size_px as u16);
+        let theme_index = IconThemeIndex::load_preferred_theme(cfg::ICON_THEME, icon_size_px as u16);
         if cfg::SHOW_LOAD_TIME {
-            println!(
-                "Loaded icon themes in {} us: {}",
-                timer.elapsed().as_micros(),
-                themes.summary()
-            );
+            println!("Loaded icon themes in {} us", timer.elapsed().as_micros());
+            println!("{}", theme_index.debug_summary());
         }
 
         let init_capacity = BYTES_PER_PIXEL * 1024 * 1024;
         Self {
             size_px: icon_size_px,
-            themes,
+            theming: theme_index,
             load_cache: Vec::with_capacity(init_capacity),
             full_png_buffer: Vec::with_capacity(init_capacity),
         }
@@ -245,7 +242,7 @@ impl IconLoader {
         if as_path.is_absolute() {
             return Some(as_path.to_path_buf());
         }
-        self.themes.find(name)
+        self.theming.get_icon_path(name)
     }
 }
 

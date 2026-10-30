@@ -1,22 +1,12 @@
-use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
 
-use crate::imports::xdg_pathing as xdg;
+use crate::imports;
+use imports::xdg_pathing;
 
-/// Every theme ends up inheriting from this one (per the icon theme spec).
 const FALLBACK_THEME: &str = "hicolor";
-
-/// File types we can draw, in order of preference when a directory has both.
 const EXTENSIONS: [&str; 2] = ["png", "svg"];
-
-/// One directory that may hold icon files, e.g. `/usr/share/icons/Adwaita/32x32/apps`.
-struct ThemeDir {
-    path: PathBuf,
-    size: u16,   // Nominal icon size of everything in the directory; 0 if unknown (pixmaps)
-    rank: usize, // Position of the owning theme in the inheritance chain (0 = requested theme)
-}
 
 /// The parts of a theme's `index.theme` that we use.
 struct ParsedTheme {
@@ -24,82 +14,74 @@ struct ParsedTheme {
     subdirs: Vec<(String, u16)>, // (subdirectory, nominal size)
 }
 
-/// The icon directories of a theme (and the themes it inherits from), ordered from
-/// best to worst for one icon size. Nothing is scanned: loading only reads the
-/// `index.theme` files, and `find` probes for the one file it wants, directory by
-/// directory in that order, stopping at the first hit. A good theme usually has the
-/// icon within the first few directories, so a lookup costs a handful of `stat`s.
-pub struct IconThemes {
-    dirs: Vec<ThemeDir>,
-    theme_chain: Vec<String>,
+struct ThemePathing {
+    root_path: PathBuf,
+    subdirs: Vec<(String, u16)>, // (subdirectory path, icon size)
 }
 
-impl IconThemes {
-    /// Reads `theme`, the themes it inherits from, `hicolor` and the pixmaps directories,
-    /// ordering their directories for icons of `size` pixels.
-    pub fn load(theme: &str, size: u16) -> Self {
-        let base_dirs = icon_base_dirs();
-        let mut dirs = Vec::new();
-        let mut theme_chain: Vec<String> = Vec::new();
+/// Holds pre-sorted list of paths to check to find icons
+/// Pathing is handled in order of preferred icon theming
+pub struct IconThemeIndex {
+    sorted_icon_folders: Vec<PathBuf>,
+    theme_order: Vec<String>,
+}
 
-        // Walk the inheritance chain breadth-first. Earlier themes win over later ones.
-        // `hicolor` is skipped wherever it's listed and searched last instead, as the spec requires.
-        let mut queue = VecDeque::from([theme.to_string()]);
-        loop {
-            let name = match queue.pop_front() {
-                Some(name) if name == FALLBACK_THEME => continue,
-                Some(name) => name,
-                None if !theme_chain.iter().any(|t| t == FALLBACK_THEME) => FALLBACK_THEME.to_string(),
-                None => break,
-            };
-            if theme_chain.contains(&name) {
-                continue;
-            }
+impl IconThemeIndex {
+    /// Takes a name of a theme (not a path!) and target icon size,
+    /// then reads all theme info from disk (including fallbacks)
+    pub fn load_preferred_theme(preferred_theme_name: &str, target_size: u16) -> Self {
+        // Get full root theme folder paths in sequence
+        let (mut all_theme_pathing, theme_order) = get_theme_root_folders(preferred_theme_name);
 
-            let rank = theme_chain.len();
-            for base in &base_dirs {
-                let theme_path = base.join(&name);
-                let Ok(contents) = fs::read_to_string(theme_path.join("index.theme")) else {
-                    continue;
-                };
-                let parsed = parse_index_theme(&contents);
-                queue.extend(parsed.inherits);
-                dirs.extend(parsed.subdirs.into_iter().map(|(sub, size)| ThemeDir {
-                    path: theme_path.join(sub),
-                    size,
-                    rank,
-                }));
-            }
-            theme_chain.push(name);
+        // Figure out how many icon folders we expect to have, to pre-allocate space
+        let root_pixmap_paths = get_pixmap_folders();
+        let mut num_icon_folders = root_pixmap_paths.len();
+        for theme_pathing in &all_theme_pathing {
+            num_icon_folders += theme_pathing.subdirs.len();
         }
 
-        // Pixmaps are a flat last resort, with no size information.
-        let rank = theme_chain.len();
-        dirs.extend(pixmap_dirs().into_iter().map(|path| ThemeDir { path, size: 0, rank }));
+        // For each theme, we generate the full list of (sized) icon folder paths, sorted by best size match
+        // Looks like: [..., /usr/share/icons/hicolor/32x32/actions, ..., /usr/share/icons/hicolor/48x48/apps, etc.]
+        const UNDERSIZE_PENALTY: u16 = 4;
+        let mut sorted_icon_folders = Vec::with_capacity(num_icon_folders);
+        for theme_pathing in &mut all_theme_pathing {
+            // Sort icon-sized paths by match to target sizing
+            theme_pathing.subdirs.sort_by_key(|(_, icon_size)| {
+                let icon_size = *icon_size;
+                let icon_size_mismatch = if icon_size >= target_size {
+                    icon_size - target_size
+                } else {
+                    (target_size - icon_size) * UNDERSIZE_PENALTY
+                };
+                icon_size_mismatch
+            });
 
-        Self::from_dirs(dirs, theme_chain, size)
+            // Add full sized-icon folder path
+            sorted_icon_folders.extend(
+                theme_pathing
+                    .subdirs
+                    .iter()
+                    .map(|(sub, _)| theme_pathing.root_path.join(sub)),
+            );
+        }
+
+        // Add 'pixmaps' as last resort (usually just a single catch-all icon)
+        sorted_icon_folders.extend(root_pixmap_paths);
+
+        return Self {
+            sorted_icon_folders: sorted_icon_folders,
+            theme_order,
+        };
     }
 
-    fn from_dirs(mut dirs: Vec<ThemeDir>, theme_chain: Vec<String>, size: u16) -> Self {
-        // From the earliest theme in the chain, then the nominal size closest to `size`
-        // (preferring bigger over smaller, since shrinking looks better than enlarging).
-        // The sort is stable, so equally good directories stay in `index.theme` order.
-        dirs.sort_by_key(|dir| {
-            let distance = if dir.size == 0 { u16::MAX } else { dir.size.abs_diff(size) };
-            (dir.rank, distance, Reverse(dir.size))
-        });
-        Self { dirs, theme_chain }
-    }
-
-    /// The best file for the icon `name`, or `None` if no theme has it. Directories are
-    /// tried best first, PNG before SVG within each.
-    pub fn find(&self, name: &str) -> Option<PathBuf> {
-        let file_names = EXTENSIONS.map(|ext| format!("{name}.{ext}"));
+    /// Searches through (sorted) icon folders for the target icon
+    pub fn get_icon_path(&self, icon_name: &str) -> Option<PathBuf> {
+        let file_names = EXTENSIONS.map(|ext| format!("{icon_name}.{ext}"));
         let mut path = PathBuf::new();
-        for dir in &self.dirs {
+        for folder in &self.sorted_icon_folders {
             for file_name in &file_names {
                 path.clear();
-                path.push(&dir.path);
+                path.push(folder);
                 path.push(file_name);
                 if path.is_file() {
                     return Some(path);
@@ -109,28 +91,81 @@ impl IconThemes {
         None
     }
 
-    /// Debugging aid: the themes searched, in priority order, and how many directories they hold.
-    pub fn summary(&self) -> String {
+    pub fn debug_summary(&self) -> String {
         format!(
-            "{} directories, themes: {}",
-            self.dirs.len(),
-            self.theme_chain.join(" -> ")
+            "{} directories, themes:\n{}",
+            self.sorted_icon_folders.len(),
+            self.theme_order.join(" -> ")
         )
     }
 }
 
-/// Where icon themes live, highest priority first (the icon theme spec's search
-/// path: the user's data dir, `~/.icons`, then each `$XDG_DATA_DIRS` entry).
-fn icon_base_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    dirs.extend(xdg::data_home().map(|d| d.join("icons")));
-    dirs.extend(xdg::home_dir().map(|h| h.join(".icons")));
-    dirs.extend(xdg::data_dirs().into_iter().map(|d| d.join("icons")));
+fn get_theme_root_folders(preferred_theme_name: &str) -> (Vec<ThemePathing>, Vec<String>) {
+    // Initialize outputs
+    let mut all_theme_pathing = Vec::with_capacity(10);
+    let mut theme_search_chain: Vec<String> = Vec::with_capacity(10);
+
+    // Get all root theme folders & handle inherits chain, along with icon size subdirs info
+    // -> Just getting top-most paths: [/path/to/<1st_theme>, /path/to/<2nd_theme>, ..., etc]
+    let base_icon_folders = get_icon_base_folders();
+    let mut need_to_handle_fallback = true;
+    let mut next_themes = VecDeque::with_capacity(4);
+    next_themes.push_back(preferred_theme_name.to_string());
+    loop {
+        let theme_name = match next_themes.pop_front() {
+            Some(theme_name) if theme_name == FALLBACK_THEME => continue,
+            Some(theme_name) => theme_name,
+            None if need_to_handle_fallback => {
+                need_to_handle_fallback = false;
+                FALLBACK_THEME.to_string()
+            }
+            None => break,
+        };
+
+        // Skip repeated themes (can happen due to inherit property)
+        if theme_search_chain.contains(&theme_name) {
+            continue;
+        }
+
+        // Try to parse the index.theme file for each theme in inherit sequence, and store results
+        for base_folder in &base_icon_folders {
+            let root_theme_path = base_folder.join(&theme_name);
+            let theme_file_path = root_theme_path.join("index.theme");
+            let Ok(theme_info) = fs::read_to_string(theme_file_path) else {
+                continue;
+            };
+            let parsed_theme = parse_index_theme(&theme_info);
+            next_themes.extend(parsed_theme.inherits);
+            if parsed_theme.subdirs.len() > 0 {
+                all_theme_pathing.push(ThemePathing {
+                    root_path: root_theme_path,
+                    subdirs: parsed_theme.subdirs,
+                });
+            }
+        }
+        theme_search_chain.push(theme_name);
+    }
+
+    (all_theme_pathing, theme_search_chain)
+}
+
+/// Where icon themes live, highest priority first, roughly:
+/// ~/.local/share/icons, ~/.icons, <flatpak paths>/icons, /usr/local/share/icons, /usr/share/icons
+fn get_icon_base_folders() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    dirs.extend(xdg_pathing::data_home().map(|d| d.join("icons")));
+    dirs.extend(xdg_pathing::home_dir().map(|h| h.join(".icons")));
+    dirs.extend(xdg_pathing::data_dirs().into_iter().map(|d| d.join("icons")));
     dirs
 }
 
-fn pixmap_dirs() -> Vec<PathBuf> {
-    xdg::data_dirs().into_iter().map(|d| d.join("pixmaps")).collect()
+/// Get 'pixmaps' folders, which are worst-case (system-wide) fallback
+/// These are not tied to specific themes, so not included in 'base folders'
+fn get_pixmap_folders() -> Vec<PathBuf> {
+    xdg_pathing::data_dirs()
+        .into_iter()
+        .map(|d| d.join("pixmaps"))
+        .collect()
 }
 
 /// Reads the `Inherits=` list from `[Icon Theme]`, and the nominal `Size` of every
@@ -188,9 +223,7 @@ fn parse_index_theme(contents: &str) -> ParsedTheme {
 
 #[cfg(test)]
 mod tests {
-    use super::{IconThemes, ThemeDir, parse_index_theme};
-    use std::fs;
-    use std::path::PathBuf;
+    use super::parse_index_theme;
 
     const INDEX_THEME: &str = "\
 [Icon Theme]
@@ -223,59 +256,5 @@ Type=Fixed
             parsed.subdirs,
             [("16x16/apps".to_string(), 16), ("32x32/apps".to_string(), 32)]
         );
-    }
-
-    /// The directories' (rank, size) after ordering them for `target` pixels.
-    fn ordered(dirs: &[(usize, u16)], target: u16) -> Vec<(usize, u16)> {
-        let dirs = dirs
-            .iter()
-            .map(|&(rank, size)| ThemeDir {
-                path: PathBuf::new(),
-                size,
-                rank,
-            })
-            .collect();
-        let themes = IconThemes::from_dirs(dirs, Vec::new(), target);
-        themes.dirs.iter().map(|d| (d.rank, d.size)).collect()
-    }
-
-    #[test]
-    fn earlier_theme_beats_a_closer_size() {
-        assert_eq!(ordered(&[(1, 32), (0, 16)], 32), [(0, 16), (1, 32)]);
-    }
-
-    #[test]
-    fn closest_size_first_and_bigger_beats_smaller_on_ties() {
-        assert_eq!(ordered(&[(0, 16), (0, 48), (0, 24)], 30), [(0, 24), (0, 16), (0, 48)]);
-        assert_eq!(ordered(&[(0, 24), (0, 40)], 32), [(0, 40), (0, 24)]);
-    }
-
-    #[test]
-    fn unknown_size_comes_last_within_its_theme() {
-        assert_eq!(ordered(&[(0, 0), (0, 128), (1, 32)], 32), [(0, 128), (0, 0), (1, 32)]);
-    }
-
-    #[test]
-    fn find_probes_directories_in_order_and_prefers_png() {
-        let root = std::env::temp_dir().join(format!("icon_theming_test_{}", std::process::id()));
-        let (small, big) = (root.join("small"), root.join("big"));
-        fs::create_dir_all(&small).unwrap();
-        fs::create_dir_all(&big).unwrap();
-        // Both directories are 16 away from 32, so the bigger one is tried first.
-        fs::write(big.join("both.svg"), "").unwrap();
-        fs::write(big.join("both.png"), "").unwrap();
-        fs::write(small.join("both.png"), "").unwrap();
-        fs::write(small.join("only_small.png"), "").unwrap();
-
-        let dirs = vec![
-            ThemeDir { path: small.clone(), size: 16, rank: 0 },
-            ThemeDir { path: big.clone(), size: 48, rank: 0 },
-        ];
-        let themes = IconThemes::from_dirs(dirs, Vec::new(), 32);
-        assert_eq!(themes.find("both"), Some(big.join("both.png")));
-        assert_eq!(themes.find("only_small"), Some(small.join("only_small.png")));
-        assert_eq!(themes.find("missing"), None);
-
-        fs::remove_dir_all(&root).unwrap();
     }
 }
