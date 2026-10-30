@@ -164,7 +164,6 @@ impl KeyData {
 pub enum KeyAction {
     Quit,
     Launch,
-    NextMode,
     ScrollRows(isize),
     ScrollToStart,
     ScrollToEnd,
@@ -189,7 +188,6 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool) -> Option<KeyA
     match (sym.raw(), ctrl) {
         (k::KEY_Escape, _) => Some(KeyAction::Quit),
         (k::KEY_Return | k::KEY_KP_Enter, _) => Some(KeyAction::Launch),
-        (k::KEY_Tab, _) => Some(KeyAction::NextMode),
         (k::KEY_Up, _) => Some(KeyAction::ScrollRows(-1)),
         (k::KEY_Down, _) => Some(KeyAction::ScrollRows(1)),
         (k::KEY_Page_Up, _) => Some(KeyAction::ScrollRows(-(cfg::NUM_ROWS as isize))),

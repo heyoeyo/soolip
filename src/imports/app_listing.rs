@@ -327,6 +327,11 @@ impl AppList {
         );
     }
 
+    /// How many apps match the current query.
+    pub fn get_match_count(&self) -> usize {
+        self.order.len()
+    }
+
     /// The currently highlighted app (its index, then both halves), or `None` when
     /// nothing matches the query. The index identifies the app in other per-app data, like icons.
     pub fn get_selection(&self) -> Option<(usize, &AppEntry, &AppDetails)> {

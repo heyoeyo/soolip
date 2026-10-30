@@ -16,28 +16,30 @@ use imports::text::TextBoxDrawer;
 use imports::text_input::UserTextInput;
 use imports::wayland_window::WaylandWindow;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    AppSearch,
-    Calculator,
-    ClipboardHistory,
+/// What the list area is currently showing. Each variant holds the data only that view
+/// needs, so two views can never be active at once.
+enum View {
+    Apps,
+    Spell(SpellList),  // The query starts or ends with '?'
+    Calc(CalcDisplay), // The query starts or ends with '=', or no app matched a query with a number in it
 }
 
-impl Mode {
-    fn next(self) -> Self {
-        match self {
-            Mode::AppSearch => Mode::Calculator,
-            Mode::Calculator => Mode::ClipboardHistory,
-            Mode::ClipboardHistory => Mode::AppSearch,
-        }
+/// Picks the view for a query. An '=' at either end means calculator and a '?' means
+/// spell-check (calculator wins if both are present). Otherwise the app list is
+/// re-filtered, falling back to the calculator if nothing matched and the query has a digit.
+fn get_view_for_query(query_str: &str, apps_list: &mut AppList) -> View {
+    if let Some(expr_str) = calc_query_expression(query_str) {
+        return View::Calc(CalcDisplay::for_expression(expr_str));
+    }
+    if let Some(word_str) = spell_query_word(query_str) {
+        return View::Spell(SpellList::for_word(word_str));
     }
 
-    fn color_bgra(self) -> [u8; 4] {
-        match self {
-            Mode::AppSearch => cfg::SEARCH_WINDOW_BG_COLOR_BGRA,
-            Mode::Calculator => [0x00, 0xFF, 0x00, 0xFF],
-            Mode::ClipboardHistory => [0xFF, 0x00, 0x00, 0xFF],
-        }
+    apps_list.order_by_query(query_str);
+    if apps_list.get_match_count() == 0 && query_str.chars().any(|c| c.is_ascii_digit()) {
+        View::Calc(CalcDisplay::for_expression(query_str.trim()))
+    } else {
+        View::Apps
     }
 }
 
@@ -45,10 +47,8 @@ pub struct AppState {
     window: WaylandWindow,
     pub(crate) key_data: KeyData,
     user_input: UserTextInput,
-    menu_mode: Mode,
-    apps_list: AppList,
-    spell: Option<SpellList>, // Set while the query starts or ends with '?'; replaces the app list
-    calc: Option<CalcDisplay>, // Set while the query starts or ends with '='; replaces the app list
+    view: View,
+    apps_list: AppList, // Kept across views; re-filtered whenever the query isn't a special trigger
     input_text: TextBoxDrawer,
     list_text: TextBoxDrawer,
     footer_text: TextBoxDrawer,
@@ -74,10 +74,8 @@ impl AppState {
             window,
             key_data,
             user_input: UserTextInput::new(),
-            menu_mode: Mode::AppSearch,
+            view: View::Apps,
             apps_list,
-            spell: None,
-            calc: None,
             input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
             list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE),
             footer_text,
@@ -129,7 +127,7 @@ impl AppState {
         let redraw_start = Instant::now();
         self.needs_redraw = false;
 
-        self.display_buffer.fill(self.menu_mode.color_bgra());
+        self.display_buffer.fill(cfg::SEARCH_WINDOW_BG_COLOR_BGRA);
 
         // Text box background: a full-width band of rows near the top.
         self.display_buffer
@@ -164,7 +162,7 @@ impl AppState {
         };
         self.display_buffer.draw_border(cfg::BORDER_WIDTH, border_color);
 
-        if self.menu_mode == Mode::AppSearch && self.spell.is_none() && self.calc.is_none() {
+        if matches!(self.view, View::Apps) {
             for (row, (app_index, app, is_selected)) in self.apps_list.get_visible_entries(cfg::NUM_ROWS).enumerate() {
                 let row_rect = self.layout.list_row(row);
                 // Content is padded from the row itself, independent of the highlight's inset.
@@ -217,53 +215,51 @@ impl AppState {
             }
         }
 
-        if self.menu_mode == Mode::AppSearch {
-            // Calculator: a single centered row with the result, or a dimmed hint/error
-            if let Some(calc) = &self.calc {
-                let content_rect = self.layout.list_row(0).inset(cfg::LIST_ROW_PADDING_X, 0);
-                let txt_color = calc.is_dim().then_some(cfg::DIM_TXT_COLOR_BGR);
-                self.list_text
-                    .draw_text_center(&mut self.display_buffer, calc.get_text(), content_rect, txt_color);
-            }
+        // Calculator: a single centered row with the result, or a dimmed hint/error
+        if let View::Calc(calc) = &self.view {
+            let content_rect = self.layout.list_row(0).inset(cfg::LIST_ROW_PADDING_X, 0);
+            let txt_color = calc.is_dim().then_some(cfg::DIM_TXT_COLOR_BGR);
+            self.list_text
+                .draw_text_center(&mut self.display_buffer, calc.get_text(), content_rect, txt_color);
+        }
 
-            // Spell-check rows: plain text, no icons
-            if let Some(spell) = &self.spell {
-                for (row, (text, is_selected)) in spell.rows().enumerate() {
-                    let row_rect = self.layout.list_row(row);
-                    let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
-                    if is_selected {
-                        self.display_buffer.fill_rect(
-                            row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y),
-                            cfg::LIST_SELECTED_BG_COLOR_BGRA,
-                        );
-                    }
-                    self.list_text
-                        .draw_text_center(&mut self.display_buffer, text, content_rect, None);
-                }
-
-                if let Some(note) = spell.note() {
-                    let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
-                    self.footer_text.draw_text(
-                        &mut self.display_buffer,
-                        note,
-                        footer_text_rect,
-                        Some(cfg::DIM_TXT_COLOR_BGR),
+        // Spell-check rows: plain text, no icons
+        if let View::Spell(spell) = &self.view {
+            for (row, (text, is_selected)) in spell.rows().enumerate() {
+                let row_rect = self.layout.list_row(row);
+                let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
+                if is_selected {
+                    self.display_buffer.fill_rect(
+                        row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y),
+                        cfg::LIST_SELECTED_BG_COLOR_BGRA,
                     );
                 }
+                self.list_text
+                    .draw_text_center(&mut self.display_buffer, text, content_rect, None);
             }
 
-            // Draw frame render timing
-            if cfg::SHOW_RENDER_TIME {
+            if let Some(note) = spell.note() {
                 let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
-                self.scratch_string.clear();
-                let _ = write!(&mut self.scratch_string, "{}us", redraw_start.elapsed().as_micros());
-                self.footer_text.draw_text_right(
+                self.footer_text.draw_text(
                     &mut self.display_buffer,
-                    &self.scratch_string,
+                    note,
                     footer_text_rect,
                     Some(cfg::DIM_TXT_COLOR_BGR),
                 );
             }
+        }
+
+        // Draw frame render timing
+        if cfg::SHOW_RENDER_TIME {
+            let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+            self.scratch_string.clear();
+            let _ = write!(&mut self.scratch_string, "{}us", redraw_start.elapsed().as_micros());
+            self.footer_text.draw_text_right(
+                &mut self.display_buffer,
+                &self.scratch_string,
+                footer_text_rect,
+                Some(cfg::DIM_TXT_COLOR_BGR),
+            );
         }
 
         self.window.present();
@@ -283,9 +279,8 @@ impl AppState {
                 std::process::exit(0);
             }
             KeyAction::Launch => {
-                // Enter does nothing in calculator mode yet (copy & replace-with-result comes later)
-                if self.menu_mode == Mode::AppSearch && self.calc.is_none() {
-                    if let Some(spell) = &self.spell {
+                match &self.view {
+                    View::Spell(spell) => {
                         // Stay open after copying, so several words can be copied in turn.
                         if let Some(word) = spell.selection() {
                             match copy_to_clipboard(word) {
@@ -293,43 +288,39 @@ impl AppState {
                                 Err(err) => eprintln!("Failed to copy '{word}': {err}"),
                             }
                         }
-                    } else if let Some((_, app, details)) = self.apps_list.get_selection() {
-                        match launch(details) {
-                            Ok(()) => std::process::exit(0),
-                            // Stay open so a broken entry doesn't make the launcher vanish silently.
-                            Err(err) => eprintln!("Failed to launch {}: {err}", app.name),
+                    }
+                    View::Calc(_) => {}
+                    View::Apps => {
+                        if let Some((_, app, details)) = self.apps_list.get_selection() {
+                            match launch(details) {
+                                Ok(()) => std::process::exit(0),
+                                // Stay open so a broken entry doesn't make the launcher vanish silently.
+                                Err(err) => eprintln!("Failed to launch {}: {err}", app.name),
+                            }
                         }
                     }
                 }
             }
-            KeyAction::NextMode => {
-                self.menu_mode = self.menu_mode.next();
-                println!("Tab pressed, switching menu mode");
-                redraw = true;
-            }
             KeyAction::ScrollRows(delta) => {
-                redraw = self.menu_mode == Mode::AppSearch
-                    && self.calc.is_none()
-                    && match &mut self.spell {
-                        Some(spell) => spell.move_selection(*delta),
-                        None => self.apps_list.move_selection(*delta, cfg::NUM_ROWS),
-                    };
+                redraw = match &mut self.view {
+                    View::Apps => self.apps_list.move_selection(*delta, cfg::NUM_ROWS),
+                    View::Spell(spell) => spell.move_selection(*delta),
+                    View::Calc(_) => false,
+                };
             }
             KeyAction::ScrollToStart => {
-                redraw = self.menu_mode == Mode::AppSearch
-                    && self.calc.is_none()
-                    && match &mut self.spell {
-                        Some(spell) => spell.move_selection_to_start(),
-                        None => self.apps_list.move_selection_to_start(cfg::NUM_ROWS),
-                    };
+                redraw = match &mut self.view {
+                    View::Apps => self.apps_list.move_selection_to_start(cfg::NUM_ROWS),
+                    View::Spell(spell) => spell.move_selection_to_start(),
+                    View::Calc(_) => false,
+                };
             }
             KeyAction::ScrollToEnd => {
-                redraw = self.menu_mode == Mode::AppSearch
-                    && self.calc.is_none()
-                    && match &mut self.spell {
-                        Some(spell) => spell.move_selection_to_end(),
-                        None => self.apps_list.move_selection_to_end(cfg::NUM_ROWS),
-                    };
+                redraw = match &mut self.view {
+                    View::Apps => self.apps_list.move_selection_to_end(cfg::NUM_ROWS),
+                    View::Spell(spell) => spell.move_selection_to_end(),
+                    View::Calc(_) => false,
+                };
             }
             KeyAction::InsertText(text) => {
                 user_input.insert_str(text);
@@ -359,7 +350,7 @@ impl AppState {
             KeyAction::MoveToStart => redraw = user_input.home(),
             KeyAction::MoveToEnd => redraw = user_input.end(),
             KeyAction::DebugDesktopEntry => {
-                if self.menu_mode == Mode::AppSearch
+                if matches!(self.view, View::Apps)
                     && let Some((app_index, app, details)) = self.apps_list.get_selection()
                 {
                     println!();
@@ -372,7 +363,7 @@ impl AppState {
                 }
             }
             KeyAction::DebugExec => {
-                if self.menu_mode == Mode::AppSearch
+                if matches!(self.view, View::Apps)
                     && let Some((_, app, details)) = self.apps_list.get_selection()
                 {
                     println!();
@@ -384,23 +375,7 @@ impl AppState {
         }
 
         if query_changed {
-            // An '=' at either end switches to the calculator, a '?' to spell-check. The app
-            // list is left alone until the trigger goes away, then re-filtered for whatever
-            // the query is now. If both are present, the calculator wins.
-            let query = self.user_input.as_str();
-            if let Some(expr) = calc_query_expression(query) {
-                self.calc = Some(CalcDisplay::for_expression(expr));
-                self.spell = None;
-            } else {
-                self.calc = None;
-                match spell_query_word(query) {
-                    Some(word) => self.spell = Some(SpellList::for_word(word)),
-                    None => {
-                        self.spell = None;
-                        self.apps_list.order_by_query(query);
-                    }
-                }
-            }
+            self.view = get_view_for_query(self.user_input.as_str(), &mut self.apps_list);
         }
         if redraw {
             self.request_redraw();
