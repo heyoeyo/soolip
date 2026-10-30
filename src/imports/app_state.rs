@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::app_listing::{AppList, print_desktop_entry_info};
+use imports::calculator::{CalcDisplay, calc_query_expression};
 use imports::config as cfg;
 use imports::icons::IconData;
 use imports::keyboard::{KeyAction, KeyData};
@@ -47,6 +48,7 @@ pub struct AppState {
     menu_mode: Mode,
     apps_list: AppList,
     spell: Option<SpellList>, // Set while the query starts or ends with '?'; replaces the app list
+    calc: Option<CalcDisplay>, // Set while the query starts or ends with '='; replaces the app list
     input_text: TextBoxDrawer,
     list_text: TextBoxDrawer,
     footer_text: TextBoxDrawer,
@@ -75,6 +77,7 @@ impl AppState {
             menu_mode: Mode::AppSearch,
             apps_list,
             spell: None,
+            calc: None,
             input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
             list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE),
             footer_text,
@@ -161,7 +164,7 @@ impl AppState {
         };
         self.display_buffer.draw_border(cfg::BORDER_WIDTH, border_color);
 
-        if self.menu_mode == Mode::AppSearch && self.spell.is_none() {
+        if self.menu_mode == Mode::AppSearch && self.spell.is_none() && self.calc.is_none() {
             for (row, (app_index, app, is_selected)) in self.apps_list.get_visible_entries(cfg::NUM_ROWS).enumerate() {
                 let row_rect = self.layout.list_row(row);
                 // Content is padded from the row itself, independent of the highlight's inset.
@@ -215,6 +218,14 @@ impl AppState {
         }
 
         if self.menu_mode == Mode::AppSearch {
+            // Calculator: a single centered row with the result, or a dimmed hint/error
+            if let Some(calc) = &self.calc {
+                let content_rect = self.layout.list_row(0).inset(cfg::LIST_ROW_PADDING_X, 0);
+                let txt_color = calc.is_dim().then_some(cfg::DIM_TXT_COLOR_BGR);
+                self.list_text
+                    .draw_text_center(&mut self.display_buffer, calc.get_text(), content_rect, txt_color);
+            }
+
             // Spell-check rows: plain text, no icons
             if let Some(spell) = &self.spell {
                 for (row, (text, is_selected)) in spell.rows().enumerate() {
@@ -272,7 +283,8 @@ impl AppState {
                 std::process::exit(0);
             }
             KeyAction::Launch => {
-                if self.menu_mode == Mode::AppSearch {
+                // Enter does nothing in calculator mode yet (copy & replace-with-result comes later)
+                if self.menu_mode == Mode::AppSearch && self.calc.is_none() {
                     if let Some(spell) = &self.spell {
                         // Stay open after copying, so several words can be copied in turn.
                         if let Some(word) = spell.selection() {
@@ -297,6 +309,7 @@ impl AppState {
             }
             KeyAction::ScrollRows(delta) => {
                 redraw = self.menu_mode == Mode::AppSearch
+                    && self.calc.is_none()
                     && match &mut self.spell {
                         Some(spell) => spell.move_selection(*delta),
                         None => self.apps_list.move_selection(*delta, cfg::NUM_ROWS),
@@ -304,6 +317,7 @@ impl AppState {
             }
             KeyAction::ScrollToStart => {
                 redraw = self.menu_mode == Mode::AppSearch
+                    && self.calc.is_none()
                     && match &mut self.spell {
                         Some(spell) => spell.move_selection_to_start(),
                         None => self.apps_list.move_selection_to_start(cfg::NUM_ROWS),
@@ -311,6 +325,7 @@ impl AppState {
             }
             KeyAction::ScrollToEnd => {
                 redraw = self.menu_mode == Mode::AppSearch
+                    && self.calc.is_none()
                     && match &mut self.spell {
                         Some(spell) => spell.move_selection_to_end(),
                         None => self.apps_list.move_selection_to_end(cfg::NUM_ROWS),
@@ -369,14 +384,21 @@ impl AppState {
         }
 
         if query_changed {
-            // A '?' at either end switches to spell-check; the app list is left alone
-            // until the '?' goes away, then re-filtered for whatever the query is now.
+            // An '=' at either end switches to the calculator, a '?' to spell-check. The app
+            // list is left alone until the trigger goes away, then re-filtered for whatever
+            // the query is now. If both are present, the calculator wins.
             let query = self.user_input.as_str();
-            match spell_query_word(query) {
-                Some(word) => self.spell = Some(SpellList::for_word(word)),
-                None => {
-                    self.spell = None;
-                    self.apps_list.order_by_query(query);
+            if let Some(expr) = calc_query_expression(query) {
+                self.calc = Some(CalcDisplay::for_expression(expr));
+                self.spell = None;
+            } else {
+                self.calc = None;
+                match spell_query_word(query) {
+                    Some(word) => self.spell = Some(SpellList::for_word(word)),
+                    None => {
+                        self.spell = None;
+                        self.apps_list.order_by_query(query);
+                    }
                 }
             }
         }
