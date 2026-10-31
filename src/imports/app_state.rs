@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::app_listing::{AppList, print_desktop_entry_info};
-use imports::calculator::{CalcDisplay, calc_query_expression};
+use imports::calculator::CalcDisplay;
 use imports::config as cfg;
 use imports::icons::IconData;
 use imports::keyboard::{KeyAction, KeyData};
@@ -16,30 +16,70 @@ use imports::text::TextBoxDrawer;
 use imports::text_input::UserTextInput;
 use imports::wayland_window::WaylandWindow;
 
+/// What the user asked for, shown as a glyph left of the input. Set by typing a trigger
+/// character (never inserted into the text) and cleared by backspacing on empty input.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Apps,
+    Spell,
+    Calc,
+}
+
+impl Mode {
+    fn get_glyph(self) -> &'static str {
+        match self {
+            Mode::Apps => "@",
+            Mode::Spell => "?",
+            Mode::Calc => "=",
+        }
+    }
+
+    fn get_placeholder(self) -> &'static str {
+        match self {
+            Mode::Apps => cfg::PLACEHOLDER_APPS_TEXT,
+            Mode::Spell => cfg::PLACEHOLDER_SPELL_TEXT,
+            Mode::Calc => cfg::PLACEHOLDER_CALC_TEXT,
+        }
+    }
+
+    fn from_trigger(text: &str) -> Option<Mode> {
+        match text {
+            "@" => Some(Mode::Apps),
+            "?" => Some(Mode::Spell),
+            "=" => Some(Mode::Calc),
+            _ => None,
+        }
+    }
+}
+
 /// What the list area is currently showing. Each variant holds the data only that view
 /// needs, so two views can never be active at once.
 enum View {
     Apps,
-    Spell(SpellList),  // The query starts or ends with '?'
-    Calc(CalcDisplay), // The query starts or ends with '=', or no app matched a query with a number in it
+    Empty,             // Spell/calc mode with nothing typed yet: a blank list
+    Spell(SpellList),  // Spell mode with a word typed
+    Calc(CalcDisplay), // Calc mode with text typed, or app mode where no app matched a query with a number in it
 }
 
-/// Picks the view for a query. An '=' at either end means calculator and a '?' means
-/// spell-check (calculator wins if both are present). Otherwise the app list is
-/// re-filtered, falling back to the calculator if nothing matched and the query has a digit.
-fn get_view_for_query(query_str: &str, apps_list: &mut AppList) -> View {
-    if let Some(expr_str) = calc_query_expression(query_str) {
-        return View::Calc(CalcDisplay::for_expression(expr_str));
-    }
-    if let Some(word_str) = spell_query_word(query_str) {
-        return View::Spell(SpellList::for_word(word_str));
-    }
-
-    apps_list.order_by_query(query_str);
-    if apps_list.get_match_count() == 0 && query_str.chars().any(|c| c.is_ascii_digit()) {
-        View::Calc(CalcDisplay::for_expression(query_str.trim()))
-    } else {
-        View::Apps
+/// Picks the view for a mode and query. Spell and calc modes show nothing until there's
+/// text. App mode re-filters the list, falling back to the calculator if nothing matched
+/// and the query has a digit.
+fn get_view_for_query(mode: Mode, query_str: &str, apps_list: &mut AppList) -> View {
+    match mode {
+        Mode::Calc if query_str.trim().is_empty() => View::Empty,
+        Mode::Calc => View::Calc(CalcDisplay::for_expression(query_str.trim())),
+        Mode::Spell => match spell_query_word(query_str) {
+            Some(word_str) => View::Spell(SpellList::for_word(word_str)),
+            None => View::Empty,
+        },
+        Mode::Apps => {
+            apps_list.order_by_query(query_str);
+            if apps_list.get_match_count() == 0 && query_str.chars().any(|c| c.is_ascii_digit()) {
+                View::Calc(CalcDisplay::for_expression(query_str.trim()))
+            } else {
+                View::Apps
+            }
+        }
     }
 }
 
@@ -47,8 +87,9 @@ pub struct AppState {
     window: WaylandWindow,
     pub(crate) key_data: KeyData,
     user_input: UserTextInput,
+    mode: Mode,
     view: View,
-    apps_list: AppList, // Kept across views; re-filtered whenever the query isn't a special trigger
+    apps_list: AppList, // Kept across views; re-filtered whenever the query changes in app mode
     input_text: TextBoxDrawer,
     list_text: TextBoxDrawer,
     footer_text: TextBoxDrawer,
@@ -74,6 +115,7 @@ impl AppState {
             window,
             key_data,
             user_input: UserTextInput::new(),
+            mode: Mode::Apps,
             view: View::Apps,
             apps_list,
             input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
@@ -140,11 +182,18 @@ impl AppState {
             .fill_rect(self.layout.footer, cfg::FOOTER_BG_COLOR_BGRA);
 
         let (text, txt_color) = if self.user_input.is_empty() {
-            (cfg::PLACEHOLDER_TEXT, Some(cfg::DIM_TXT_COLOR_BGR))
+            (self.mode.get_placeholder(), Some(cfg::DIM_TXT_COLOR_BGR))
         } else {
             (self.user_input.as_str(), None)
         };
-        let input_text_rect = self.layout.input.inset(cfg::INPUT_PADDING_X, 0);
+        let input_content_rect = self.layout.input.inset(cfg::INPUT_PADDING_X, 0);
+        self.input_text.draw_text(
+            &mut self.display_buffer,
+            self.mode.get_glyph(),
+            input_content_rect,
+            Some(cfg::MODE_GLYPH_COLOR_BGR),
+        );
+        let input_text_rect = input_content_rect.skip_left(cfg::MODE_SLOT_W);
         self.input_text
             .draw_text(&mut self.display_buffer, text, input_text_rect, txt_color);
 
@@ -278,18 +327,21 @@ impl AppState {
                 println!("Escape pressed, exiting");
                 std::process::exit(0);
             }
-            KeyAction::Launch => {
+            KeyAction::Enter => {
                 match &self.view {
                     View::Spell(spell) => {
-                        // Stay open after copying, so several words can be copied in turn.
                         if let Some(word) = spell.selection() {
                             match copy_to_clipboard(word) {
-                                Ok(()) => show_notification("Copied to clipboard", word, 3000),
+                                Ok(()) => {
+                                    show_notification("Copied to clipboard", word, 3000);
+                                    std::process::exit(0);
+                                }
+                                // Stay open on failure so the error isn't lost.
                                 Err(err) => eprintln!("Failed to copy '{word}': {err}"),
                             }
                         }
                     }
-                    View::Calc(_) => {}
+                    View::Calc(_) | View::Empty => {}
                     View::Apps => {
                         if let Some((_, app, details)) = self.apps_list.get_selection() {
                             match launch(details) {
@@ -305,30 +357,45 @@ impl AppState {
                 redraw = match &mut self.view {
                     View::Apps => self.apps_list.move_selection(*delta, cfg::NUM_ROWS),
                     View::Spell(spell) => spell.move_selection(*delta),
-                    View::Calc(_) => false,
+                    View::Calc(_) | View::Empty => false,
                 };
             }
             KeyAction::ScrollToStart => {
                 redraw = match &mut self.view {
                     View::Apps => self.apps_list.move_selection_to_start(cfg::NUM_ROWS),
                     View::Spell(spell) => spell.move_selection_to_start(),
-                    View::Calc(_) => false,
+                    View::Calc(_) | View::Empty => false,
                 };
             }
             KeyAction::ScrollToEnd => {
                 redraw = match &mut self.view {
                     View::Apps => self.apps_list.move_selection_to_end(cfg::NUM_ROWS),
                     View::Spell(spell) => spell.move_selection_to_end(),
-                    View::Calc(_) => false,
+                    View::Calc(_) | View::Empty => false,
                 };
             }
             KeyAction::InsertText(text) => {
-                user_input.insert_str(text);
-                query_changed = true;
-                redraw = true;
+                if let Some(new_mode) = Mode::from_trigger(text) {
+                    // Trigger characters switch mode and are never added to the text.
+                    if new_mode != self.mode {
+                        self.mode = new_mode;
+                        query_changed = true;
+                        redraw = true;
+                    }
+                } else {
+                    user_input.insert_str(text);
+                    query_changed = true;
+                    redraw = true;
+                }
             }
             KeyAction::DeleteCharLeft => {
-                query_changed = user_input.backspace();
+                if user_input.is_empty() && self.mode != Mode::Apps {
+                    // Backspacing on an empty box leaves the special mode.
+                    self.mode = Mode::Apps;
+                    query_changed = true;
+                } else {
+                    query_changed = user_input.backspace();
+                }
                 redraw = query_changed;
             }
             KeyAction::DeleteCharRight => {
@@ -375,7 +442,7 @@ impl AppState {
         }
 
         if query_changed {
-            self.view = get_view_for_query(self.user_input.as_str(), &mut self.apps_list);
+            self.view = get_view_for_query(self.mode, self.user_input.as_str(), &mut self.apps_list);
         }
         if redraw {
             self.request_redraw();

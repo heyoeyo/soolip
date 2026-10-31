@@ -44,7 +44,11 @@ pub const INPUT_PADDING_X: i32 = 20;
 pub const INPUT_HEIGHT: i32 = 64;
 pub const INPUT_BG_COLOR_BGRA: [u8; 4] = [0x40, 0x40, 0x40, 0xFF];
 pub const DIM_TXT_COLOR_BGR: [u8; 3] = [0x99, 0x99, 0x99];
-pub const PLACEHOLDER_TEXT: &str = "Search...";
+pub const PLACEHOLDER_APPS_TEXT: &str = "Search apps...";
+pub const PLACEHOLDER_SPELL_TEXT: &str = "Spellcheck...";
+pub const PLACEHOLDER_CALC_TEXT: &str = "Calculate...";
+pub const MODE_SLOT_W: i32 = 32; // Space reserved left of the input text for the mode glyph
+pub const MODE_GLYPH_COLOR_BGR: [u8; 3] = [0x99, 0x99, 0x99]; // Same as DIM for now; tweak to taste
 pub const CARET_COLOR_BGRA: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
 
 // Result list drawn below the text box. All rows sit inside the list's padding,

@@ -298,16 +298,6 @@ fn apply_function(name_str: &str, arg_value: f64) -> Result<f64, CalcError> {
     }
 }
 
-/// The expression to evaluate if the query starts or ends with `=`. A bare `=`
-/// still triggers (with an empty expression), so the calculator can show its hint.
-pub fn calc_query_expression(query_str: &str) -> Option<&str> {
-    let trimmed_str = query_str.trim();
-    let expr_str = trimmed_str
-        .strip_prefix('=')
-        .or_else(|| trimmed_str.strip_suffix('='))?;
-    Some(expr_str.trim())
-}
-
 /// What the calculator row shows for the current expression.
 #[derive(Debug, PartialEq)]
 pub enum CalcDisplay {
@@ -366,29 +356,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn equals_at_either_end_triggers_calculator() {
-        assert_eq!(calc_query_expression("=5+5"), Some("5+5"));
-        assert_eq!(calc_query_expression("5+5="), Some("5+5"));
-        assert_eq!(calc_query_expression("  = 5 + 5  "), Some("5 + 5"));
-        assert_eq!(calc_query_expression("="), Some(""));
-    }
-
-    #[test]
-    fn no_trigger_without_an_outer_equals() {
-        assert_eq!(calc_query_expression("5+5"), None);
-        assert_eq!(calc_query_expression("a=b"), None);
-        assert_eq!(calc_query_expression(""), None);
-    }
-
-    #[test]
     fn display_covers_value_hint_and_error() {
         assert_eq!(
             CalcDisplay::for_expression("5+5"),
             CalcDisplay::Value("5+5 = 10".to_string())
         );
         assert_eq!(CalcDisplay::for_expression(""), CalcDisplay::Hint(CALC_HINT_TEXT));
-        assert_eq!(CalcDisplay::for_expression("5 +"), CalcDisplay::Partial("5 +".to_string()));
-        assert_eq!(CalcDisplay::for_expression("(5"), CalcDisplay::Partial("(5".to_string()));
+        assert_eq!(
+            CalcDisplay::for_expression("5 +"),
+            CalcDisplay::Partial("5 +".to_string())
+        );
+        assert_eq!(
+            CalcDisplay::for_expression("(5"),
+            CalcDisplay::Partial("(5".to_string())
+        );
         assert_eq!(
             CalcDisplay::for_expression("1/0"),
             CalcDisplay::Error("Result is undefined".to_string())
@@ -472,26 +453,11 @@ mod tests {
         assert_eq!(evaluate("sqrt(-1)"), Err(CalcError::NotFinite));
         assert_eq!(evaluate("5 +"), Err(CalcError::UnexpectedEnd));
         assert_eq!(evaluate("(5"), Err(CalcError::UnexpectedEnd));
-        assert_eq!(
-            evaluate("foo"),
-            Err(CalcError::UnknownConstant("foo".to_string()))
-        );
-        assert_eq!(
-            evaluate("foo(1)"),
-            Err(CalcError::UnknownFunction("foo".to_string()))
-        );
-        assert_eq!(
-            evaluate("(1).foo"),
-            Err(CalcError::UnknownFunction("foo".to_string()))
-        );
-        assert_eq!(
-            evaluate("sin()"),
-            Err(CalcError::UnexpectedToken(Token::RParen))
-        );
-        assert_eq!(
-            evaluate("sin(1, 2)"),
-            Err(CalcError::UnexpectedChar(','))
-        );
+        assert_eq!(evaluate("foo"), Err(CalcError::UnknownConstant("foo".to_string())));
+        assert_eq!(evaluate("foo(1)"), Err(CalcError::UnknownFunction("foo".to_string())));
+        assert_eq!(evaluate("(1).foo"), Err(CalcError::UnknownFunction("foo".to_string())));
+        assert_eq!(evaluate("sin()"), Err(CalcError::UnexpectedToken(Token::RParen)));
+        assert_eq!(evaluate("sin(1, 2)"), Err(CalcError::UnexpectedChar(',')));
         // No implicit multiplication
         assert_eq!(
             evaluate("2pi"),
@@ -516,11 +482,7 @@ mod tests {
     fn dot_after_integer_is_method_call() {
         assert_eq!(
             tokenize("5.sin"),
-            Ok(vec![
-                Token::Number(5.0),
-                Token::Dot,
-                Token::Ident("sin".to_string()),
-            ])
+            Ok(vec![Token::Number(5.0), Token::Dot, Token::Ident("sin".to_string()),])
         );
     }
 

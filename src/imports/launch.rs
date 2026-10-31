@@ -151,19 +151,22 @@ pub fn copy_to_clipboard(text: &str) -> io::Result<()> {
 }
 
 /// Shows a desktop notification by running `notify-send` (it talks to the
-/// notification daemon over D-Bus). Doesn't wait for it; if `notify-send`
-/// isn't installed the error is only printed. `body` may contain markup in
-/// some daemons, so `&`, `<` and `>` are escaped.
+/// notification daemon over D-Bus). Waits for it to hand the notification to the
+/// daemon (not for the notification to close), so the launcher can exit right
+/// afterwards. If `notify-send` isn't installed the error is only printed. `body`
+/// may contain markup in some daemons, so `&`, `<` and `>` are escaped.
 pub fn show_notification(title: &str, body: &str, timeout_ms: u32) {
     let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    if let Err(err) = Command::new("notify-send")
+    match Command::new("notify-send")
         .arg("-t")
         .arg(timeout_ms.to_string())
         .arg("--")
         .arg(title)
         .arg(body)
-        .spawn()
+        .status()
     {
-        eprintln!("Couldn't run notify-send: {err}");
+        Ok(status) if status.success() => {}
+        Ok(status) => eprintln!("notify-send exited with {status}"),
+        Err(err) => eprintln!("Couldn't run notify-send: {err}"),
     }
 }

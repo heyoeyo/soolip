@@ -14,12 +14,9 @@ enum SpellCheck {
     Unavailable(String), // hunspell couldn't be run or gave output we don't understand
 }
 
-/// The word to spell-check if the query starts or ends with `?`: the last word
-/// of the text around it. A `?` anywhere else, or with no text beside it, isn't a trigger.
+/// The word to spell-check: the last word of the query, or `None` if it's blank.
 pub fn spell_query_word(query: &str) -> Option<&str> {
-    let query = query.trim();
-    let text = query.strip_prefix('?').or_else(|| query.strip_suffix('?'))?;
-    text.split_whitespace().last()
+    query.split_whitespace().last()
 }
 
 /// Reads the answer for a single word from `hunspell -a` (ispell pipe mode) output:
@@ -164,18 +161,15 @@ mod tests {
     use super::{SpellCheck, SpellList, parse_hunspell_output, spell_query_word};
 
     #[test]
-    fn question_mark_at_either_end_picks_the_last_word() {
-        assert_eq!(spell_query_word("teh?"), Some("teh"));
-        assert_eq!(spell_query_word("?teh"), Some("teh"));
-        assert_eq!(spell_query_word("  some teh ?  "), Some("teh"));
+    fn query_word_is_the_last_word() {
+        assert_eq!(spell_query_word("teh"), Some("teh"));
+        assert_eq!(spell_query_word("  some teh  "), Some("teh"));
     }
 
     #[test]
-    fn no_trigger_without_an_outer_question_mark_or_a_word() {
-        assert_eq!(spell_query_word("teh"), None);
-        assert_eq!(spell_query_word("te?h"), None);
-        assert_eq!(spell_query_word("?"), None);
-        assert_eq!(spell_query_word(" ? "), None);
+    fn no_query_word_when_blank() {
+        assert_eq!(spell_query_word(""), None);
+        assert_eq!(spell_query_word("   "), None);
     }
 
     const BANNER: &str = "@(#) International Ispell Version 3.2.06 (but really Hunspell 1.7.2)\n";
