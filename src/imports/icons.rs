@@ -34,11 +34,7 @@ impl IconData {
                 atlas.mark_missing(app_index);
             }
         }
-        Self {
-            atlas,
-            loader: IconLoader::new(size_px),
-            names,
-        }
+        Self { atlas, loader: IconLoader::new(size_px), names }
     }
 
     /// The pixels to draw for the app at `app_index`, loading the icon first if

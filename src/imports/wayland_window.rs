@@ -7,7 +7,9 @@ use memmap2::MmapMut;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::{wl_buffer, wl_compositor, wl_shm, wl_surface};
 use wayland_client::{Proxy, QueueHandle};
-use wayland_protocols::xdg::shell::client::{xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel, xdg_wm_base::XdgWmBase};
+use wayland_protocols::xdg::shell::client::{
+    xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel, xdg_wm_base::XdgWmBase,
+};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
     zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
@@ -124,11 +126,7 @@ fn create_shell_role(
         // Equal min and max sizes ask the compositor for a non-resizable window.
         toplevel.set_min_size(width, height);
         toplevel.set_max_size(width, height);
-        ShellRole::Window {
-            wm_base,
-            xdg_surface,
-            toplevel,
-        }
+        ShellRole::Window { wm_base, xdg_surface, toplevel }
     } else {
         let layer_shell: ZwlrLayerShellV1 = global_list
             .bind(qh, 1..=ZwlrLayerShellV1::interface().version, ())
@@ -143,10 +141,7 @@ fn create_shell_role(
         );
         layer_surface.set_size(width as u32, height as u32);
         layer_surface.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand);
-        ShellRole::Layer {
-            layer_shell,
-            layer_surface,
-        }
+        ShellRole::Layer { layer_shell, layer_surface }
     }
 }
 

@@ -12,12 +12,7 @@ pub struct Rect {
 
 impl Rect {
     pub fn new(xy: (i32, i32), wh: (i32, i32)) -> Self {
-        Self {
-            x: xy.0,
-            y: xy.1,
-            w: wh.0,
-            h: wh.1,
-        }
+        Self { x: xy.0, y: xy.1, w: wh.0, h: wh.1 }
     }
     pub fn right(&self) -> i32 {
         self.x + self.w

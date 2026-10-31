@@ -15,11 +15,7 @@ pub struct PixelBuffer {
 
 impl PixelBuffer {
     pub fn new(pixels: MmapMut, buffer_wh: (i32, i32)) -> Self {
-        Self {
-            pixels,
-            width: buffer_wh.0,
-            height: buffer_wh.1,
-        }
+        Self { pixels, width: buffer_wh.0, height: buffer_wh.1 }
     }
 
     /// Fills the entire buffer with a solid BGRA color.
@@ -79,7 +75,11 @@ impl PixelBuffer {
     /// position may be partly or fully off-screen). Uses the premultiplied
     /// "over" blend: `dst = src + dst * (1 - src_alpha)`.
     pub fn draw_icon(&mut self, icon: &[u8], size: i32, (x, y): (i32, i32)) {
-        assert_eq!(icon.len(), (size * size * BPP_I32) as usize, "icon isn't size x size pixels");
+        assert_eq!(
+            icon.len(),
+            (size * size * BPP_I32) as usize,
+            "icon isn't size x size pixels"
+        );
         let (icon_w, icon_h) = (size, size);
         let x1 = x.max(0);
         let x2 = (x + icon_w).min(self.width);

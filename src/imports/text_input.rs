@@ -18,10 +18,7 @@ pub struct UserTextInput {
 
 impl UserTextInput {
     pub fn new() -> Self {
-        Self {
-            text: String::with_capacity(128),
-            cursor_idx: 0,
-        }
+        Self { text: String::with_capacity(128), cursor_idx: 0 }
     }
 
     pub fn as_str(&self) -> &str {

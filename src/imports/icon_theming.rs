@@ -48,10 +48,7 @@ impl IconThemeIndex {
         sorted_icon_folders.extend(all_icon_folders.into_iter().map(|folder| folder.path));
         sorted_icon_folders.extend(root_pixmap_paths);
 
-        return Self {
-            sorted_icon_folders: sorted_icon_folders,
-            theme_order,
-        };
+        return Self { sorted_icon_folders: sorted_icon_folders, theme_order };
     }
 
     /// Searches through (sorted) icon folders for the target icon
@@ -87,9 +84,7 @@ struct IndexThemeParser {
 
 impl IndexThemeParser {
     fn new() -> Self {
-        Self {
-            file_buf: String::with_capacity(128 * 1024),
-        }
+        Self { file_buf: String::with_capacity(128 * 1024) }
     }
 
     /// Reads `<theme_root_path>/index.theme` into the buffer and parses it.
@@ -106,10 +101,7 @@ impl IndexThemeParser {
     /// Reads the `Inherits=` list from `[Icon Theme]`, and the nominal `Size` of every
     /// other section (each of which describes one subdirectory of the theme).
     fn parse(&self, theme_root_path: &Path) -> ParsedTheme {
-        let mut parsed = ParsedTheme {
-            inherits: Vec::new(),
-            icon_folders: Vec::new(),
-        };
+        let mut parsed = ParsedTheme { inherits: Vec::new(), icon_folders: Vec::new() };
         let mut in_header = false;
         let mut section: Option<SectionState> = None;
 
@@ -165,18 +157,9 @@ impl ParsedTheme {
     /// Stores the finished section as an icon folder, if it is usable.
     /// Sections for HiDPI (`Scale` above 1) are skipped, since we only draw at scale 1.
     fn add_section(&mut self, section: Option<SectionState>, theme_root_path: &Path) {
-        if let Some(SectionState {
-            name,
-            size: Some(size),
-            scale: 1,
-            is_applications,
-        }) = section
-        {
-            self.icon_folders.push(IconFolder {
-                path: theme_root_path.join(name),
-                size,
-                is_applications,
-            });
+        if let Some(SectionState { name, size: Some(size), scale: 1, is_applications }) = section {
+            self.icon_folders
+                .push(IconFolder { path: theme_root_path.join(name), size, is_applications });
         }
     }
 }
@@ -192,12 +175,7 @@ struct SectionState<'a> {
 
 impl<'a> SectionState<'a> {
     fn new(name: &'a str) -> Self {
-        Self {
-            name,
-            size: None,
-            scale: 1,
-            is_applications: false,
-        }
+        Self { name, size: None, scale: 1, is_applications: false }
     }
 
     fn set_key(&mut self, key: &str, value: &str) {

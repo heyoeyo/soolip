@@ -81,21 +81,11 @@ impl Dispatch<WlKeyboard, ()> for AppState {
     fn event(state: &mut Self, _: &WlKeyboard, event: KeyEvent, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
             KeyEvent::Keymap { format, fd, size } => state.key_data.on_keymap(format, fd, size),
-            KeyEvent::Modifiers {
-                mods_depressed,
-                mods_latched,
-                mods_locked,
-                group,
-                ..
-            } => state
+            KeyEvent::Modifiers { mods_depressed, mods_latched, mods_locked, group, .. } => state
                 .key_data
                 .on_modifiers(mods_depressed, mods_latched, mods_locked, group),
-            KeyEvent::Key {
-                key, state: KEYPRESSED, ..
-            } => state.key_data.on_key_press(key),
-            KeyEvent::Key {
-                key, state: KEYRELEASE, ..
-            } => state.key_data.on_key_release(key),
+            KeyEvent::Key { key, state: KEYPRESSED, .. } => state.key_data.on_key_press(key),
+            KeyEvent::Key { key, state: KEYRELEASE, .. } => state.key_data.on_key_release(key),
             KeyEvent::RepeatInfo { rate, delay } => state.key_data.on_repeat_info(rate, delay),
             KeyEvent::Enter { .. } => state.set_focused(true),
             KeyEvent::Leave { .. } => {
@@ -189,14 +179,7 @@ impl Dispatch<XdgSurface, ()> for AppState {
 }
 
 impl Dispatch<XdgToplevel, ()> for AppState {
-    fn event(
-        _: &mut Self,
-        _: &XdgToplevel,
-        event: xdg_toplevel::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
+    fn event(_: &mut Self, _: &XdgToplevel, event: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         // Size suggestions in `Configure` are ignored for now; we keep our fixed size.
         if let xdg_toplevel::Event::Close = event {
             std::process::exit(0);

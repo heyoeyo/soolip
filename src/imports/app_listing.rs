@@ -163,16 +163,8 @@ fn parse_desktop_entry(id: &str, contents: &str, terminal: Option<&str>) -> Opti
         generic_name_lower: generic_name_lower,
         type_indicator: type_indicator,
     };
-    let app_details = AppDetails {
-        id: id.to_string(),
-        exec,
-        comment,
-    };
-    Some(ParsedEntry {
-        entry: app_data,
-        details: app_details,
-        icon_name: icon_str,
-    })
+    let app_details = AppDetails { id: id.to_string(), exec, comment };
+    Some(ParsedEntry { entry: app_data, details: app_details, icon_name: icon_str })
 }
 
 /// Removes field codes such as `%u` / `%F` from an `Exec` line (they stand in

@@ -116,10 +116,7 @@ fn is_digit_after_next(char_iter: &CharIter) -> bool {
 ///   postfix = primary ('.' ident ('(' ')')?)*   ('(5*pi).sin' or '(5*pi).sin()')
 ///   primary = number | ident | ident '(' expr ')' | '(' expr ')'
 pub fn evaluate(query_str: &str) -> Result<f64, CalcError> {
-    let mut parser = Parser {
-        token_list: tokenize(query_str)?,
-        position_idx: 0,
-    };
+    let mut parser = Parser { token_list: tokenize(query_str)?, position_idx: 0 };
     let result_value = parser.parse_expr()?;
     if let Some(extra_token) = parser.peek_token() {
         return Err(CalcError::UnexpectedToken(extra_token.clone()));

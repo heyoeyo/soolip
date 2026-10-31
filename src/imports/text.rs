@@ -20,11 +20,7 @@ pub struct FontConfig {
 impl FontConfig {
     pub fn new(font_bytes: &[u8], size: f32) -> Self {
         let font = Font::from_bytes(font_bytes, FontSettings::default()).expect("Failed to parse embedded font");
-        Self {
-            font,
-            size,
-            cache: HashMap::new(),
-        }
+        Self { font, size, cache: HashMap::new() }
     }
 
     /// Returns the glyph's metrics and coverage bitmap, rasterizing it on the
@@ -52,10 +48,7 @@ pub struct TextBoxDrawer {
 
 impl TextBoxDrawer {
     pub fn new(font: FontConfig) -> Self {
-        Self {
-            font,
-            color_bgr: DEFAULT_COLOR_BGR,
-        }
+        Self { font, color_bgr: DEFAULT_COLOR_BGR }
     }
 
     pub fn new_from_font_bytes(font_bytes: &[u8], size: f32) -> Self {
@@ -122,11 +115,7 @@ impl TextBoxDrawer {
     /// of starting at the left.
     pub fn draw_text_right(&mut self, buffer: &mut PixelBuffer, text: &str, rect: Rect, color_bgr: Option<[u8; 3]>) {
         let text_w = self.text_width(text).round() as i32;
-        let rect = Rect {
-            x: rect.right() - text_w,
-            w: text_w,
-            ..rect
-        };
+        let rect = Rect { x: rect.right() - text_w, w: text_w, ..rect };
         self.draw_text(buffer, text, rect, color_bgr);
     }
 

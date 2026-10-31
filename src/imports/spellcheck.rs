@@ -89,11 +89,7 @@ impl SpellList {
     }
 
     fn from_check(word: &str, check: SpellCheck) -> Self {
-        let mut list = Self {
-            rows: Vec::new(),
-            selected: 0,
-            note: None,
-        };
+        let mut list = Self { rows: Vec::new(), selected: 0, note: None };
         match check {
             SpellCheck::Correct => list.rows.push(word.to_string()),
             SpellCheck::Suggestions(mut suggestions) => {

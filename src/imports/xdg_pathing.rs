@@ -45,10 +45,7 @@ mod tests {
 
     #[test]
     fn parse_dirs_splits_on_colons_and_skips_empty_entries() {
-        assert_eq!(
-            parse_dirs("/a::/b:"),
-            [PathBuf::from("/a"), PathBuf::from("/b")]
-        );
+        assert_eq!(parse_dirs("/a::/b:"), [PathBuf::from("/a"), PathBuf::from("/b")]);
         assert!(parse_dirs("").is_empty());
     }
 }
