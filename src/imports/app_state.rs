@@ -12,8 +12,8 @@ use imports::launch::{copy_to_clipboard, launch, show_notification};
 use imports::layout::Layout;
 use imports::pixel_buffer::PixelBuffer;
 use imports::spellcheck::{SpellList, spell_query_word};
-use imports::text::TextBoxDrawer;
-use imports::text_input::UserTextInput;
+use imports::text_rendering::TextBoxDrawer;
+use imports::user_input::UserTextInput;
 use imports::wayland_window::WaylandWindow;
 
 /// What the user asked for, shown as a glyph left of the input. Set by typing a trigger
