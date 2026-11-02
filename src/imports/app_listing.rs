@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::config as cfg;
+use imports::list_selection::ListSelection;
 use imports::xdg_pathing as xdg;
 
 /// The hot part of an application: what drawing and filtering touch for many apps
@@ -233,9 +234,8 @@ fn load_from_app_directories(terminal_exec: Option<&str>) -> Vec<ParsedEntry> {
 pub struct AppList {
     entries: Vec<AppEntry>,
     details: Vec<AppDetails>,
-    order: Vec<usize>, // Indices into `entries` matching the query, best match first
-    selected: usize,   // Row in `order` (not an index into `entries`)
-    scroll: usize,     // First visible row in `order`
+    order: Vec<usize>,        // Indices into `entries` matching the query, best match first
+    selection: ListSelection, // Rows are positions in `order` (not indices into `entries`)
 }
 
 impl AppList {
@@ -263,8 +263,7 @@ impl AppList {
             entries,
             details,
             order: Vec::with_capacity(num_apps),
-            selected: 0,
-            scroll: 0,
+            selection: ListSelection::new(),
         };
         list.order_by_query("");
         (list, icon_names)
@@ -290,8 +289,7 @@ impl AppList {
     pub fn order_by_query(&mut self, query: &str) {
         let query = query.to_lowercase();
         self.order.clear();
-        self.selected = 0;
-        self.scroll = 0;
+        self.selection.select_first();
 
         // Pass 1: prefix matches.
         self.order.extend(
@@ -327,8 +325,9 @@ impl AppList {
     /// The currently highlighted app (its index, then both halves), or `None` when
     /// nothing matches the query. The index identifies the app in other per-app data, like icons.
     pub fn get_selection(&self) -> Option<(usize, &AppEntry, &AppDetails)> {
+        let row_idx = self.selection.get_selected()?;
         self.order
-            .get(self.selected)
+            .get(row_idx)
             .map(|&i| (i, &self.entries[i], &self.details[i]))
     }
 
@@ -336,52 +335,15 @@ impl AppList {
     /// Allows wrap-around on single row deltas, otherwise clamps to edges.
     /// Returns true if the selection actually changed.
     pub fn move_selection(&mut self, delta: isize, visible_rows: usize) -> bool {
-        // Bail if we can't move the selection
-        let num_entries = self.order.len();
-        if num_entries < 2 {
-            return false;
-        }
-        let num_entries = num_entries as isize;
-
-        // Handle selection update with proper edge handling
-        let allow_wrap_around = delta.abs() == 1;
-        let new_selected_unbounded = self.selected as isize + delta;
-        let new_selected = if allow_wrap_around {
-            ((new_selected_unbounded + num_entries) % num_entries) as usize
-        } else {
-            new_selected_unbounded.clamp(0, num_entries - 1) as usize
-        };
-
-        // Bail if no change occurs
-        if new_selected == self.selected {
-            return false;
-        }
-        self.selected = new_selected;
-
-        // Update scroll position if new entry wouldn't be visible
-        if new_selected < self.scroll {
-            self.scroll = new_selected;
-        } else if new_selected >= self.scroll + visible_rows {
-            self.scroll = new_selected + 1 - visible_rows;
-        }
-        true
+        self.selection.move_by(delta, self.order.len(), visible_rows)
     }
 
     pub fn move_selection_to_start(&mut self, visible_rows: usize) -> bool {
-        let delta: isize = 0 - (self.selected as isize);
-        if delta == 0 {
-            return false;
-        }
-        self.move_selection(delta, visible_rows)
+        self.selection.move_to_start(self.order.len(), visible_rows)
     }
 
     pub fn move_selection_to_end(&mut self, visible_rows: usize) -> bool {
-        let last_idx = self.order.len().saturating_sub(1);
-        let delta = last_idx.saturating_sub(self.selected);
-        if delta == 0 {
-            return false;
-        }
-        self.move_selection(delta as isize, visible_rows)
+        self.selection.move_to_end(self.order.len(), visible_rows)
     }
 
     /// Up to `visible_rows` matching entries starting at the scroll position,
@@ -391,9 +353,9 @@ impl AppList {
         self.order
             .iter()
             .enumerate()
-            .skip(self.scroll)
+            .skip(self.selection.get_scroll())
             .take(visible_rows)
-            .map(|(row, &i)| (i, &self.entries[i], row == self.selected))
+            .map(|(row, &i)| (i, &self.entries[i], self.selection.is_selected(row)))
     }
 }
 

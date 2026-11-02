@@ -3,6 +3,8 @@ use std::str::Chars;
 
 use crate::imports;
 use imports::config as cfg;
+use imports::layout::{Layout, Rect};
+use imports::list_selection::ListSelection;
 
 const CALC_HINT_TEXT: &str = "...";
 
@@ -370,6 +372,23 @@ fn apply_function(name_str: &str, arg_value: f64) -> Result<f64, CalcError> {
     }
 }
 
+/// Where the calculator's own parts go within the list area of the shared `Layout`.
+/// Built once, so drawing doesn't repeat this arithmetic on every frame.
+pub struct CalcLayout {
+    pub preview_band: Rect, // The pinned result preview, at the top of the list (without the gap below it)
+    pub equals_x: i32,      // Screen x the history rows' '=' is centered on
+}
+
+impl CalcLayout {
+    pub fn new(layout: &Layout) -> Self {
+        let preview_slot = layout.list_rows(0, cfg::CALC_PREVIEW_ROWS);
+        Self {
+            preview_band: Rect { h: preview_slot.h - cfg::CALC_PREVIEW_GAP_Y, ..preview_slot },
+            equals_x: layout.rows_area.x + (layout.rows_area.w as f32 * cfg::CALC_EQUALS_X_NORM).round() as i32,
+        }
+    }
+}
+
 /// What the calculator row shows for the current expression.
 #[derive(Debug, PartialEq)]
 pub enum CalcDisplay {
@@ -427,18 +446,19 @@ struct HistoryEntry {
     result_str: String, // Drawn right of it, and what gets recalled into the input
 }
 
-/// Past results plus the selection over them. Selection row 0 means "the input has focus"
-/// (the preview row is pinned above the history and never highlighted), and rows 1..
-/// are the history entries (newest first), so wrapping can treat them as one cycle.
+/// Past results plus the selection over them. Having no selection means "the input has focus"
+/// (the preview row is pinned above the history and never highlighted).
 pub struct CalcHistory {
     entries: Vec<HistoryEntry>, // Newest first, at most `cfg::CALC_HISTORY_SIZE`
-    selected_row: Option<usize>,
-    scroll_idx: usize, // First entry shown, once there are more entries than fit
+    selection: ListSelection,   // Rows are entries, scrolled once there are more entries than fit
 }
 
 impl CalcHistory {
     pub fn new() -> Self {
-        Self { entries: Vec::new(), selected_row: None, scroll_idx: 0 }
+        Self {
+            entries: Vec::new(),
+            selection: ListSelection::new_unselected(),
+        }
     }
 
     /// Evaluates `expr_str` and saves it, unless its result matches the newest entry's.
@@ -467,14 +487,13 @@ impl CalcHistory {
 
     /// The result of the selected history row, or `None` if the live input row is selected.
     pub fn get_selected_result(&self) -> Option<&str> {
-        let row_idx = self.selected_row?;
+        let row_idx = self.selection.get_selected()?;
         self.entries.get(row_idx).map(|entry| entry.result_str.as_str())
     }
 
     /// Gives focus back to the input (e.g. because the user typed).
     pub fn reset_selection(&mut self) {
-        self.selected_row = None;
-        self.scroll_idx = 0;
+        self.selection.clear();
     }
 
     /// The history rows that fit below the pinned preview, as (expression, result,
@@ -483,74 +502,31 @@ impl CalcHistory {
         self.entries
             .iter()
             .enumerate()
-            .skip(self.scroll_idx)
+            .skip(self.selection.get_scroll())
             .take(num_rows)
             .map(|(entry_idx, entry)| {
                 (
                     entry.expr_str.as_str(),
                     entry.result_str.as_str(),
-                    Some(entry_idx) == self.selected_row,
+                    self.selection.is_selected(entry_idx),
                 )
             })
     }
 
     /// Moves the selection by `delta` rows (negative is up).
-    /// Single steps wrap around and bigger jumps stop at the ends.
+    /// Single steps wrap around and bigger jumps stop at the ends. From the
+    /// no-selection state, a step down picks the first entry and a step up the last.
     /// Returns true if the selection changed.
     pub fn move_selection(&mut self, delta: isize, num_rows: usize) -> bool {
-        let row_count = self.get_row_count() as isize;
-        if row_count < 1 {
-            return false;
-        }
-
-        // Handle row change from existing selection vs. non-selection state
-        let target_row;
-        if let Some(row_idx) = self.selected_row {
-            target_row = row_idx as isize + delta
-        } else {
-            // Special case: a single step down from non-select state should select first row (index 0)
-            target_row = if delta == 1 { 0 } else { delta };
-        };
-
-        // Handle wrap-around vs. stop at ends, depending on delta sizing
-        let need_wrap_around = delta.abs() == 1;
-        let new_row_idx = if need_wrap_around {
-            target_row.rem_euclid(row_count)
-        } else {
-            target_row.clamp(0, row_count - 1)
-        } as usize;
-        self.update_selected_row(new_row_idx, num_rows)
+        self.selection.move_by(delta, self.entries.len(), num_rows)
     }
 
     pub fn move_selection_to_start(&mut self, num_rows: usize) -> bool {
-        self.update_selected_row(0, num_rows)
+        self.selection.move_to_start(self.entries.len(), num_rows)
     }
 
     pub fn move_selection_to_end(&mut self, num_rows: usize) -> bool {
-        self.update_selected_row(self.get_row_count() - 1, num_rows)
-    }
-
-    fn get_row_count(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Updates row selection and scroll position if needed
-    fn update_selected_row(&mut self, row_idx: usize, num_rows: usize) -> bool {
-        let changed = if let Some(oo) = self.selected_row {
-            oo != row_idx
-        } else {
-            true
-        };
-        self.selected_row = Some(row_idx);
-
-        // Update scrolling state to keep selection on screen
-        let visible_count = num_rows.max(1);
-        if row_idx < self.scroll_idx {
-            self.scroll_idx = row_idx;
-        } else if row_idx >= self.scroll_idx + visible_count {
-            self.scroll_idx = row_idx + 1 - visible_count;
-        }
-        changed
+        self.selection.move_to_end(self.entries.len(), num_rows)
     }
 }
 

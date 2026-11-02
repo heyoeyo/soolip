@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::config as cfg;
+use imports::list_selection::ListSelection;
 
 /// What `hunspell` made of one word.
 #[derive(Debug, PartialEq, Eq)]
@@ -73,7 +74,7 @@ fn check_word(word: &str) -> SpellCheck {
 /// itself, if it's already correct), with a selected row.
 pub struct SpellList {
     rows: Vec<String>,
-    selected: usize,
+    selection: ListSelection,
     note: Option<String>, // Explains an empty list, shown in the footer
 }
 
@@ -89,30 +90,35 @@ impl SpellList {
     }
 
     fn from_check(word: &str, check: SpellCheck) -> Self {
-        let mut list = Self { rows: Vec::new(), selected: 0, note: None };
+        let mut list = Self {
+            rows: Vec::new(),
+            selection: ListSelection::new(),
+            note: None,
+        };
         match check {
             SpellCheck::Correct => list.rows.push(word.to_string()),
-            SpellCheck::Suggestions(mut suggestions) => {
-                suggestions.truncate(cfg::NUM_ROWS);
-                list.rows = suggestions;
-            }
+            SpellCheck::Suggestions(suggestions) => list.rows = suggestions,
             SpellCheck::NoSuggestions => list.note = Some(format!("No suggestions for '{word}'")),
             SpellCheck::Unavailable(message) => list.note = Some(message),
         }
         list
     }
 
-    /// Every row's text, and whether it is the selected one.
-    pub fn rows(&self) -> impl Iterator<Item = (&str, bool)> {
+    /// Up to `visible_rows` rows starting at the scroll position, each with its text
+    /// and whether it is the selected one.
+    pub fn rows(&self, visible_rows: usize) -> impl Iterator<Item = (&str, bool)> {
         self.rows
             .iter()
             .enumerate()
-            .map(|(i, row)| (row.as_str(), i == self.selected))
+            .skip(self.selection.get_scroll())
+            .take(visible_rows)
+            .map(|(i, row)| (row.as_str(), self.selection.is_selected(i)))
     }
 
     /// The highlighted text, or `None` if there are no rows.
     pub fn selection(&self) -> Option<&str> {
-        self.rows.get(self.selected).map(String::as_str)
+        let row_idx = self.selection.get_selected()?;
+        self.rows.get(row_idx).map(String::as_str)
     }
 
     /// A message for the footer, set when there are no rows to show.
@@ -123,32 +129,16 @@ impl SpellList {
     /// Moves the selection by `delta` rows (negative is up). Like the app list,
     /// single steps wrap around and bigger jumps stop at the ends.
     /// Returns true if the selection changed.
-    pub fn move_selection(&mut self, delta: isize) -> bool {
-        let len = self.rows.len() as isize;
-        if len < 2 {
-            return false;
-        }
-        let target = self.selected as isize + delta;
-        let new_selected = if delta.abs() == 1 {
-            (target + len) % len
-        } else {
-            target.clamp(0, len - 1)
-        } as usize;
-        self.select(new_selected)
+    pub fn move_selection(&mut self, delta: isize, visible_rows: usize) -> bool {
+        self.selection.move_by(delta, self.rows.len(), visible_rows)
     }
 
-    pub fn move_selection_to_start(&mut self) -> bool {
-        self.select(0)
+    pub fn move_selection_to_start(&mut self, visible_rows: usize) -> bool {
+        self.selection.move_to_start(self.rows.len(), visible_rows)
     }
 
-    pub fn move_selection_to_end(&mut self) -> bool {
-        self.select(self.rows.len().saturating_sub(1))
-    }
-
-    fn select(&mut self, index: usize) -> bool {
-        let changed = index != self.selected;
-        self.selected = index;
-        changed
+    pub fn move_selection_to_end(&mut self, visible_rows: usize) -> bool {
+        self.selection.move_to_end(self.rows.len(), visible_rows)
     }
 }
 
@@ -200,7 +190,7 @@ mod tests {
     #[test]
     fn correct_word_is_the_only_row() {
         let list = SpellList::from_check("the", SpellCheck::Correct);
-        assert_eq!(list.rows().collect::<Vec<_>>(), [("the", true)]);
+        assert_eq!(list.rows(5).collect::<Vec<_>>(), [("the", true)]);
     }
 
     #[test]
@@ -213,14 +203,22 @@ mod tests {
     #[test]
     fn single_steps_wrap_and_big_jumps_clamp() {
         let mut list = suggestions(&["a", "b", "c"]);
-        assert!(list.move_selection(-1));
+        assert!(list.move_selection(-1, 5));
         assert_eq!(list.selection(), Some("c"));
-        assert!(list.move_selection(1));
+        assert!(list.move_selection(1, 5));
         assert_eq!(list.selection(), Some("a"));
-        assert!(list.move_selection(5));
+        assert!(list.move_selection(5, 5));
         assert_eq!(list.selection(), Some("c"));
-        assert!(!list.move_selection(5));
-        assert!(list.move_selection_to_start());
-        assert!(!list.move_selection_to_start());
+        assert!(!list.move_selection(5, 5));
+        assert!(list.move_selection_to_start(5));
+        assert!(!list.move_selection_to_start(5));
+    }
+
+    #[test]
+    fn long_suggestion_lists_scroll() {
+        let mut list = suggestions(&["a", "b", "c", "d", "e"]);
+        assert_eq!(list.rows(2).collect::<Vec<_>>(), [("a", true), ("b", false)]);
+        assert!(list.move_selection_to_end(2));
+        assert_eq!(list.rows(2).collect::<Vec<_>>(), [("d", false), ("e", true)]);
     }
 }

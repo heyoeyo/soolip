@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::app_listing::{AppList, print_desktop_entry_info};
-use imports::calculator::{CalcDisplay, CalcHistory};
+use imports::calculator::{CalcDisplay, CalcHistory, CalcLayout};
 use imports::config as cfg;
 use imports::icons::IconData;
 use imports::keyboard::{KeyAction, KeyData};
@@ -88,6 +88,7 @@ pub struct AppState {
     view: View,
     apps_list: AppList,        // Kept across views; re-filtered whenever the query changes in app mode
     calc_history: CalcHistory, // Kept across views too, since it outlives any one expression
+    calc_layout: CalcLayout,
     renderer: Renderer,
     icons: IconData,
     needs_redraw: bool,
@@ -103,6 +104,7 @@ impl AppState {
         let mut renderer = Renderer::new(pixels, layout);
         let footer_text_w = renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0).w;
         apps_list.map_comments(|c| renderer.footer_text.truncate_to_width(c, footer_text_w));
+        let calc_layout = CalcLayout::new(&renderer.layout);
 
         Self {
             window,
@@ -112,6 +114,7 @@ impl AppState {
             view: View::Apps,
             apps_list,
             calc_history: CalcHistory::new(),
+            calc_layout,
             renderer,
             icons,
             needs_redraw: false,
@@ -221,8 +224,7 @@ impl AppState {
 
         // Draw calculator result preview
         if let View::Calc(calc) = &self.view {
-            let slot_rect = self.renderer.layout.list_rows(0, cfg::CALC_PREVIEW_ROWS);
-            let band_rect = Rect { h: slot_rect.h - cfg::CALC_PREVIEW_GAP_Y, ..slot_rect };
+            let band_rect = self.calc_layout.preview_band;
             self.renderer.display_buffer.fill_rect(
                 band_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, 0),
                 cfg::CALC_PREVIEW_BG_COLOR_BGRA,
@@ -273,7 +275,7 @@ impl AppState {
                 }
 
                 let equals_rect = Rect {
-                    x: self.renderer.layout.calc_equals_x - cfg::CALC_EQUALS_W / 2,
+                    x: self.calc_layout.equals_x - cfg::CALC_EQUALS_W / 2,
                     w: cfg::CALC_EQUALS_W,
                     ..content_rect
                 };
@@ -300,7 +302,7 @@ impl AppState {
 
         // Spell-check rows: plain text, no icons
         if let View::Spell(spell) = &self.view {
-            for (row, (text, is_selected)) in spell.rows().enumerate() {
+            for (row, (text, is_selected)) in spell.rows(cfg::NUM_ROWS).enumerate() {
                 let row_rect = self.renderer.layout.list_row(row);
                 let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
                 if is_selected {
@@ -396,21 +398,21 @@ impl AppState {
             KeyAction::ScrollRows(delta) => {
                 redraw = match &mut self.view {
                     View::Apps => self.apps_list.move_selection(*delta, cfg::NUM_ROWS),
-                    View::Spell(spell) => spell.move_selection(*delta),
+                    View::Spell(spell) => spell.move_selection(*delta, cfg::NUM_ROWS),
                     View::Calc(_) | View::Empty => false,
                 };
             }
             KeyAction::ScrollToStart => {
                 redraw = match &mut self.view {
                     View::Apps => self.apps_list.move_selection_to_start(cfg::NUM_ROWS),
-                    View::Spell(spell) => spell.move_selection_to_start(),
+                    View::Spell(spell) => spell.move_selection_to_start(cfg::NUM_ROWS),
                     View::Calc(_) | View::Empty => false,
                 };
             }
             KeyAction::ScrollToEnd => {
                 redraw = match &mut self.view {
                     View::Apps => self.apps_list.move_selection_to_end(cfg::NUM_ROWS),
-                    View::Spell(spell) => spell.move_selection_to_end(),
+                    View::Spell(spell) => spell.move_selection_to_end(cfg::NUM_ROWS),
                     View::Calc(_) | View::Empty => false,
                 };
             }
