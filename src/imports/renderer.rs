@@ -1,0 +1,100 @@
+use memmap2::MmapMut;
+use std::fmt::Write;
+use std::time::Instant;
+
+use crate::imports;
+use imports::config as cfg;
+use imports::layout::Layout;
+use imports::pixel_buffer::PixelBuffer;
+use imports::text_rendering::TextBoxDrawer;
+use imports::user_input::UserTextInput;
+
+/// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
+/// that are shared by every mode. The fields are public so a mode can draw its own list area with
+/// them, e.g. `renderer.list_text.draw_text(&mut renderer.display_buffer, ...)`.
+pub struct Renderer {
+    pub display_buffer: PixelBuffer,
+    pub input_text: TextBoxDrawer,
+    pub list_text: TextBoxDrawer,
+    pub footer_text: TextBoxDrawer,
+    pub layout: Layout,
+    scratch_string: String, // Re-used for text built on every draw, to avoid re-allocating
+}
+
+impl Renderer {
+    pub fn new(pixels: MmapMut, layout: Layout) -> Self {
+        Self {
+            display_buffer: PixelBuffer::new(pixels, layout.size),
+            input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
+            list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE),
+            footer_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::FOOTER_FONT_SIZE),
+            layout,
+            scratch_string: String::with_capacity(64),
+        }
+    }
+
+    /// Clears the frame, then draws everything that looks the same in every mode: the window background,
+    /// the dividers, the footer band, the input box (glyph, text/placeholder and caret) and the border.
+    pub fn draw_shared_background(
+        &mut self,
+        user_input: &UserTextInput,
+        mode_glyph_str: &str,
+        placeholder_str: &str,
+        is_focused: bool,
+    ) {
+        self.display_buffer.fill(cfg::SEARCH_WINDOW_BG_COLOR_BGRA);
+
+        // Text box background: a full-width band of rows near the top.
+        self.display_buffer
+            .fill_rect(self.layout.input, cfg::INPUT_BG_COLOR_BGRA);
+        self.display_buffer
+            .fill_rect(self.layout.top_divider, cfg::DIVIDER_COLOR_BGRA);
+        self.display_buffer
+            .fill_rect(self.layout.bot_divider, cfg::DIVIDER_COLOR_BGRA);
+        self.display_buffer
+            .fill_rect(self.layout.footer, cfg::FOOTER_BG_COLOR_BGRA);
+
+        let (text, txt_color) = if user_input.is_empty() {
+            (placeholder_str, Some(cfg::DIM_TXT_COLOR_BGR))
+        } else {
+            (user_input.as_str(), None)
+        };
+        let input_content_rect = self.layout.input.inset(cfg::INPUT_PADDING_X, 0);
+        self.input_text.draw_text(
+            &mut self.display_buffer,
+            mode_glyph_str,
+            input_content_rect,
+            Some(cfg::MODE_GLYPH_COLOR_BGR),
+        );
+        let input_text_rect = input_content_rect.skip_left(cfg::MODE_SLOT_W);
+        self.input_text
+            .draw_text(&mut self.display_buffer, text, input_text_rect, txt_color);
+
+        let caret_x = self.input_text.caret_x(input_text_rect, user_input.before_cursor());
+        let caret_y = self.input_text.caret_y_range(input_text_rect);
+        self.display_buffer.draw_vline(caret_x, caret_y, cfg::CARET_COLOR_BGRA);
+
+        // Draw outer-most border
+        let border_color = if is_focused {
+            cfg::BORDER_FOCUSED_COLOR_BGRA
+        } else {
+            cfg::BORDER_UNFOCUSED_COLOR_BGRA
+        };
+        self.display_buffer.draw_border(cfg::BORDER_WIDTH, border_color);
+    }
+
+    /// Draws how long the frame took (since `redraw_start`) at the right of the footer, if enabled in the config.
+    pub fn draw_render_time(&mut self, redraw_start: Instant) {
+        if cfg::SHOW_RENDER_TIME {
+            let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+            self.scratch_string.clear();
+            let _ = write!(&mut self.scratch_string, "{}us", redraw_start.elapsed().as_micros());
+            self.footer_text.draw_text_right(
+                &mut self.display_buffer,
+                &self.scratch_string,
+                footer_text_rect,
+                Some(cfg::DIM_TXT_COLOR_BGR),
+            );
+        }
+    }
+}

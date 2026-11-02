@@ -1,5 +1,4 @@
 use memmap2::MmapMut;
-use std::fmt::Write;
 use std::time::Instant;
 
 use crate::imports;
@@ -10,9 +9,8 @@ use imports::icons::IconData;
 use imports::keyboard::{KeyAction, KeyData};
 use imports::launch::{copy_to_clipboard, launch, show_notification};
 use imports::layout::{Layout, Rect};
-use imports::pixel_buffer::PixelBuffer;
+use imports::renderer::Renderer;
 use imports::spellcheck::{SpellList, spell_query_word};
-use imports::text_rendering::TextBoxDrawer;
 use imports::user_input::UserTextInput;
 use imports::wayland_window::WaylandWindow;
 
@@ -90,12 +88,7 @@ pub struct AppState {
     view: View,
     apps_list: AppList,        // Kept across views; re-filtered whenever the query changes in app mode
     calc_history: CalcHistory, // Kept across views too, since it outlives any one expression
-    input_text: TextBoxDrawer,
-    list_text: TextBoxDrawer,
-    footer_text: TextBoxDrawer,
-    display_buffer: PixelBuffer,
-    scratch_string: String,
-    layout: Layout,
+    renderer: Renderer,
     icons: IconData,
     needs_redraw: bool,
     is_focused: bool,
@@ -107,9 +100,9 @@ impl AppState {
         let icons = IconData::new(cfg::ICON_SIZE, icon_names);
 
         // Comments are shortened to the footer's width once here, not on every draw.
-        let mut footer_text = TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::FOOTER_FONT_SIZE);
-        let footer_text_w = layout.footer.inset(cfg::FOOTER_PADDING_X, 0).w;
-        apps_list.map_comments(|c| footer_text.truncate_to_width(c, footer_text_w));
+        let mut renderer = Renderer::new(pixels, layout);
+        let footer_text_w = renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0).w;
+        apps_list.map_comments(|c| renderer.footer_text.truncate_to_width(c, footer_text_w));
 
         Self {
             window,
@@ -119,12 +112,7 @@ impl AppState {
             view: View::Apps,
             apps_list,
             calc_history: CalcHistory::new(),
-            input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
-            list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE),
-            footer_text,
-            display_buffer: PixelBuffer::new(pixels, layout.size),
-            scratch_string: String::with_capacity(64),
-            layout,
+            renderer,
             icons,
             needs_redraw: false,
             is_focused: false,
@@ -170,55 +158,20 @@ impl AppState {
         let redraw_start = Instant::now();
         self.needs_redraw = false;
 
-        self.display_buffer.fill(cfg::SEARCH_WINDOW_BG_COLOR_BGRA);
-
-        // Text box background: a full-width band of rows near the top.
-        self.display_buffer
-            .fill_rect(self.layout.input, cfg::INPUT_BG_COLOR_BGRA);
-        self.display_buffer
-            .fill_rect(self.layout.top_divider, cfg::DIVIDER_COLOR_BGRA);
-        self.display_buffer
-            .fill_rect(self.layout.bot_divider, cfg::DIVIDER_COLOR_BGRA);
-        self.display_buffer
-            .fill_rect(self.layout.footer, cfg::FOOTER_BG_COLOR_BGRA);
-
-        let (text, txt_color) = if self.user_input.is_empty() {
-            (self.mode.get_placeholder(), Some(cfg::DIM_TXT_COLOR_BGR))
-        } else {
-            (self.user_input.as_str(), None)
-        };
-        let input_content_rect = self.layout.input.inset(cfg::INPUT_PADDING_X, 0);
-        self.input_text.draw_text(
-            &mut self.display_buffer,
+        self.renderer.draw_shared_background(
+            &self.user_input,
             self.mode.get_glyph(),
-            input_content_rect,
-            Some(cfg::MODE_GLYPH_COLOR_BGR),
+            self.mode.get_placeholder(),
+            self.is_focused,
         );
-        let input_text_rect = input_content_rect.skip_left(cfg::MODE_SLOT_W);
-        self.input_text
-            .draw_text(&mut self.display_buffer, text, input_text_rect, txt_color);
-
-        let caret_x = self
-            .input_text
-            .caret_x(input_text_rect, self.user_input.before_cursor());
-        let caret_y = self.input_text.caret_y_range(input_text_rect);
-        self.display_buffer.draw_vline(caret_x, caret_y, cfg::CARET_COLOR_BGRA);
-
-        // Draw outer-most border
-        let border_color = if self.is_focused {
-            cfg::BORDER_FOCUSED_COLOR_BGRA
-        } else {
-            cfg::BORDER_UNFOCUSED_COLOR_BGRA
-        };
-        self.display_buffer.draw_border(cfg::BORDER_WIDTH, border_color);
 
         if matches!(self.view, View::Apps) {
             for (row, (app_index, app, is_selected)) in self.apps_list.get_visible_entries(cfg::NUM_ROWS).enumerate() {
-                let row_rect = self.layout.list_row(row);
+                let row_rect = self.renderer.layout.list_row(row);
                 // Content is padded from the row itself, independent of the highlight's inset.
                 let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
                 if is_selected {
-                    self.display_buffer.fill_rect(
+                    self.renderer.display_buffer.fill_rect(
                         row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y),
                         cfg::LIST_SELECTED_BG_COLOR_BGRA,
                     );
@@ -227,7 +180,7 @@ impl AppState {
                 // Icons load on first sight (visible rows only) and are cached.
                 // Missing icons (including apps with no `Icon=`) draw the placeholder.
                 let icon_y = content_rect.y + (content_rect.h - cfg::ICON_SIZE) / 2;
-                self.display_buffer.draw_icon(
+                self.renderer.display_buffer.draw_icon(
                     self.icons.get_pixels(app_index),
                     cfg::ICON_SIZE,
                     (content_rect.x, icon_y),
@@ -236,13 +189,14 @@ impl AppState {
                 // The text always leaves room for an icon so names line up
                 // whether or not an icon was found.
                 let name_rect = content_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
-                self.list_text
-                    .draw_text(&mut self.display_buffer, &app.name, name_rect, None);
+                self.renderer
+                    .list_text
+                    .draw_text(&mut self.renderer.display_buffer, &app.name, name_rect, None);
 
                 if cfg::INDICATE_APP_TYPES {
                     if let Some(app_type) = &app.type_indicator {
-                        self.list_text.draw_text_right(
-                            &mut self.display_buffer,
+                        self.renderer.list_text.draw_text_right(
+                            &mut self.renderer.display_buffer,
                             app_type,
                             name_rect,
                             Some(cfg::DIM_TXT_COLOR_BGR),
@@ -254,9 +208,9 @@ impl AppState {
             // Draw comment text
             if let Some((_, _, details)) = self.apps_list.get_selection() {
                 if let Some(comment) = &details.comment {
-                    let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
-                    self.footer_text.draw_text(
-                        &mut self.display_buffer,
+                    let footer_text_rect = self.renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+                    self.renderer.footer_text.draw_text(
+                        &mut self.renderer.display_buffer,
                         comment,
                         footer_text_rect,
                         Some(cfg::DIM_TXT_COLOR_BGR),
@@ -267,16 +221,16 @@ impl AppState {
 
         // Draw calculator result preview
         if let View::Calc(calc) = &self.view {
-            let slot_rect = self.layout.list_rows(0, cfg::CALC_PREVIEW_ROWS);
+            let slot_rect = self.renderer.layout.list_rows(0, cfg::CALC_PREVIEW_ROWS);
             let band_rect = Rect { h: slot_rect.h - cfg::CALC_PREVIEW_GAP_Y, ..slot_rect };
-            self.display_buffer.fill_rect(
+            self.renderer.display_buffer.fill_rect(
                 band_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, 0),
                 cfg::CALC_PREVIEW_BG_COLOR_BGRA,
             );
             let content_rect = band_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
             let txt_color = calc.is_invalid().then_some(cfg::DIM_TXT_COLOR_BGR);
-            self.list_text.draw_text_center(
-                &mut self.display_buffer,
+            self.renderer.list_text.draw_text_center(
+                &mut self.renderer.display_buffer,
                 calc.get_preview_text(),
                 content_rect,
                 txt_color,
@@ -291,7 +245,7 @@ impl AppState {
                 self.calc_history.get_visible_rows(cfg::CALC_HISTORY_ROWS).enumerate()
             {
                 // Draw partial divider lines under each calculation history entry
-                let row_rect = self.layout.list_row(row + cfg::CALC_PREVIEW_ROWS);
+                let row_rect = self.renderer.layout.list_row(row + cfg::CALC_PREVIEW_ROWS);
                 let line_rect = Rect::new(
                     (
                         row_rect.x + cfg::CALC_ROW_LINE_INSET_X,
@@ -299,14 +253,16 @@ impl AppState {
                     ),
                     (row_rect.w - 2 * cfg::CALC_ROW_LINE_INSET_X, cfg::CALC_ROW_LINE_HEIGHT),
                 );
-                self.display_buffer.fill_rect(line_rect, cfg::CALC_ROW_LINE_COLOR_BGRA);
+                self.renderer
+                    .display_buffer
+                    .fill_rect(line_rect, cfg::CALC_ROW_LINE_COLOR_BGRA);
 
                 // Draw highlight if history entry is selected. It reaches up by one line's height
                 // so it also covers the line along the bottom of the row above.
                 let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
                 if is_selected {
                     let highlight_rect = row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y);
-                    self.display_buffer.fill_rect(
+                    self.renderer.display_buffer.fill_rect(
                         Rect {
                             y: highlight_rect.y - cfg::CALC_ROW_LINE_HEIGHT,
                             h: highlight_rect.h + cfg::CALC_ROW_LINE_HEIGHT,
@@ -317,45 +273,51 @@ impl AppState {
                 }
 
                 let equals_rect = Rect {
-                    x: self.layout.calc_equals_x - cfg::CALC_EQUALS_W / 2,
+                    x: self.renderer.layout.calc_equals_x - cfg::CALC_EQUALS_W / 2,
                     w: cfg::CALC_EQUALS_W,
                     ..content_rect
                 };
                 // A long expression is shortened so it stops before the '='
                 let expr_rect = Rect { w: equals_rect.x - content_rect.x, ..content_rect };
-                let expr_text = self.list_text.truncate_to_width(expr_str, expr_rect.w);
-                self.list_text
-                    .draw_text(&mut self.display_buffer, &expr_text, expr_rect, None);
-                self.list_text.draw_text_center(
-                    &mut self.display_buffer,
+                let expr_text = self.renderer.list_text.truncate_to_width(expr_str, expr_rect.w);
+                self.renderer
+                    .list_text
+                    .draw_text(&mut self.renderer.display_buffer, &expr_text, expr_rect, None);
+                self.renderer.list_text.draw_text_center(
+                    &mut self.renderer.display_buffer,
                     "=",
                     equals_rect,
                     Some(cfg::DIM_TXT_COLOR_BGR),
                 );
-                self.list_text
-                    .draw_text_right(&mut self.display_buffer, result_str, content_rect, None);
+                self.renderer.list_text.draw_text_right(
+                    &mut self.renderer.display_buffer,
+                    result_str,
+                    content_rect,
+                    None,
+                );
             }
         }
 
         // Spell-check rows: plain text, no icons
         if let View::Spell(spell) = &self.view {
             for (row, (text, is_selected)) in spell.rows().enumerate() {
-                let row_rect = self.layout.list_row(row);
+                let row_rect = self.renderer.layout.list_row(row);
                 let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
                 if is_selected {
-                    self.display_buffer.fill_rect(
+                    self.renderer.display_buffer.fill_rect(
                         row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y),
                         cfg::LIST_SELECTED_BG_COLOR_BGRA,
                     );
                 }
-                self.list_text
-                    .draw_text_center(&mut self.display_buffer, text, content_rect, None);
+                self.renderer
+                    .list_text
+                    .draw_text_center(&mut self.renderer.display_buffer, text, content_rect, None);
             }
 
             if let Some(note) = spell.note() {
-                let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
-                self.footer_text.draw_text(
-                    &mut self.display_buffer,
+                let footer_text_rect = self.renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+                self.renderer.footer_text.draw_text(
+                    &mut self.renderer.display_buffer,
                     note,
                     footer_text_rect,
                     Some(cfg::DIM_TXT_COLOR_BGR),
@@ -363,18 +325,7 @@ impl AppState {
             }
         }
 
-        // Draw frame render timing
-        if cfg::SHOW_RENDER_TIME {
-            let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
-            self.scratch_string.clear();
-            let _ = write!(&mut self.scratch_string, "{}us", redraw_start.elapsed().as_micros());
-            self.footer_text.draw_text_right(
-                &mut self.display_buffer,
-                &self.scratch_string,
-                footer_text_rect,
-                Some(cfg::DIM_TXT_COLOR_BGR),
-            );
-        }
+        self.renderer.draw_render_time(redraw_start);
 
         self.window.present();
     }
