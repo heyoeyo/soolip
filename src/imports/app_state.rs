@@ -4,12 +4,12 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::app_listing::{AppList, print_desktop_entry_info};
-use imports::calculator::CalcDisplay;
+use imports::calculator::{CalcDisplay, CalcHistory};
 use imports::config as cfg;
 use imports::icons::IconData;
 use imports::keyboard::{KeyAction, KeyData};
 use imports::launch::{copy_to_clipboard, launch, show_notification};
-use imports::layout::Layout;
+use imports::layout::{Layout, Rect};
 use imports::pixel_buffer::PixelBuffer;
 use imports::spellcheck::{SpellList, spell_query_word};
 use imports::text_rendering::TextBoxDrawer;
@@ -56,17 +56,16 @@ impl Mode {
 /// needs, so two views can never be active at once.
 enum View {
     Apps,
-    Empty,             // Spell/calc mode with nothing typed yet: a blank list
+    Empty,             // Spell mode with nothing typed yet: a blank list
     Spell(SpellList),  // Spell mode with a word typed
-    Calc(CalcDisplay), // Calc mode with text typed, or app mode where no app matched a query with a number in it
+    Calc(CalcDisplay), // Calc mode, or app mode where no app matched a query with a number in it
 }
 
-/// Picks the view for a mode and query. Spell and calc modes show nothing until there's
-/// text. App mode re-filters the list, falling back to the calculator if nothing matched
+/// Picks the view for a mode and query. Spell mode shows nothing until there's text.
+/// App mode re-filters the list, falling back to the calculator if nothing matched
 /// and the query has a digit.
 fn get_view_for_query(mode: Mode, query_str: &str, apps_list: &mut AppList) -> View {
     match mode {
-        Mode::Calc if query_str.trim().is_empty() => View::Empty,
         Mode::Calc => View::Calc(CalcDisplay::for_expression(query_str.trim())),
         Mode::Spell => match spell_query_word(query_str) {
             Some(word_str) => View::Spell(SpellList::for_word(word_str)),
@@ -89,7 +88,8 @@ pub struct AppState {
     user_input: UserTextInput,
     mode: Mode,
     view: View,
-    apps_list: AppList, // Kept across views; re-filtered whenever the query changes in app mode
+    apps_list: AppList,        // Kept across views; re-filtered whenever the query changes in app mode
+    calc_history: CalcHistory, // Kept across views too, since it outlives any one expression
     input_text: TextBoxDrawer,
     list_text: TextBoxDrawer,
     footer_text: TextBoxDrawer,
@@ -118,6 +118,7 @@ impl AppState {
             mode: Mode::Apps,
             view: View::Apps,
             apps_list,
+            calc_history: CalcHistory::new(),
             input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
             list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE),
             footer_text,
@@ -264,12 +265,76 @@ impl AppState {
             }
         }
 
-        // Calculator: a single centered row with the result, or a dimmed hint/error
+        // Draw calculator result preview
         if let View::Calc(calc) = &self.view {
-            let content_rect = self.layout.list_row(0).inset(cfg::LIST_ROW_PADDING_X, 0);
-            let txt_color = calc.is_dim().then_some(cfg::DIM_TXT_COLOR_BGR);
-            self.list_text
-                .draw_text_center(&mut self.display_buffer, calc.get_text(), content_rect, txt_color);
+            let slot_rect = self.layout.list_rows(0, cfg::CALC_PREVIEW_ROWS);
+            let band_rect = Rect { h: slot_rect.h - cfg::CALC_PREVIEW_GAP_Y, ..slot_rect };
+            self.display_buffer.fill_rect(
+                band_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, 0),
+                cfg::CALC_PREVIEW_BG_COLOR_BGRA,
+            );
+            let content_rect = band_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
+            let txt_color = calc.is_invalid().then_some(cfg::DIM_TXT_COLOR_BGR);
+            self.list_text.draw_text_center(
+                &mut self.display_buffer,
+                calc.get_preview_text(),
+                content_rect,
+                txt_color,
+            );
+        }
+
+        // Calculator history: past results below the preview. Each row has its expression on
+        // the left, its result on the right and a '=' a little right of center, with a line
+        // along the top (drawn after the highlight so it shows on the selected row too).
+        if self.mode == Mode::Calc {
+            for (row, (expr_str, result_str, is_selected)) in
+                self.calc_history.get_visible_rows(cfg::CALC_HISTORY_ROWS).enumerate()
+            {
+                // Draw partial divider lines under each calculation history entry
+                let row_rect = self.layout.list_row(row + cfg::CALC_PREVIEW_ROWS);
+                let line_rect = Rect::new(
+                    (
+                        row_rect.x + cfg::CALC_ROW_LINE_INSET_X,
+                        row_rect.y + row_rect.h - cfg::CALC_ROW_LINE_HEIGHT,
+                    ),
+                    (row_rect.w - 2 * cfg::CALC_ROW_LINE_INSET_X, cfg::CALC_ROW_LINE_HEIGHT),
+                );
+                self.display_buffer.fill_rect(line_rect, cfg::CALC_ROW_LINE_COLOR_BGRA);
+
+                // Draw highlight if history entry is selected. It reaches up by one line's height
+                // so it also covers the line along the bottom of the row above.
+                let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
+                if is_selected {
+                    let highlight_rect = row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y);
+                    self.display_buffer.fill_rect(
+                        Rect {
+                            y: highlight_rect.y - cfg::CALC_ROW_LINE_HEIGHT,
+                            h: highlight_rect.h + cfg::CALC_ROW_LINE_HEIGHT,
+                            ..highlight_rect
+                        },
+                        cfg::LIST_SELECTED_BG_COLOR_BGRA,
+                    );
+                }
+
+                let equals_rect = Rect {
+                    x: self.layout.calc_equals_x - cfg::CALC_EQUALS_W / 2,
+                    w: cfg::CALC_EQUALS_W,
+                    ..content_rect
+                };
+                // A long expression is shortened so it stops before the '='
+                let expr_rect = Rect { w: equals_rect.x - content_rect.x, ..content_rect };
+                let expr_text = self.list_text.truncate_to_width(expr_str, expr_rect.w);
+                self.list_text
+                    .draw_text(&mut self.display_buffer, &expr_text, expr_rect, None);
+                self.list_text.draw_text_center(
+                    &mut self.display_buffer,
+                    "=",
+                    equals_rect,
+                    Some(cfg::DIM_TXT_COLOR_BGR),
+                );
+                self.list_text
+                    .draw_text_right(&mut self.display_buffer, result_str, content_rect, None);
+            }
         }
 
         // Spell-check rows: plain text, no icons
@@ -327,6 +392,21 @@ impl AppState {
                 println!("Escape pressed, exiting");
                 std::process::exit(0);
             }
+            KeyAction::Enter if self.mode == Mode::Calc || matches!(self.view, View::Calc(_)) => {
+                // A selected history row is recalled; otherwise the live expression is saved.
+                // Either way the result replaces the input. Incomplete expressions do nothing.
+                // In app mode this is the calculator fallback, so a success also enters calc mode.
+                let result_str = match self.calc_history.get_selected_result() {
+                    Some(history_result_str) => Some(history_result_str.to_string()),
+                    None => self.calc_history.commit(user_input.as_str().trim()),
+                };
+                if let Some(result_str) = result_str {
+                    self.mode = Mode::Calc;
+                    user_input.set_text(&result_str);
+                    query_changed = true;
+                    redraw = true;
+                }
+            }
             KeyAction::Enter => {
                 match &self.view {
                     View::Spell(spell) => {
@@ -352,6 +432,15 @@ impl AppState {
                         }
                     }
                 }
+            }
+            KeyAction::ScrollRows(delta) if self.mode == Mode::Calc => {
+                redraw = self.calc_history.move_selection(*delta, cfg::CALC_HISTORY_ROWS);
+            }
+            KeyAction::ScrollToStart if self.mode == Mode::Calc => {
+                redraw = self.calc_history.move_selection_to_start(cfg::CALC_HISTORY_ROWS);
+            }
+            KeyAction::ScrollToEnd if self.mode == Mode::Calc => {
+                redraw = self.calc_history.move_selection_to_end(cfg::CALC_HISTORY_ROWS);
             }
             KeyAction::ScrollRows(delta) => {
                 redraw = match &mut self.view {
@@ -442,6 +531,8 @@ impl AppState {
         }
 
         if query_changed {
+            // Typing (or any other change to the query) hands selection back to the input row
+            self.calc_history.reset_selection();
             self.view = get_view_for_query(self.mode, self.user_input.as_str(), &mut self.apps_list);
         }
         if redraw {

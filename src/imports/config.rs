@@ -3,6 +3,7 @@ use std::time::Duration;
 // The window's height isn't set here: it follows from the rows below (see `Layout`).
 pub const DISPLAY_WIDTH: i32 = 680;
 pub const NUM_ROWS: usize = 10;
+pub const CALC_NUM_HISTORY: usize = 20;
 pub const SEARCH_WINDOW_BG_COLOR_BGRA: [u8; 4] = [0x40, 0x40, 0x40, 0xFF];
 
 // Show a regular (xdg_shell) window instead of a wlr-layer-shell overlay.
@@ -44,9 +45,9 @@ pub const INPUT_PADDING_X: i32 = 20;
 pub const INPUT_HEIGHT: i32 = 64;
 pub const INPUT_BG_COLOR_BGRA: [u8; 4] = [0x40, 0x40, 0x40, 0xFF];
 pub const DIM_TXT_COLOR_BGR: [u8; 3] = [0x99, 0x99, 0x99];
-pub const PLACEHOLDER_APPS_TEXT: &str = "Search apps...";
-pub const PLACEHOLDER_SPELL_TEXT: &str = "Spellcheck...";
-pub const PLACEHOLDER_CALC_TEXT: &str = "Calculate...";
+pub const PLACEHOLDER_APPS_TEXT: &str = "Search apps";
+pub const PLACEHOLDER_SPELL_TEXT: &str = "Spellcheck";
+pub const PLACEHOLDER_CALC_TEXT: &str = "Calculator";
 pub const MODE_SLOT_W: i32 = 32; // Space reserved left of the input text for the mode glyph
 pub const MODE_GLYPH_COLOR_BGR: [u8; 3] = [0x99, 0x99, 0x99]; // Same as DIM for now; tweak to taste
 pub const CARET_COLOR_BGRA: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
@@ -60,6 +61,15 @@ pub const LIST_HIGHLIGHT_INSET_X: i32 = 0;
 pub const LIST_HIGHLIGHT_INSET_Y: i32 = 0;
 pub const LIST_ROW_PADDING_X: i32 = 12; // Space left and right of a row's icon and name
 pub const LIST_SELECTED_BG_COLOR_BGRA: [u8; 4] = [0x50, 0x55, 0x60, 0xFF];
+pub const CALC_PREVIEW_BG_COLOR_BGRA: [u8; 4] = [0x50, 0x50, 0x50, 0xFF]; // Pinned calculator row; never highlighted as selected
+pub const CALC_PREVIEW_ROWS: usize = 2; // How many list rows tall the preview's slot is
+pub const CALC_PREVIEW_GAP_Y: i32 = 8; // Gap trimmed off the slot's bottom, between the preview band and the history
+pub const CALC_HISTORY_ROWS: usize = NUM_ROWS - CALC_PREVIEW_ROWS; // Rows left for history below it
+pub const CALC_EQUALS_X_NORM: f32 = 3.0 / 5.0; // Where a history row's '=' is centered
+pub const CALC_EQUALS_W: i32 = 24; // Width reserved around the '=' (also the gap kept after a long expression)
+pub const CALC_ROW_LINE_COLOR_BGRA: [u8; 4] = [0x58, 0x58, 0x58, 0xFF]; // Line along the top of each history row
+pub const CALC_ROW_LINE_HEIGHT: i32 = 1;
+pub const CALC_ROW_LINE_INSET_X: i32 = 12; // Stops the line short of the row's edges on both sides
 
 // Footer below the list, reserved for diagnostics text.
 pub const FOOTER_HEIGHT: i32 = 36;

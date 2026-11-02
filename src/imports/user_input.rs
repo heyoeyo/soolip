@@ -34,6 +34,13 @@ impl UserTextInput {
         &self.text[..self.cursor_idx]
     }
 
+    /// Replaces the whole text and puts the caret at the end, ready to keep typing.
+    pub fn set_text(&mut self, s: &str) {
+        self.text.clear();
+        self.text.push_str(s);
+        self.cursor_idx = self.text.len();
+    }
+
     /// Inserts at the caret and moves the caret past the new text.
     pub fn insert_str(&mut self, s: &str) {
         self.text.insert_str(self.cursor_idx, s);

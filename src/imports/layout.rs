@@ -50,6 +50,7 @@ pub struct Layout {
     pub list: Rect,
     pub bot_divider: Rect,
     pub footer: Rect,
+    pub calc_equals_x: i32, // Screen x the calculator history's '=' is centered on
 }
 
 impl Layout {
@@ -62,6 +63,8 @@ impl Layout {
         let list = Rect::new((x, top_divider.bottom()), (w, list_row_h));
         let bot_divider = Rect::new((x, list.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset(cfg::DIVIDER_INSET_X, 0);
         let footer = Rect::new((x, bot_divider.bottom()), (w, cfg::FOOTER_HEIGHT));
+        let rows_area = list.inset(cfg::LIST_INSET_X, cfg::LIST_INSET_Y);
+        let calc_equals_x = rows_area.x + (rows_area.w as f32 * cfg::CALC_EQUALS_X_NORM).round() as i32;
 
         Self {
             size: (cfg::DISPLAY_WIDTH, footer.bottom() + cfg::BORDER_WIDTH),
@@ -70,15 +73,21 @@ impl Layout {
             list,
             bot_divider,
             footer,
+            calc_equals_x,
         }
     }
 
     /// The rectangle of list row `row` (0 is the first visible row).
     pub fn list_row(&self, row: usize) -> Rect {
+        self.list_rows(row, 1)
+    }
+
+    /// The rectangle covering `row_count` list rows, starting at `first_row`.
+    pub fn list_rows(&self, first_row: usize, row_count: usize) -> Rect {
         let rows_area = self.list.inset(cfg::LIST_INSET_X, cfg::LIST_INSET_Y);
         Rect {
-            y: rows_area.y + row as i32 * cfg::LIST_ROW_HEIGHT,
-            h: cfg::LIST_ROW_HEIGHT,
+            y: rows_area.y + first_row as i32 * cfg::LIST_ROW_HEIGHT,
+            h: row_count as i32 * cfg::LIST_ROW_HEIGHT,
             ..rows_area
         }
     }

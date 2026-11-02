@@ -1,6 +1,15 @@
 use std::iter::Peekable;
 use std::str::Chars;
 
+use crate::imports;
+use imports::config as cfg;
+
+const CALC_HINT_TEXT: &str = "...";
+
+// Results with a magnitude outside of [MIN, MAX) are shown in scientific notation (15 digits fit below MAX exactly)
+const SCI_NOTATION_MIN_ABS: f64 = 1e-5;
+const SCI_NOTATION_MAX_ABS: f64 = 1e15;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
     Number(f64),
@@ -13,6 +22,7 @@ pub enum Token {
     LParen,
     RParen,
     Dot,
+    DotDot,
 }
 
 #[derive(Debug, PartialEq)]
@@ -23,8 +33,7 @@ pub enum CalcError {
     UnexpectedEnd,
     UnknownConstant(String),
     UnknownFunction(String),
-    /// The result was NaN or infinite (e.g. '1/0' or 'sqrt(-1)')
-    NotFinite,
+    NotFinite, // The result was NaN or infinite (e.g. '1/0' or 'sqrt(-1)')
 }
 
 type CharIter<'a> = Peekable<Chars<'a>>;
@@ -36,7 +45,8 @@ pub fn tokenize(input_str: &str) -> Result<Vec<Token>, CalcError> {
     while let Some(&next_char) = char_iter.peek() {
         if next_char.is_whitespace() {
             char_iter.next();
-        } else if next_char.is_ascii_digit() {
+        } else if next_char.is_ascii_digit() || (next_char == '.' && is_digit_after_next(&char_iter)) {
+            // A '.' followed by a digit starts a number too ('.5'), since a method call needs a name after the '.'
             token_list.push(read_number(&mut char_iter)?);
         } else if next_char.is_alphabetic() || next_char == '_' {
             token_list.push(read_ident(&mut char_iter));
@@ -58,7 +68,19 @@ pub fn tokenize(input_str: &str) -> Result<Vec<Token>, CalcError> {
                 '^' => Token::Caret,
                 '(' => Token::LParen,
                 ')' => Token::RParen,
-                '.' => Token::Dot,
+                '.' => match char_iter.peek() {
+                    // '..' (a delayed call, see `evaluate`) is its own token, not two '.'
+                    Some(&'.') => {
+                        char_iter.next();
+                        Token::DotDot
+                    }
+                    // '.^' is an alias for '^' (so '..^' is a '..' followed by a plain '^')
+                    Some(&'^') => {
+                        char_iter.next();
+                        Token::Caret
+                    }
+                    _ => Token::Dot,
+                },
                 other_char => return Err(CalcError::UnexpectedChar(other_char)),
             });
         }
@@ -76,8 +98,24 @@ fn read_number(char_iter: &mut CharIter) -> Result<Token, CalcError> {
             // Only treat '.' as a decimal point if a digit follows ('5.5' vs '5.sin')
             number_str.push(next_char);
             char_iter.next();
+        } else if next_char == '_' && is_digit_after_next(char_iter) {
+            // Digit separator ('1_000'), skipped. Must sit between digits, so '5_' and '1__0' don't qualify
+            char_iter.next();
         } else {
             break;
+        }
+    }
+    // Optional exponent ('1e5', '1.5E-3'). It needs digits, so '2e' stays a '2' followed by the constant 'e'
+    if matches!(char_iter.peek(), Some('e' | 'E')) && is_exponent_ahead(char_iter) {
+        number_str.push('e');
+        char_iter.next();
+        if let Some(&sign_char) = char_iter.peek().filter(|c| matches!(c, '+' | '-')) {
+            number_str.push(sign_char);
+            char_iter.next();
+        }
+        while let Some(&digit_char) = char_iter.peek().filter(|c| c.is_ascii_digit()) {
+            number_str.push(digit_char);
+            char_iter.next();
         }
     }
     number_str
@@ -90,7 +128,8 @@ fn read_ident(char_iter: &mut CharIter) -> Token {
     let mut ident_str = String::new();
     while let Some(&next_char) = char_iter.peek() {
         if next_char.is_alphanumeric() || next_char == '_' {
-            ident_str.push(next_char);
+            // Identifiers are case-insensitive, so they are normalized to lowercase here
+            ident_str.push(next_char.to_ascii_lowercase());
             char_iter.next();
         } else {
             break;
@@ -99,22 +138,36 @@ fn read_ident(char_iter: &mut CharIter) -> Token {
     Token::Ident(ident_str)
 }
 
-/// Looks two characters ahead without consuming anything.
+/// Checks whether the character after the next one is a digit, without consuming anything.
 fn is_digit_after_next(char_iter: &CharIter) -> bool {
     let mut lookahead_iter = char_iter.clone();
     lookahead_iter.next();
     matches!(lookahead_iter.peek(), Some(c) if c.is_ascii_digit())
 }
 
+/// With the next character being an 'e', checks that an exponent follows it (digits, optionally signed).
+fn is_exponent_ahead(char_iter: &CharIter) -> bool {
+    let mut lookahead_iter = char_iter.clone();
+    lookahead_iter.next();
+    if matches!(lookahead_iter.peek(), Some('+' | '-')) {
+        lookahead_iter.next();
+    }
+    matches!(lookahead_iter.peek(), Some(c) if c.is_ascii_digit())
+}
+
 /// Parses and evaluates the query in one pass (no AST is built).
 ///
 /// Grammar, from loosest to tightest binding:
-///   expr    = term (('+' | '-') term)*
+///   expr    = term (('+' | '-') term | '..' ('^' unary | ident ('(' ')')?))*
 ///   term    = unary (('*' | '/') unary)*
 ///   unary   = ('-' | '+') unary | power
 ///   power   = postfix ('^' unary)?          (right-associative)
 ///   postfix = primary ('.' ident ('(' ')')?)*   ('(5*pi).sin' or '(5*pi).sin()')
 ///   primary = number | ident | ident '(' expr ')' | '(' expr ')'
+///
+/// A single '.' call binds tightest, so '2*pi.sin' is '2*sin(pi)'
+/// A '..' call applies to everything before it in the current parentheses,
+/// so '2*pi..sin' is 'sin(2*pi)'. Likewise '1+3..^2' is '(1+3)^2', while '.^' is just '^'.
 pub fn evaluate(query_str: &str) -> Result<f64, CalcError> {
     let mut parser = Parser { token_list: tokenize(query_str)?, position_idx: 0 };
     let result_value = parser.parse_expr()?;
@@ -128,13 +181,20 @@ pub fn evaluate(query_str: &str) -> Result<f64, CalcError> {
     }
 }
 
-/// Rounds to ~12 significant digits so '0.1 + 0.2' shows '0.3', not '0.30000000000000004'
+/// Rounds to 15 significant digits so '0.1 + 0.2' shows '0.3', not '0.30000000000000004'.
+/// Very large/small magnitudes use scientific notation ('1.2e-16'), which `read_number` can parse back.
 pub fn format_result(value: f64) -> String {
-    let rounded_value = format!("{:.11e}", value).parse::<f64>().unwrap_or(value);
+    let rounded_value = format!("{:.14e}", value).parse::<f64>().unwrap_or(value);
     if rounded_value == 0.0 {
         // Avoids printing '-0'
         return "0".to_string();
     }
+    let abs_value = rounded_value.abs();
+    if !(SCI_NOTATION_MIN_ABS..SCI_NOTATION_MAX_ABS).contains(&abs_value) {
+        // Note: LowerExp prints the shortest digits that round-trip, so the rounding above carries over
+        return format!("{rounded_value:e}");
+    }
+    // Note: Display never uses an exponent, so this is plain decimal digits
     rounded_value.to_string()
 }
 
@@ -181,6 +241,13 @@ impl Parser {
                 left_value += self.parse_term()?;
             } else if self.consume_if(&Token::Minus) {
                 left_value -= self.parse_term()?;
+            } else if self.consume_if(&Token::DotDot) {
+                left_value = if self.consume_if(&Token::Caret) {
+                    // '..^' raises everything so far to a power, parsed like a normal '^' exponent
+                    left_value.powf(self.parse_unary()?)
+                } else {
+                    self.parse_dot_call(left_value)?
+                };
             } else {
                 return Ok(left_value);
             }
@@ -225,19 +292,25 @@ impl Parser {
     fn parse_postfix(&mut self) -> Result<f64, CalcError> {
         let mut value = self.parse_primary()?;
         while self.consume_if(&Token::Dot) {
-            match self.next_token() {
-                Some(Token::Ident(function_name)) => {
-                    value = apply_function(&function_name, value)?;
-                    // Allow an optional empty '()', so '.sin' and '.sin()' are equivalent
-                    if self.consume_if(&Token::LParen) {
-                        self.expect_token(&Token::RParen)?;
-                    }
-                }
-                Some(found_token) => return Err(CalcError::UnexpectedToken(found_token)),
-                None => return Err(CalcError::UnexpectedEnd),
-            }
+            value = self.parse_dot_call(value)?;
         }
         Ok(value)
+    }
+
+    /// Reads the function name after a '.' or '..' and applies it to `value`.
+    fn parse_dot_call(&mut self, value: f64) -> Result<f64, CalcError> {
+        match self.next_token() {
+            Some(Token::Ident(function_name)) => {
+                let result_value = apply_function(&function_name, value)?;
+                // Allow an optional empty '()', so '.sin' and '.sin()' are equivalent
+                if self.consume_if(&Token::LParen) {
+                    self.expect_token(&Token::RParen)?;
+                }
+                Ok(result_value)
+            }
+            Some(found_token) => Err(CalcError::UnexpectedToken(found_token)),
+            None => Err(CalcError::UnexpectedEnd),
+        }
     }
 
     fn parse_primary(&mut self) -> Result<f64, CalcError> {
@@ -280,6 +353,8 @@ fn apply_function(name_str: &str, arg_value: f64) -> Result<f64, CalcError> {
         "asin" => Ok(arg_value.asin()),
         "acos" => Ok(arg_value.acos()),
         "atan" => Ok(arg_value.atan()),
+        "deg" => Ok(arg_value.to_degrees()),
+        "rad" => Ok(arg_value.to_radians()),
         "inv" => Ok(1.0 / arg_value),
         "sqrt" => Ok(arg_value.sqrt()),
         "cbrt" => Ok(arg_value.cbrt()),
@@ -312,6 +387,18 @@ impl CalcDisplay {
         if expr_str.is_empty() {
             return CalcDisplay::Hint(CALC_HINT_TEXT);
         }
+        // A lone number (optionally signed), lone sign or lone '.' has nothing to calculate yet,
+        // so '1234 = 1234' (or an echoed '-') isn't worth showing
+        let is_nothing_to_calculate = matches!(
+            tokenize(expr_str).as_deref(),
+            Ok([Token::Number(_)]
+                | [Token::Minus | Token::Plus, Token::Number(_)]
+                | [Token::Minus | Token::Plus]
+                | [Token::Dot])
+        );
+        if is_nothing_to_calculate {
+            return CalcDisplay::Hint(CALC_HINT_TEXT);
+        }
         match evaluate(expr_str) {
             // The expression is echoed as typed for now (not a cleaned-up version of it)
             Ok(result_value) => CalcDisplay::Value(format!("{expr_str} = {}", format_result(result_value))),
@@ -321,20 +408,151 @@ impl CalcDisplay {
         }
     }
 
-    pub fn get_text(&self) -> &str {
+    pub fn get_preview_text(&self) -> &str {
         match self {
-            CalcDisplay::Value(text_str) | CalcDisplay::Partial(text_str) | CalcDisplay::Error(text_str) => text_str,
+            CalcDisplay::Value(text_str) => text_str,
+            CalcDisplay::Partial(text_str) | CalcDisplay::Error(text_str) => text_str,
             CalcDisplay::Hint(hint_str) => hint_str,
         }
     }
 
     /// Hints and errors are drawn dimmed; only real results use the normal color.
-    pub fn is_dim(&self) -> bool {
+    pub fn is_invalid(&self) -> bool {
         !matches!(self, CalcDisplay::Value(_))
     }
 }
 
-const CALC_HINT_TEXT: &str = "Enter calculation...";
+struct HistoryEntry {
+    expr_str: String,   // Drawn left of the '=' in the list
+    result_str: String, // Drawn right of it, and what gets recalled into the input
+}
+
+/// Past results plus the selection over them. Selection row 0 means "the input has focus"
+/// (the preview row is pinned above the history and never highlighted), and rows 1..
+/// are the history entries (newest first), so wrapping can treat them as one cycle.
+pub struct CalcHistory {
+    entries: Vec<HistoryEntry>, // Newest first, at most `cfg::CALC_HISTORY_SIZE`
+    selected_row: Option<usize>,
+    scroll_idx: usize, // First entry shown, once there are more entries than fit
+}
+
+impl CalcHistory {
+    pub fn new() -> Self {
+        Self { entries: Vec::new(), selected_row: None, scroll_idx: 0 }
+    }
+
+    /// Evaluates `expr_str` and saves it, unless its result matches the newest entry's.
+    /// Returns the formatted result (even when it wasn't saved), or `None` if the
+    /// expression isn't complete/valid and so shouldn't change anything.
+    pub fn commit(&mut self, expr_str: &str) -> Option<String> {
+        let result_str = format_result(evaluate(expr_str).ok()?);
+        let is_new_result = self
+            .entries
+            .first()
+            .is_none_or(|newest| newest.result_str != result_str);
+        if is_new_result {
+            // If the expression and result match, only store the result (this avoids cases like: '5 = 5')
+            let saved_expr = if expr_str == result_str { "" } else { expr_str };
+            self.entries.insert(
+                0,
+                HistoryEntry {
+                    expr_str: saved_expr.to_string(),
+                    result_str: result_str.clone(),
+                },
+            );
+            self.entries.truncate(cfg::CALC_NUM_HISTORY);
+        }
+        Some(result_str)
+    }
+
+    /// The result of the selected history row, or `None` if the live input row is selected.
+    pub fn get_selected_result(&self) -> Option<&str> {
+        let row_idx = self.selected_row?;
+        self.entries.get(row_idx).map(|entry| entry.result_str.as_str())
+    }
+
+    /// Gives focus back to the input (e.g. because the user typed).
+    pub fn reset_selection(&mut self) {
+        self.selected_row = None;
+        self.scroll_idx = 0;
+    }
+
+    /// The history rows that fit below the pinned preview, as (expression, result,
+    /// whether it is the selected one). `num_rows` is how many history rows there is room for.
+    pub fn get_visible_rows(&self, num_rows: usize) -> impl Iterator<Item = (&str, &str, bool)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .skip(self.scroll_idx)
+            .take(num_rows)
+            .map(|(entry_idx, entry)| {
+                (
+                    entry.expr_str.as_str(),
+                    entry.result_str.as_str(),
+                    Some(entry_idx) == self.selected_row,
+                )
+            })
+    }
+
+    /// Moves the selection by `delta` rows (negative is up).
+    /// Single steps wrap around and bigger jumps stop at the ends.
+    /// Returns true if the selection changed.
+    pub fn move_selection(&mut self, delta: isize, num_rows: usize) -> bool {
+        let row_count = self.get_row_count() as isize;
+        if row_count < 1 {
+            return false;
+        }
+
+        // Handle row change from existing selection vs. non-selection state
+        let target_row;
+        if let Some(row_idx) = self.selected_row {
+            target_row = row_idx as isize + delta
+        } else {
+            // Special case: a single step down from non-select state should select first row (index 0)
+            target_row = if delta == 1 { 0 } else { delta };
+        };
+
+        // Handle wrap-around vs. stop at ends, depending on delta sizing
+        let need_wrap_around = delta.abs() == 1;
+        let new_row_idx = if need_wrap_around {
+            target_row.rem_euclid(row_count)
+        } else {
+            target_row.clamp(0, row_count - 1)
+        } as usize;
+        self.update_selected_row(new_row_idx, num_rows)
+    }
+
+    pub fn move_selection_to_start(&mut self, num_rows: usize) -> bool {
+        self.update_selected_row(0, num_rows)
+    }
+
+    pub fn move_selection_to_end(&mut self, num_rows: usize) -> bool {
+        self.update_selected_row(self.get_row_count() - 1, num_rows)
+    }
+
+    fn get_row_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Updates row selection and scroll position if needed
+    fn update_selected_row(&mut self, row_idx: usize, num_rows: usize) -> bool {
+        let changed = if let Some(oo) = self.selected_row {
+            oo != row_idx
+        } else {
+            true
+        };
+        self.selected_row = Some(row_idx);
+
+        // Update scrolling state to keep selection on screen
+        let visible_count = num_rows.max(1);
+        if row_idx < self.scroll_idx {
+            self.scroll_idx = row_idx;
+        } else if row_idx >= self.scroll_idx + visible_count {
+            self.scroll_idx = row_idx + 1 - visible_count;
+        }
+        changed
+    }
+}
 
 fn get_error_message(calc_error: &CalcError) -> String {
     match calc_error {
@@ -342,7 +560,7 @@ fn get_error_message(calc_error: &CalcError) -> String {
         CalcError::InvalidNumber(number_str) => format!("Invalid number '{number_str}'"),
         CalcError::UnexpectedToken(_) => "Unexpected input".to_string(),
         CalcError::UnexpectedEnd => "Incomplete expression".to_string(),
-        CalcError::UnknownConstant(name_str) => format!("Unknown name '{name_str}'"),
+        CalcError::UnknownConstant(name_str) => format!("Unrecognized: '{name_str}'"),
         CalcError::UnknownFunction(name_str) => format!("Unknown function '{name_str}'"),
         CalcError::NotFinite => "Result is undefined".to_string(),
     }
@@ -375,6 +593,33 @@ mod tests {
             CalcDisplay::for_expression("foo(2)"),
             CalcDisplay::Error("Unknown function 'foo'".to_string())
         );
+    }
+
+    #[test]
+    fn lone_numbers_show_the_hint() {
+        for lone_number_str in [
+            "1234", " 12 ", "1_000", "5.5", "-5", "+5", "-", "+", " - ", ".", ".5", "-.5",
+        ] {
+            assert_eq!(
+                CalcDisplay::for_expression(lone_number_str),
+                CalcDisplay::Hint(CALC_HINT_TEXT),
+                "'{lone_number_str}'"
+            );
+        }
+        // Anything with something to calculate still shows a value
+        assert_eq!(
+            CalcDisplay::for_expression("--5"),
+            CalcDisplay::Value("--5 = 5".to_string())
+        );
+        assert_eq!(
+            CalcDisplay::for_expression("-5+1"),
+            CalcDisplay::Value("-5+1 = -4".to_string())
+        );
+        assert_eq!(
+            CalcDisplay::for_expression("--"),
+            CalcDisplay::Partial("--".to_string())
+        );
+        assert!(matches!(CalcDisplay::for_expression("pi"), CalcDisplay::Value(_)));
     }
 
     fn assert_close(query_str: &str, expected_value: f64) {
@@ -428,6 +673,69 @@ mod tests {
     }
 
     #[test]
+    fn converts_between_degrees_and_radians() {
+        assert_close("pi.deg", 180.0);
+        assert_close("180.rad", std::f64::consts::PI);
+        assert_close("deg(pi)", 180.0);
+        assert_close("90.rad.sin", 1.0);
+        assert_close("1.asin.deg", 90.0);
+    }
+
+    #[test]
+    fn delayed_calls_apply_to_everything_before_them() {
+        // A single '.' binds tightest, while '..' waits for the whole expression
+        assert_close("2*pi.cos", -2.0);
+        assert_close("2*pi..cos", 1.0);
+        assert_close("1+3..sqrt", 2.0);
+        assert_close("1+3..sqrt+1", 3.0);
+        assert_close("-16..abs..sqrt", 4.0);
+        assert_close("2*pi..cos()", 1.0);
+    }
+
+    #[test]
+    fn dot_caret_is_a_normal_power() {
+        assert_eq!(
+            tokenize("3.^2"),
+            Ok(vec![Token::Number(3.0), Token::Caret, Token::Number(2.0)])
+        );
+        assert_close("3.^2", 9.0);
+        assert_close("2*3.^2", 18.0);
+        assert_close("2.^3.^2", 512.0);
+    }
+
+    #[test]
+    fn delayed_power_applies_to_everything_before_it() {
+        assert_close("1+3..^2", 16.0);
+        assert_close("1+3..^-1", 0.25);
+        assert_close("1+3..^2^2", 256.0);
+        assert_close("1+3..^2+1", 17.0);
+        assert_close("-3..^2", 9.0);
+        assert_close("2*3..^2..sqrt", 6.0);
+        assert_close("(1+1..^3)*2", 16.0);
+        assert_eq!(evaluate("1+3..^"), Err(CalcError::UnexpectedEnd));
+    }
+
+    #[test]
+    fn delayed_calls_are_scoped_by_parentheses() {
+        assert_close("(1+3..sqrt)*2", 4.0);
+        assert_close("sqrt(1+3..sqrt)", 2f64.sqrt());
+    }
+
+    #[test]
+    fn delayed_calls_report_incomplete_and_unknown() {
+        assert_eq!(
+            tokenize("5.5..sin"),
+            Ok(vec![Token::Number(5.5), Token::DotDot, Token::Ident("sin".to_string())])
+        );
+        assert_eq!(evaluate("2*pi.."), Err(CalcError::UnexpectedEnd));
+        assert_eq!(
+            CalcDisplay::for_expression("2*pi.."),
+            CalcDisplay::Partial("2*pi..".to_string())
+        );
+        assert_eq!(evaluate("1..foo"), Err(CalcError::UnknownFunction("foo".to_string())));
+    }
+
+    #[test]
     fn evaluates_prefix_and_postfix_functions() {
         assert_close("sin(2*pi)", 0.0);
         assert_close("(5*pi).sin", 0.0);
@@ -468,6 +776,96 @@ mod tests {
         assert_eq!(format_result(10.0), "10");
         assert_eq!(format_result(-0.0), "0");
         assert_eq!(format_result(2.5), "2.5");
+    }
+
+    #[test]
+    fn identifiers_are_case_insensitive() {
+        assert_close("SIN(2)", 2f64.sin());
+        assert_close("Pi", std::f64::consts::PI);
+        assert_close("(5*PI).Sin", 0.0);
+        assert_close("1+3..SQRT", 2.0);
+        assert_eq!(evaluate("FOO(1)"), Err(CalcError::UnknownFunction("foo".to_string())));
+    }
+
+    #[test]
+    fn numbers_allow_underscore_separators() {
+        assert_eq!(tokenize("1_000_000"), Ok(vec![Token::Number(1_000_000.0)]));
+        assert_close("1_0.0_1", 10.01);
+        assert_close("5_0.sqrt", 50f64.sqrt());
+        // Underscores must be between digits
+        assert_eq!(
+            tokenize("5_"),
+            Ok(vec![Token::Number(5.0), Token::Ident("_".to_string())])
+        );
+        assert_eq!(
+            tokenize("1__0"),
+            Ok(vec![Token::Number(1.0), Token::Ident("__0".to_string())])
+        );
+    }
+
+    #[test]
+    fn numbers_can_omit_leading_zero() {
+        assert_eq!(tokenize(".5"), Ok(vec![Token::Number(0.5)]));
+        assert_eq!(tokenize(".5_0"), Ok(vec![Token::Number(0.5)]));
+        assert_close(".5 + .25", 0.75);
+        assert_close("2*.5", 1.0);
+        assert_close("sin(.5)", 0.5f64.sin());
+        assert_close("(.5)", 0.5);
+        assert_close(".5.sin", 0.5f64.sin());
+        assert_close("1+.5..sqrt", 1.5f64.sqrt());
+        // A '.' without a digit after it keeps its other meanings
+        assert_eq!(
+            tokenize("5.sin"),
+            Ok(vec![Token::Number(5.0), Token::Dot, Token::Ident("sin".to_string())])
+        );
+        assert_eq!(evaluate("(1).5"), Err(CalcError::UnexpectedToken(Token::Number(0.5))));
+    }
+
+    #[test]
+    fn formats_large_and_small_results() {
+        // 15 significant digits are kept, so big integers stay distinct
+        assert_eq!(format_result(123456789012345.0), "123456789012345");
+        assert_ne!(format_result(123456789012345.0), format_result(123456789012346.0));
+        // Scientific notation outside of [1e-5, 1e15)
+        assert_eq!(format_result(1e15), "1e15");
+        assert_eq!(format_result(1e20), "1e20");
+        assert_eq!(format_result(-2.5e20), "-2.5e20");
+        assert_eq!(format_result(1.5e-7), "1.5e-7");
+        assert_eq!(format_result(evaluate("sin(pi)").unwrap()), "1.22464679914735e-16");
+        assert_eq!(format_result(0.00001), "0.00001");
+        assert_eq!(format_result(999999999999999.0), "999999999999999");
+    }
+
+    #[test]
+    fn formatted_results_can_be_read_back() {
+        for value in [1e20, -2.5e20, 1.5e-7, 1.22464679914735e-16, 123456789012345.0, 0.3] {
+            let result_str = format_result(value);
+            assert_eq!(format_result(evaluate(&result_str).unwrap()), result_str);
+        }
+    }
+
+    #[test]
+    fn numbers_support_exponents() {
+        assert_eq!(tokenize("1e5"), Ok(vec![Token::Number(100000.0)]));
+        assert_eq!(tokenize("1.5E-3"), Ok(vec![Token::Number(0.0015)]));
+        assert_eq!(tokenize("2e+3"), Ok(vec![Token::Number(2000.0)]));
+        assert_eq!(tokenize(".5e1"), Ok(vec![Token::Number(5.0)]));
+        assert_close("2e3 + 1", 2001.0);
+        assert_close("1e-2 * 1e2", 1.0);
+        // Without digits after the 'e' it is still the constant (so these remain errors)
+        assert_eq!(
+            tokenize("2e"),
+            Ok(vec![Token::Number(2.0), Token::Ident("e".to_string())])
+        );
+        assert_eq!(
+            tokenize("2e-"),
+            Ok(vec![Token::Number(2.0), Token::Ident("e".to_string()), Token::Minus])
+        );
+        assert_eq!(
+            tokenize("2exp"),
+            Ok(vec![Token::Number(2.0), Token::Ident("exp".to_string())])
+        );
+        assert_eq!(evaluate("1e999"), Err(CalcError::NotFinite));
     }
 
     #[test]
