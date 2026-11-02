@@ -8,6 +8,7 @@ pub mod keyboard;
 pub mod launch;
 pub mod layout;
 pub mod list_selection;
+pub mod modes;
 pub mod pixel_buffer;
 pub mod renderer;
 pub mod spellcheck;
