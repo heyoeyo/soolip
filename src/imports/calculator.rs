@@ -391,20 +391,17 @@ impl CalcLayout {
 
 /// What the calculator row shows for the current expression.
 #[derive(Debug, PartialEq)]
-pub enum CalcDisplay {
-    /// The full line to show, as '<expression> = <result>'
-    Value(String),
-    /// Nothing typed yet, so there's nothing to calculate
-    Hint(&'static str),
-    /// An unfinished expression (e.g. '5 +'), echoed back as typed
+pub enum CalcPreviewState {
+    Value(String),      // The full line to show, as '<expression> = <result>'
+    Hint(&'static str), // Nothing typed yet, so there's nothing to calculate
     Partial(String),
     Error(String),
 }
 
-impl CalcDisplay {
+impl CalcPreviewState {
     pub fn for_expression(expr_str: &str) -> Self {
         if expr_str.is_empty() {
-            return CalcDisplay::Hint(CALC_HINT_TEXT);
+            return CalcPreviewState::Hint(CALC_HINT_TEXT);
         }
         // A lone number (optionally signed), lone sign or lone '.' has nothing to calculate yet,
         // so '1234 = 1234' (or an echoed '-') isn't worth showing
@@ -416,38 +413,38 @@ impl CalcDisplay {
                 | [Token::Dot])
         );
         if is_nothing_to_calculate {
-            return CalcDisplay::Hint(CALC_HINT_TEXT);
+            return CalcPreviewState::Hint(CALC_HINT_TEXT);
         }
         match evaluate(expr_str) {
             // The expression is echoed as typed for now (not a cleaned-up version of it)
-            Ok(result_value) => CalcDisplay::Value(format!("{expr_str} = {}", format_result(result_value))),
+            Ok(result_value) => CalcPreviewState::Value(format!("{expr_str} = {}", format_result(result_value))),
             // Still typing, e.g. '5 +' or '(5', so this isn't worth an error message
-            Err(CalcError::UnexpectedEnd) => CalcDisplay::Partial(expr_str.to_string()),
-            Err(calc_error) => CalcDisplay::Error(get_error_message(&calc_error)),
+            Err(CalcError::UnexpectedEnd) => CalcPreviewState::Partial(expr_str.to_string()),
+            Err(calc_error) => CalcPreviewState::Error(get_error_message(&calc_error)),
         }
     }
 
     pub fn get_preview_text(&self) -> &str {
         match self {
-            CalcDisplay::Value(text_str) => text_str,
-            CalcDisplay::Partial(text_str) | CalcDisplay::Error(text_str) => text_str,
-            CalcDisplay::Hint(hint_str) => hint_str,
+            CalcPreviewState::Value(text_str) => text_str,
+            CalcPreviewState::Partial(text_str) | CalcPreviewState::Error(text_str) => text_str,
+            CalcPreviewState::Hint(hint_str) => hint_str,
         }
     }
 
     /// Hints and errors are drawn dimmed; only real results use the normal color.
     pub fn is_invalid(&self) -> bool {
-        !matches!(self, CalcDisplay::Value(_))
+        !matches!(self, CalcPreviewState::Value(_))
     }
 }
 
+/// Data for storing a single calculator history entry
 struct HistoryEntry {
-    expr_str: String,   // Drawn left of the '=' in the list
-    result_str: String, // Drawn right of it, and what gets recalled into the input
+    expr_str: String,
+    result_str: String,
 }
 
-/// Past results plus the selection over them. Having no selection means "the input has focus"
-/// (the preview row is pinned above the history and never highlighted).
+/// Past results plus the selection over them
 pub struct CalcHistory {
     entries: Vec<HistoryEntry>, // Newest first, at most `cfg::CALC_HISTORY_SIZE`
     selection: ListSelection,   // Rows are entries, scrolled once there are more entries than fit
@@ -549,25 +546,28 @@ mod tests {
     #[test]
     fn display_covers_value_hint_and_error() {
         assert_eq!(
-            CalcDisplay::for_expression("5+5"),
-            CalcDisplay::Value("5+5 = 10".to_string())
-        );
-        assert_eq!(CalcDisplay::for_expression(""), CalcDisplay::Hint(CALC_HINT_TEXT));
-        assert_eq!(
-            CalcDisplay::for_expression("5 +"),
-            CalcDisplay::Partial("5 +".to_string())
+            CalcPreviewState::for_expression("5+5"),
+            CalcPreviewState::Value("5+5 = 10".to_string())
         );
         assert_eq!(
-            CalcDisplay::for_expression("(5"),
-            CalcDisplay::Partial("(5".to_string())
+            CalcPreviewState::for_expression(""),
+            CalcPreviewState::Hint(CALC_HINT_TEXT)
         );
         assert_eq!(
-            CalcDisplay::for_expression("1/0"),
-            CalcDisplay::Error("Result is undefined".to_string())
+            CalcPreviewState::for_expression("5 +"),
+            CalcPreviewState::Partial("5 +".to_string())
         );
         assert_eq!(
-            CalcDisplay::for_expression("foo(2)"),
-            CalcDisplay::Error("Unknown function 'foo'".to_string())
+            CalcPreviewState::for_expression("(5"),
+            CalcPreviewState::Partial("(5".to_string())
+        );
+        assert_eq!(
+            CalcPreviewState::for_expression("1/0"),
+            CalcPreviewState::Error("Result is undefined".to_string())
+        );
+        assert_eq!(
+            CalcPreviewState::for_expression("foo(2)"),
+            CalcPreviewState::Error("Unknown function 'foo'".to_string())
         );
     }
 
@@ -577,25 +577,28 @@ mod tests {
             "1234", " 12 ", "1_000", "5.5", "-5", "+5", "-", "+", " - ", ".", ".5", "-.5",
         ] {
             assert_eq!(
-                CalcDisplay::for_expression(lone_number_str),
-                CalcDisplay::Hint(CALC_HINT_TEXT),
+                CalcPreviewState::for_expression(lone_number_str),
+                CalcPreviewState::Hint(CALC_HINT_TEXT),
                 "'{lone_number_str}'"
             );
         }
         // Anything with something to calculate still shows a value
         assert_eq!(
-            CalcDisplay::for_expression("--5"),
-            CalcDisplay::Value("--5 = 5".to_string())
+            CalcPreviewState::for_expression("--5"),
+            CalcPreviewState::Value("--5 = 5".to_string())
         );
         assert_eq!(
-            CalcDisplay::for_expression("-5+1"),
-            CalcDisplay::Value("-5+1 = -4".to_string())
+            CalcPreviewState::for_expression("-5+1"),
+            CalcPreviewState::Value("-5+1 = -4".to_string())
         );
         assert_eq!(
-            CalcDisplay::for_expression("--"),
-            CalcDisplay::Partial("--".to_string())
+            CalcPreviewState::for_expression("--"),
+            CalcPreviewState::Partial("--".to_string())
         );
-        assert!(matches!(CalcDisplay::for_expression("pi"), CalcDisplay::Value(_)));
+        assert!(matches!(
+            CalcPreviewState::for_expression("pi"),
+            CalcPreviewState::Value(_)
+        ));
     }
 
     fn assert_close(query_str: &str, expected_value: f64) {
@@ -705,8 +708,8 @@ mod tests {
         );
         assert_eq!(evaluate("2*pi.."), Err(CalcError::UnexpectedEnd));
         assert_eq!(
-            CalcDisplay::for_expression("2*pi.."),
-            CalcDisplay::Partial("2*pi..".to_string())
+            CalcPreviewState::for_expression("2*pi.."),
+            CalcPreviewState::Partial("2*pi..".to_string())
         );
         assert_eq!(evaluate("1..foo"), Err(CalcError::UnknownFunction("foo".to_string())));
     }

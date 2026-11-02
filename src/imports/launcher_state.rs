@@ -4,35 +4,31 @@ use std::time::Instant;
 use crate::imports;
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
-use imports::modes::{ActiveMode, EnterAction, Modes, Nav, QueryResult};
+use imports::modes::{ActiveMode, EnterAction, ModeData, NavigateCommand};
 use imports::renderer::Renderer;
 use imports::user_input::UserTextInput;
 use imports::wayland_window::WaylandWindow;
 
-pub struct AppState {
+pub struct LauncherState {
     window: WaylandWindow,
     pub(crate) key_data: KeyData,
     user_input: UserTextInput,
-    active_mode: ActiveMode, // The mode the user chose, which sets the glyph and placeholder text
-    deferred_mode: Option<ActiveMode>, // Set while the chosen mode handed the current query to another mode
-    modes: Modes,
+    mode_data: ModeData,
     renderer: Renderer,
     needs_redraw: bool,
     is_focused: bool,
 }
 
-impl AppState {
+impl LauncherState {
     pub fn new(window: WaylandWindow, pixels: MmapMut, key_data: KeyData, layout: Layout) -> Self {
         let mut renderer = Renderer::new(pixels, layout);
-        let modes = Modes::new(&mut renderer);
+        let mode_data = ModeData::new(&mut renderer);
 
         Self {
             window,
             key_data,
             user_input: UserTextInput::new(),
-            active_mode: ActiveMode::AppSearch,
-            deferred_mode: None,
-            modes,
+            mode_data,
             renderer,
             needs_redraw: false,
             is_focused: false,
@@ -63,33 +59,16 @@ impl AppState {
         }
     }
 
-    /// Marks the content as changed and draws immediately if the window can show a
-    /// frame. Otherwise (still waiting for the first configure, or a frame is in
-    /// flight) the later `on_configure`/frame callback does the draw, which batches
-    /// bursts of input into one redraw per displayed frame.
-    fn request_redraw(&mut self) {
-        self.needs_redraw = true;
-        if self.window.can_present() {
-            self.redraw();
-        }
-    }
-
     pub fn redraw(&mut self) {
         let redraw_start = Instant::now();
         self.needs_redraw = false;
 
-        self.renderer.draw_shared_background(
-            &self.user_input,
-            self.active_mode.get_glyph(),
-            self.active_mode.get_placeholder(),
-            self.is_focused,
-        );
+        let (mode_glyph, mode_placeholder) = self.mode_data.get_render_data();
+        self.renderer
+            .draw_shared_background(&self.user_input, mode_glyph, mode_placeholder, self.is_focused);
 
-        let active_mode = self.get_active_mode();
-        self.modes.get_mut(active_mode).draw(&mut self.renderer);
-
+        self.mode_data.get_mut().draw(&mut self.renderer);
         self.renderer.draw_render_time(redraw_start);
-
         self.window.present();
     }
 
@@ -100,33 +79,29 @@ impl AppState {
         let mut query_changed = false;
         let mut redraw = false;
 
-        let active_mode = self.get_active_mode();
         let user_input = &mut self.user_input;
         match action {
             KeyAction::Quit => {
                 println!("Escape pressed, exiting");
                 std::process::exit(0);
             }
-            KeyAction::Enter => match self.modes.get_mut(active_mode).on_enter(user_input.as_str()) {
+            KeyAction::Enter => match self.mode_data.get_mut().on_enter(user_input.as_str()) {
                 EnterAction::Stay => {}
                 EnterAction::Exit => std::process::exit(0),
-                EnterAction::SetInput { text_str, active_mode } => {
-                    self.active_mode = active_mode;
+                EnterAction::UpdateInput { text_str } => {
                     user_input.set_text(&text_str);
                     query_changed = true;
                     redraw = true;
                 }
             },
             KeyAction::ScrollRows(delta) => {
-                redraw = self.modes.get_mut(active_mode).navigate(Nav::Rows(*delta));
+                redraw = self.mode_data.get_mut().navigate(NavigateCommand::Rows(*delta));
             }
-            KeyAction::ScrollToStart => redraw = self.modes.get_mut(active_mode).navigate(Nav::ToStart),
-            KeyAction::ScrollToEnd => redraw = self.modes.get_mut(active_mode).navigate(Nav::ToEnd),
+            KeyAction::ScrollToStart => redraw = self.mode_data.get_mut().navigate(NavigateCommand::ToStart),
+            KeyAction::ScrollToEnd => redraw = self.mode_data.get_mut().navigate(NavigateCommand::ToEnd),
             KeyAction::InsertText(text) => {
                 if let Some(new_active_mode) = ActiveMode::from_trigger(text) {
-                    // Trigger characters switch mode and are never added to the text.
-                    if new_active_mode != self.active_mode {
-                        self.active_mode = new_active_mode;
+                    if self.mode_data.set_mode(new_active_mode) {
                         query_changed = true;
                         redraw = true;
                     }
@@ -137,10 +112,11 @@ impl AppState {
                 }
             }
             KeyAction::DeleteCharLeft => {
-                if user_input.is_empty() && self.active_mode != ActiveMode::AppSearch {
-                    // Backspacing on an empty box leaves the special mode.
-                    self.active_mode = ActiveMode::AppSearch;
-                    query_changed = true;
+                if user_input.is_empty() {
+                    // Backspace on an empty input returns to search mode
+                    if self.mode_data.set_mode(ActiveMode::AppSearch) {
+                        query_changed = true;
+                    }
                 } else {
                     query_changed = user_input.backspace();
                 }
@@ -165,13 +141,15 @@ impl AppState {
             KeyAction::MoveToStart => redraw = user_input.home(),
             KeyAction::MoveToEnd => redraw = user_input.end(),
             KeyAction::DebugDesktopEntry => {
+                let active_mode = self.mode_data.get_active_mode();
                 if active_mode == ActiveMode::AppSearch {
-                    self.modes.appsearch.debug_desktop_entry();
+                    self.mode_data.appsearch.debug_desktop_entry();
                 }
             }
             KeyAction::DebugExec => {
+                let active_mode = self.mode_data.get_active_mode();
                 if active_mode == ActiveMode::AppSearch {
-                    self.modes.appsearch.debug_exec();
+                    self.mode_data.appsearch.debug_exec();
                 }
             }
         }
@@ -184,21 +162,19 @@ impl AppState {
         }
     }
 
-    /// The mode that is currently showing: usually the chosen one, unless it deferred the query to another
-    fn get_active_mode(&self) -> ActiveMode {
-        self.deferred_mode.unwrap_or(self.active_mode)
+    /// Marks the content as changed and draws immediately if the window can show a
+    /// frame. Otherwise (still waiting for the first configure, or a frame is in
+    /// flight) the later `on_configure`/frame callback does the draw, which batches
+    /// bursts of input into one redraw per displayed frame.
+    fn request_redraw(&mut self) {
+        self.needs_redraw = true;
+        if self.window.can_present() {
+            self.redraw();
+        }
     }
 
-    /// Tells the chosen mode about the new input text. If it can't make sense of it (e.g. the app list
-    /// found no match for something that looks like a calculation), the query is given to the mode it names.
     fn update_query(&mut self) {
         let query_str = self.user_input.as_str();
-        self.deferred_mode = match self.modes.get_mut(self.active_mode).on_query_changed(query_str) {
-            QueryResult::Handled => None,
-            QueryResult::DeferTo(other_mode) => {
-                self.modes.get_mut(other_mode).on_query_changed(query_str);
-                Some(other_mode)
-            }
-        };
+        self.mode_data.get_mut().on_query_changed(query_str);
     }
 }

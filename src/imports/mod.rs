@@ -1,11 +1,11 @@
 pub mod app_listing;
-pub mod app_state;
 pub mod calculator;
 pub mod config;
 pub mod icon_theming;
 pub mod icons;
 pub mod keyboard;
 pub mod launch;
+pub mod launcher_state;
 pub mod layout;
 pub mod list_selection;
 pub mod modes;

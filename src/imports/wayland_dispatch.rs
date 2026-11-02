@@ -24,13 +24,13 @@ use xdg_wm_base::XdgWmBase;
 use zwlr_layer_shell_v1::ZwlrLayerShellV1;
 use zwlr_layer_surface_v1::{Event as LayerSurfaceEvent, ZwlrLayerSurfaceV1};
 
-use crate::imports::app_state::AppState;
+use crate::imports::launcher_state::LauncherState;
 
 // For clarity
 const KEYPRESSED: WEnum<KeyState> = WEnum::Value(KeyState::Pressed);
 const KEYRELEASE: WEnum<KeyState> = WEnum::Value(KeyState::Released);
 
-impl Dispatch<WlCallback, ()> for AppState {
+impl Dispatch<WlCallback, ()> for LauncherState {
     fn event(
         state: &mut Self,
         _: &WlCallback,
@@ -45,7 +45,7 @@ impl Dispatch<WlCallback, ()> for AppState {
     }
 }
 
-impl Dispatch<WlRegistry, GlobalListContents> for AppState {
+impl Dispatch<WlRegistry, GlobalListContents> for LauncherState {
     fn event(
         _: &mut Self,
         _: &WlRegistry,
@@ -57,27 +57,27 @@ impl Dispatch<WlRegistry, GlobalListContents> for AppState {
     }
 }
 
-impl Dispatch<WlCompositor, ()> for AppState {
+impl Dispatch<WlCompositor, ()> for LauncherState {
     fn event(_: &mut Self, _: &WlCompositor, _: wl_compositor::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
-impl Dispatch<WlShm, ()> for AppState {
+impl Dispatch<WlShm, ()> for LauncherState {
     fn event(_: &mut Self, _: &WlShm, _: wl_shm::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
-impl Dispatch<WlShmPool, ()> for AppState {
+impl Dispatch<WlShmPool, ()> for LauncherState {
     fn event(_: &mut Self, _: &WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
-impl Dispatch<WlBuffer, ()> for AppState {
+impl Dispatch<WlBuffer, ()> for LauncherState {
     fn event(_: &mut Self, _: &WlBuffer, _: wl_buffer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
-impl Dispatch<WlSurface, ()> for AppState {
+impl Dispatch<WlSurface, ()> for LauncherState {
     fn event(_: &mut Self, _: &WlSurface, _: wl_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
-impl Dispatch<WlKeyboard, ()> for AppState {
+impl Dispatch<WlKeyboard, ()> for LauncherState {
     fn event(state: &mut Self, _: &WlKeyboard, event: KeyEvent, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
             KeyEvent::Keymap { format, fd, size } => state.key_data.on_keymap(format, fd, size),
@@ -97,7 +97,7 @@ impl Dispatch<WlKeyboard, ()> for AppState {
     }
 }
 
-impl Dispatch<WlSeat, ()> for AppState {
+impl Dispatch<WlSeat, ()> for LauncherState {
     fn event(_: &mut Self, seat: &WlSeat, event: SeatEvent, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
         if let SeatEvent::Capabilities { capabilities } = event {
             if let WEnum::Value(capabilities) = capabilities {
@@ -110,7 +110,7 @@ impl Dispatch<WlSeat, ()> for AppState {
     }
 }
 
-impl Dispatch<ZwlrLayerShellV1, ()> for AppState {
+impl Dispatch<ZwlrLayerShellV1, ()> for LauncherState {
     fn event(
         _: &mut Self,
         _: &ZwlrLayerShellV1,
@@ -122,7 +122,7 @@ impl Dispatch<ZwlrLayerShellV1, ()> for AppState {
     }
 }
 
-impl Dispatch<ZwlrLayerSurfaceV1, ()> for AppState {
+impl Dispatch<ZwlrLayerSurfaceV1, ()> for LauncherState {
     fn event(
         state: &mut Self,
         layer_surface: &ZwlrLayerSurfaceV1,
@@ -145,7 +145,7 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for AppState {
     }
 }
 
-impl Dispatch<XdgWmBase, ()> for AppState {
+impl Dispatch<XdgWmBase, ()> for LauncherState {
     fn event(
         _: &mut Self,
         wm_base: &XdgWmBase,
@@ -161,7 +161,7 @@ impl Dispatch<XdgWmBase, ()> for AppState {
     }
 }
 
-impl Dispatch<XdgSurface, ()> for AppState {
+impl Dispatch<XdgSurface, ()> for LauncherState {
     fn event(
         state: &mut Self,
         xdg_surface: &XdgSurface,
@@ -178,7 +178,7 @@ impl Dispatch<XdgSurface, ()> for AppState {
     }
 }
 
-impl Dispatch<XdgToplevel, ()> for AppState {
+impl Dispatch<XdgToplevel, ()> for LauncherState {
     fn event(_: &mut Self, _: &XdgToplevel, event: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         // Size suggestions in `Configure` are ignored for now; we keep our fixed size.
         if let xdg_toplevel::Event::Close = event {

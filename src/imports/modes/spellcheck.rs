@@ -1,7 +1,7 @@
 use crate::imports;
 use imports::config as cfg;
 use imports::launch::{copy_to_clipboard, show_notification};
-use imports::modes::{EnterAction, Mode, Nav, QueryResult};
+use imports::modes::{EnterAction, Mode, NavigateCommand};
 use imports::renderer::Renderer;
 use imports::spellcheck::{SpellList, spell_query_word};
 
@@ -17,19 +17,18 @@ impl SpellcheckMode {
 }
 
 impl Mode for SpellcheckMode {
-    fn on_query_changed(&mut self, query_str: &str) -> QueryResult {
+    fn on_query_changed(&mut self, query_str: &str) {
         self.spell_list = spell_query_word(query_str).map(SpellList::for_word);
-        QueryResult::Handled
     }
 
-    fn navigate(&mut self, nav: Nav) -> bool {
+    fn navigate(&mut self, nav: NavigateCommand) -> bool {
         let Some(spell_list) = &mut self.spell_list else {
             return false;
         };
         match nav {
-            Nav::Rows(delta) => spell_list.move_selection(delta, cfg::NUM_ROWS),
-            Nav::ToStart => spell_list.move_selection_to_start(cfg::NUM_ROWS),
-            Nav::ToEnd => spell_list.move_selection_to_end(cfg::NUM_ROWS),
+            NavigateCommand::Rows(delta) => spell_list.move_selection(delta, cfg::NUM_ROWS),
+            NavigateCommand::ToStart => spell_list.move_selection_to_start(cfg::NUM_ROWS),
+            NavigateCommand::ToEnd => spell_list.move_selection_to_end(cfg::NUM_ROWS),
         }
     }
 

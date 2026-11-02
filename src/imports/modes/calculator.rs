@@ -1,76 +1,72 @@
 use crate::imports;
-use imports::calculator::{CalcDisplay, CalcHistory, CalcLayout};
+use imports::calculator::{CalcHistory, CalcLayout, CalcPreviewState};
 use imports::config as cfg;
 use imports::layout::{Layout, Rect};
-use imports::modes::{ActiveMode, EnterAction, Mode, Nav, QueryResult};
+use imports::modes::{EnterAction, Mode, NavigateCommand};
 use imports::renderer::Renderer;
 
 /// Storage for calculator mode display
 pub struct CalculatorMode {
-    history: CalcHistory, // Kept for the whole run, since it outlives any one expression
-    display: CalcDisplay, // What the preview row shows for the current expression
-    calc_layout: CalcLayout,
+    history: CalcHistory,
+    preview_state: CalcPreviewState,
+    layout: CalcLayout,
 }
 
 impl CalculatorMode {
     pub fn new(layout: &Layout) -> Self {
         Self {
             history: CalcHistory::new(),
-            display: CalcDisplay::for_expression(""),
-            calc_layout: CalcLayout::new(layout),
+            preview_state: CalcPreviewState::for_expression(""),
+            layout: CalcLayout::new(layout),
         }
     }
 }
 
 impl Mode for CalculatorMode {
-    fn on_query_changed(&mut self, query_str: &str) -> QueryResult {
+    fn on_query_changed(&mut self, query_str: &str) {
         // Typing (or any other change to the query) hands selection back to the input row
         self.history.reset_selection();
-        self.display = CalcDisplay::for_expression(query_str.trim());
-        QueryResult::Handled
+        self.preview_state = CalcPreviewState::for_expression(query_str.trim());
     }
 
-    fn navigate(&mut self, nav: Nav) -> bool {
+    fn navigate(&mut self, nav: NavigateCommand) -> bool {
         match nav {
-            Nav::Rows(delta) => self.history.move_selection(delta, cfg::CALC_HISTORY_ROWS),
-            Nav::ToStart => self.history.move_selection_to_start(cfg::CALC_HISTORY_ROWS),
-            Nav::ToEnd => self.history.move_selection_to_end(cfg::CALC_HISTORY_ROWS),
+            NavigateCommand::Rows(delta) => self.history.move_selection(delta, cfg::CALC_HISTORY_ROWS),
+            NavigateCommand::ToStart => self.history.move_selection_to_start(cfg::CALC_HISTORY_ROWS),
+            NavigateCommand::ToEnd => self.history.move_selection_to_end(cfg::CALC_HISTORY_ROWS),
         }
     }
 
     /// A selected history row is recalled; otherwise the live expression is saved.
     /// Either way the result replaces the input. Incomplete expressions do nothing.
-    /// Note: this also enters calc mode (which matters for the app list's calculator fallback)
     fn on_enter(&mut self, query_str: &str) -> EnterAction {
         let result_str = match self.history.get_selected_result() {
             Some(history_result_str) => Some(history_result_str.to_string()),
             None => self.history.commit(query_str.trim()),
         };
         match result_str {
-            Some(text_str) => EnterAction::SetInput { text_str, active_mode: ActiveMode::Calculator },
+            Some(text_str) => EnterAction::UpdateInput { text_str },
             None => EnterAction::Stay,
         }
     }
 
     fn draw(&mut self, renderer: &mut Renderer) {
         // Draw calculator result preview
-        let band_rect = self.calc_layout.preview_band;
+        let band_rect = self.layout.preview_band;
         renderer.display_buffer.fill_rect(
             band_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, 0),
             cfg::CALC_PREVIEW_BG_COLOR_BGRA,
         );
         let content_rect = band_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
-        let txt_color = self.display.is_invalid().then_some(cfg::DIM_TXT_COLOR_BGR);
+        let txt_color = self.preview_state.is_invalid().then_some(cfg::DIM_TXT_COLOR_BGR);
         renderer.list_text.draw_text_center(
             &mut renderer.display_buffer,
-            self.display.get_preview_text(),
+            self.preview_state.get_preview_text(),
             content_rect,
             txt_color,
         );
 
-        // Calculator history: past results below the preview. Each row has its expression on
-        // the left, its result on the right and a '=' a little right of center, with a line
-        // along the top (drawn after the highlight so it shows on the selected row too).
+        // Draw history entries
         for (row, (expr_str, result_str, is_selected)) in
             self.history.get_visible_rows(cfg::CALC_HISTORY_ROWS).enumerate()
         {
@@ -103,7 +99,7 @@ impl Mode for CalculatorMode {
             }
 
             let equals_rect = Rect {
-                x: self.calc_layout.equals_x - cfg::CALC_EQUALS_W / 2,
+                x: self.layout.equals_x - cfg::CALC_EQUALS_W / 2,
                 w: cfg::CALC_EQUALS_W,
                 ..content_rect
             };

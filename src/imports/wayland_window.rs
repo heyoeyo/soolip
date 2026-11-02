@@ -19,8 +19,8 @@ use wl_compositor::WlCompositor;
 use wl_shm::WlShm;
 use wl_surface::WlSurface;
 
-use crate::imports::app_state::AppState;
 use crate::imports::config as cfg;
+use crate::imports::launcher_state::LauncherState;
 
 /// The protocol objects that give the surface its role. Held so they live as long as the app.
 #[allow(unused)]
@@ -39,7 +39,7 @@ enum ShellRole {
 pub struct WaylandWindow {
     surface: WlSurface,
     buffer: WlBuffer,
-    qh: QueueHandle<AppState>,
+    qh: QueueHandle<LauncherState>,
     size: (i32, i32),
     _shell: ShellRole,
     /// Set once the first `configure` is acked; before that, attaching a buffer is a protocol error.
@@ -51,7 +51,7 @@ pub struct WaylandWindow {
 impl WaylandWindow {
     /// Creates the surface, gives it its role (`cfg::WINDOWED` picks which) and
     /// allocates its buffer. Also returns the buffer's pixel memory to draw into.
-    pub fn new(global_list: &GlobalList, size: (i32, i32), qh: &QueueHandle<AppState>) -> (Self, MmapMut) {
+    pub fn new(global_list: &GlobalList, size: (i32, i32), qh: &QueueHandle<LauncherState>) -> (Self, MmapMut) {
         let compositor: WlCompositor = global_list
             .bind(qh, 4..=WlCompositor::interface().version, ())
             .expect("Error getting compositor");
@@ -112,7 +112,7 @@ fn create_shell_role(
     global_list: &GlobalList,
     surface: &WlSurface,
     size: (i32, i32),
-    qh: &QueueHandle<AppState>,
+    qh: &QueueHandle<LauncherState>,
 ) -> ShellRole {
     let (width, height) = size;
     if cfg::WINDOWED {
@@ -147,7 +147,7 @@ fn create_shell_role(
 
 /// Allocates a single shm-backed buffer for the lifetime of the app, mmap'd for
 /// direct pixel writes so redrawing doesn't require recreating the buffer each time.
-fn create_buffer(buffer_wh: (i32, i32), shm: &WlShm, qh: &QueueHandle<AppState>) -> (WlBuffer, MmapMut) {
+fn create_buffer(buffer_wh: (i32, i32), shm: &WlShm, qh: &QueueHandle<LauncherState>) -> (WlBuffer, MmapMut) {
     let (buf_w, buf_h) = buffer_wh;
     let stride = buf_w * 4;
     let size = stride * buf_h;

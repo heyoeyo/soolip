@@ -9,8 +9,8 @@ use wayland_client::protocol::wl_keyboard::KeymapFormat;
 use xkbcommon::xkb;
 
 use crate::imports;
-use imports::app_state::AppState;
 use imports::config as cfg;
+use imports::launcher_state::LauncherState;
 
 /// Key repeat settings plus the currently repeating key (if any). Note that there is no
 /// repeat event from the compositor -> We manually repeat until we see that the key is released
@@ -18,11 +18,11 @@ struct KeyRepeater {
     delay: Duration,
     interval: Option<Duration>,
     active: Option<(u32, RegistrationToken)>,
-    loop_handle: LoopHandle<'static, AppState>,
+    loop_handle: LoopHandle<'static, LauncherState>,
     action_sender: Sender<KeyAction>,
 }
 impl KeyRepeater {
-    fn new(loop_handle: LoopHandle<'static, AppState>, action_sender: Sender<KeyAction>) -> Self {
+    fn new(loop_handle: LoopHandle<'static, LauncherState>, action_sender: Sender<KeyAction>) -> Self {
         return KeyRepeater {
             delay: cfg::DEFAULT_REPEAT_DELAY,
             interval: Some(cfg::DEFAULT_REPEAT_INTERVAL),
@@ -80,7 +80,7 @@ pub struct KeyData {
     action_sender: Sender<KeyAction>,
 }
 impl KeyData {
-    pub fn new(loop_handle: LoopHandle<'static, AppState>, action_sender: Sender<KeyAction>) -> Self {
+    pub fn new(loop_handle: LoopHandle<'static, LauncherState>, action_sender: Sender<KeyAction>) -> Self {
         return KeyData {
             xkb_context: xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
             xkb_state: None,
@@ -133,7 +133,7 @@ impl KeyData {
 
         // Decide which action to take based on key (can be text input or control command).
         // Presses and repeats both go through the action channel, which the
-        // event loop drains into `AppState::apply_action`
+        // event loop drains into `LauncherState::apply_action`
         let Some(action) = action_from_keypress(sym, &utf8, is_ctrl_held) else {
             return;
         };

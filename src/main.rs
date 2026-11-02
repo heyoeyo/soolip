@@ -10,8 +10,8 @@ use std::os::unix::net::UnixListener;
 
 // Custom library imports
 mod imports;
-use imports::app_state::AppState;
 use imports::keyboard::{KeyAction, KeyData};
+use imports::launcher_state::LauncherState;
 use imports::layout::Layout;
 use imports::wayland_window::WaylandWindow;
 
@@ -25,7 +25,7 @@ fn main() {
     let conn = Connection::connect_to_env().expect("Failed to connect to Wayland server");
     println!("Connected to Wayland server!");
 
-    let (global_list, evt_queue) = registry_queue_init::<AppState>(&conn).expect("Error getting globals");
+    let (global_list, evt_queue) = registry_queue_init::<LauncherState>(&conn).expect("Error getting globals");
     let qh = evt_queue.handle();
 
     let _seat: WlSeat = global_list
@@ -35,10 +35,10 @@ fn main() {
     let layout = Layout::new();
     let (window, pixels) = WaylandWindow::new(&global_list, layout.size, &qh);
 
-    let mut event_loop: EventLoop<'static, AppState> = EventLoop::try_new().expect("Failed to create event loop");
+    let mut event_loop: EventLoop<'static, LauncherState> = EventLoop::try_new().expect("Failed to create event loop");
     let loop_handle = event_loop.handle();
 
-    // Key presses and key repeats send actions here; the loop hands them to AppState
+    // Key presses and key repeats send actions here; the loop hands them to LauncherState
     let (action_sender, action_channel) = channel::channel::<KeyAction>();
     loop_handle
         .insert_source(action_channel, |event, _, state| {
@@ -48,7 +48,7 @@ fn main() {
         })
         .expect("Failed to insert action channel into event loop");
 
-    let mut state = AppState::new(window, pixels, KeyData::new(loop_handle.clone(), action_sender), layout);
+    let mut state = LauncherState::new(window, pixels, KeyData::new(loop_handle.clone(), action_sender), layout);
 
     // The first frame is drawn from the shell surface's `configure` handler.
     WaylandSource::new(conn, evt_queue)
