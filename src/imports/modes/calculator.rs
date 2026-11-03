@@ -1,9 +1,26 @@
 use crate::imports;
-use imports::calculator::{CalcHistory, CalcLayout, CalcPreviewState};
+use imports::calculator::{CalcHistory, CalcPreviewState};
 use imports::config as cfg;
 use imports::layout::{Layout, Rect};
-use imports::modes::{EnterAction, Mode, NavigateCommand};
+use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
+
+/// Where the calculator's own parts go within the list area of the shared `Layout`.
+/// Built once, so drawing doesn't repeat this arithmetic on every frame.
+struct CalcLayout {
+    pub preview_band: Rect, // The pinned result preview, at the top of the list (without the gap below it)
+    pub equals_x: i32,      // Screen x the history rows' '=' is centered on
+}
+
+impl CalcLayout {
+    pub fn new(layout: &Layout) -> Self {
+        let preview_slot = layout.list_rows(0, cfg::CALC_PREVIEW_ROWS);
+        Self {
+            preview_band: Rect { h: preview_slot.h - cfg::CALC_PREVIEW_GAP_Y, ..preview_slot },
+            equals_x: layout.rows_area.x + (layout.rows_area.w as f32 * cfg::CALC_EQUALS_X_NORM).round() as i32,
+        }
+    }
+}
 
 /// Storage for calculator mode display
 pub struct CalculatorMode {
@@ -29,11 +46,11 @@ impl Mode for CalculatorMode {
         self.preview_state = CalcPreviewState::for_expression(query_str.trim());
     }
 
-    fn navigate(&mut self, nav: NavigateCommand) -> bool {
-        match nav {
-            NavigateCommand::Rows(delta) => self.history.move_selection(delta, cfg::CALC_HISTORY_ROWS),
-            NavigateCommand::ToStart => self.history.move_selection_to_start(cfg::CALC_HISTORY_ROWS),
-            NavigateCommand::ToEnd => self.history.move_selection_to_end(cfg::CALC_HISTORY_ROWS),
+    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
+        match request {
+            SelectionChangeRequest::JumpRows(delta) => self.history.move_selection(delta, cfg::CALC_HISTORY_ROWS),
+            SelectionChangeRequest::ToStart => self.history.move_selection_to_start(cfg::CALC_HISTORY_ROWS),
+            SelectionChangeRequest::ToEnd => self.history.move_selection_to_end(cfg::CALC_HISTORY_ROWS),
         }
     }
 

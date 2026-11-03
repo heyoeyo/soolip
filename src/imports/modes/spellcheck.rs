@@ -1,7 +1,7 @@
 use crate::imports;
 use imports::config as cfg;
 use imports::launch::{copy_to_clipboard, show_notification};
-use imports::modes::{EnterAction, Mode, NavigateCommand};
+use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
 use imports::spellcheck::{SpellcheckResults, spell_query_word};
 
@@ -21,14 +21,14 @@ impl Mode for SpellcheckMode {
         self.results = spell_query_word(query_str).map(SpellcheckResults::for_word);
     }
 
-    fn navigate(&mut self, nav: NavigateCommand) -> bool {
+    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
         let Some(results) = &mut self.results else {
             return false;
         };
-        match nav {
-            NavigateCommand::Rows(delta) => results.move_selection(delta, cfg::NUM_ROWS),
-            NavigateCommand::ToStart => results.move_selection_to_start(cfg::NUM_ROWS),
-            NavigateCommand::ToEnd => results.move_selection_to_end(cfg::NUM_ROWS),
+        match request {
+            SelectionChangeRequest::JumpRows(delta) => results.move_selection(delta, cfg::NUM_ROWS),
+            SelectionChangeRequest::ToStart => results.move_selection_to_start(cfg::NUM_ROWS),
+            SelectionChangeRequest::ToEnd => results.move_selection_to_end(cfg::NUM_ROWS),
         }
     }
 

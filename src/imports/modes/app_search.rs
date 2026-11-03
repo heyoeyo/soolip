@@ -3,7 +3,7 @@ use imports::app_listing::{AppList, print_desktop_entry_info};
 use imports::config as cfg;
 use imports::icons::IconData;
 use imports::launch::{launch, show_notification};
-use imports::modes::{EnterAction, Mode, NavigateCommand};
+use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
 
 /// The default mode: the list of installed apps, filtered by the query, where Enter launches the selected one.
@@ -54,11 +54,11 @@ impl Mode for AppSearchMode {
         self.apps_list.order_by_query(query_str);
     }
 
-    fn navigate(&mut self, nav: NavigateCommand) -> bool {
-        match nav {
-            NavigateCommand::Rows(delta) => self.apps_list.move_selection(delta, cfg::NUM_ROWS),
-            NavigateCommand::ToStart => self.apps_list.move_selection_to_start(cfg::NUM_ROWS),
-            NavigateCommand::ToEnd => self.apps_list.move_selection_to_end(cfg::NUM_ROWS),
+    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
+        match request {
+            SelectionChangeRequest::JumpRows(delta) => self.apps_list.move_selection(delta, cfg::NUM_ROWS),
+            SelectionChangeRequest::ToStart => self.apps_list.move_selection_to_start(cfg::NUM_ROWS),
+            SelectionChangeRequest::ToEnd => self.apps_list.move_selection_to_end(cfg::NUM_ROWS),
         }
     }
 

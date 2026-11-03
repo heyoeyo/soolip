@@ -3,7 +3,6 @@ use std::str::Chars;
 
 use crate::imports;
 use imports::config as cfg;
-use imports::layout::{Layout, Rect};
 use imports::list_selection::ListSelection;
 
 const CALC_HINT_TEXT: &str = "...";
@@ -369,23 +368,6 @@ fn apply_function(name_str: &str, arg_value: f64) -> Result<f64, CalcError> {
         "ceil" => Ok(arg_value.ceil()),
         "round" => Ok(arg_value.round()),
         _ => Err(CalcError::UnknownFunction(name_str.to_string())),
-    }
-}
-
-/// Where the calculator's own parts go within the list area of the shared `Layout`.
-/// Built once, so drawing doesn't repeat this arithmetic on every frame.
-pub struct CalcLayout {
-    pub preview_band: Rect, // The pinned result preview, at the top of the list (without the gap below it)
-    pub equals_x: i32,      // Screen x the history rows' '=' is centered on
-}
-
-impl CalcLayout {
-    pub fn new(layout: &Layout) -> Self {
-        let preview_slot = layout.list_rows(0, cfg::CALC_PREVIEW_ROWS);
-        Self {
-            preview_band: Rect { h: preview_slot.h - cfg::CALC_PREVIEW_GAP_Y, ..preview_slot },
-            equals_x: layout.rows_area.x + (layout.rows_area.w as f32 * cfg::CALC_EQUALS_X_NORM).round() as i32,
-        }
     }
 }
 

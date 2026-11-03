@@ -28,9 +28,9 @@ impl ActiveMode {
     }
 }
 
-/// A way of moving the selection through a mode's list
-pub enum NavigateCommand {
-    Rows(isize), // Negative is up. Single steps wrap around, bigger jumps stop at the ends
+/// A way to indicate a selection change to the current active mode
+pub enum SelectionChangeRequest {
+    JumpRows(isize),
     ToStart,
     ToEnd,
 }
@@ -49,13 +49,13 @@ pub trait Mode {
     /// The input text changed, or this mode was just switched to
     fn on_query_changed(&mut self, query_str: &str);
 
-    /// Moves the selection. Returns true if anything changed (so a redraw is needed)
-    fn navigate(&mut self, nav: NavigateCommand) -> bool;
-
     /// Enter was pressed. By default nothing happens
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
         EnterAction::Stay
     }
+
+    /// Adjust selection of current mode. Returns true if anything changed (so a redraw is needed)
+    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool;
 
     /// Draws the list area (and any footer text) over the shared background
     fn draw(&mut self, renderer: &mut Renderer);

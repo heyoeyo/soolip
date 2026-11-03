@@ -4,7 +4,7 @@ use std::time::Instant;
 use crate::imports;
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
-use imports::modes::{ActiveMode, EnterAction, ModeData, NavigateCommand};
+use imports::modes::{ActiveMode, EnterAction, ModeData, SelectionChangeRequest};
 use imports::renderer::Renderer;
 use imports::user_input::UserTextInput;
 use imports::wayland_window::WaylandWindow;
@@ -95,10 +95,18 @@ impl LauncherState {
                 }
             },
             KeyAction::ScrollRows(delta) => {
-                redraw = self.mode_data.get_mut().navigate(NavigateCommand::Rows(*delta));
+                redraw = self
+                    .mode_data
+                    .get_mut()
+                    .change_selection(SelectionChangeRequest::JumpRows(*delta));
             }
-            KeyAction::ScrollToStart => redraw = self.mode_data.get_mut().navigate(NavigateCommand::ToStart),
-            KeyAction::ScrollToEnd => redraw = self.mode_data.get_mut().navigate(NavigateCommand::ToEnd),
+            KeyAction::ScrollToStart => {
+                redraw = self
+                    .mode_data
+                    .get_mut()
+                    .change_selection(SelectionChangeRequest::ToStart)
+            }
+            KeyAction::ScrollToEnd => redraw = self.mode_data.get_mut().change_selection(SelectionChangeRequest::ToEnd),
             KeyAction::InsertText(text) => {
                 if let Some(new_active_mode) = ActiveMode::from_trigger(text) {
                     if self.mode_data.set_mode(new_active_mode) {
