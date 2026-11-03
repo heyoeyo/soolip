@@ -1,13 +1,16 @@
+mod app_list;
+mod launch;
+
 use crate::imports;
-use imports::app_listing::{AppList, print_desktop_entry_info};
+use app_list::{AppList, print_desktop_entry_info};
 use imports::config as cfg;
 use imports::icons::IconData;
-use imports::launch::{launch, show_notification};
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
+use imports::system_access::show_notification;
+use launch::launch;
 
 /// The default mode: the list of installed apps, filtered by the query, where Enter launches the selected one.
-/// If no app matches a query that has a number in it, the calculator is shown instead (see `QueryResult`).
 pub struct AppSearchMode {
     apps_list: AppList, // Re-filtered whenever the query changes
     icons: IconData,    // Per-app icons, loaded as apps are first shown

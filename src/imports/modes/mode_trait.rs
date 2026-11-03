@@ -1,0 +1,35 @@
+use crate::imports;
+use imports::renderer::Renderer;
+
+/// A way to indicate a selection change to the current active mode
+pub enum SelectionChangeRequest {
+    JumpRows(isize),
+    ToStart,
+    ToEnd,
+}
+
+/// What should happen after a mode handled an Enter key press
+pub enum EnterAction {
+    Stay,
+    Exit,
+    UpdateInput { text_str: String },
+}
+
+/// Everything that is specific to one mode of the launcher (app list, spell-check, etc): the mode's
+/// own data, how it reacts to keys and how its list area is drawn. `AppState` owns the shared parts
+/// (window, input text, shared background) and forwards to the active mode.
+pub trait Mode {
+    /// The input text changed, or this mode was just switched to
+    fn on_query_changed(&mut self, query_str: &str);
+
+    /// Enter was pressed. By default nothing happens
+    fn on_enter(&mut self, _query_str: &str) -> EnterAction {
+        EnterAction::Stay
+    }
+
+    /// Adjust selection of current mode. Returns true if anything changed (so a redraw is needed)
+    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool;
+
+    /// Draws the list area (and any footer text) over the shared background
+    fn draw(&mut self, renderer: &mut Renderer);
+}

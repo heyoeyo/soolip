@@ -1,9 +1,14 @@
+mod history;
+mod parser;
+mod preview;
+
 use crate::imports;
-use imports::calculator::{CalcHistory, CalcPreviewState};
+use history::CalcHistory;
 use imports::config as cfg;
 use imports::layout::{Layout, Rect};
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
+use preview::CalcPreviewState;
 
 /// Where the calculator's own parts go within the list area of the shared `Layout`.
 /// Built once, so drawing doesn't repeat this arithmetic on every frame.
