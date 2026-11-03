@@ -82,10 +82,7 @@ impl Mode for AppSearchMode {
             // Content is padded from the row itself, independent of the highlight's inset.
             let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
             if is_selected {
-                renderer.display_buffer.fill_rect(
-                    row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y),
-                    cfg::LIST_SELECTED_BG_COLOR_BGRA,
-                );
+                renderer.draw_selected_region(row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y));
             }
 
             // Icons load on first sight (visible rows only) and are cached.

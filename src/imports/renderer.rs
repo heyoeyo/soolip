@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::config as cfg;
-use imports::layout::Layout;
+use imports::layout::{Layout, Rect};
 use imports::pixel_buffer::PixelBuffer;
 use imports::text_rendering::TextBoxDrawer;
 use imports::user_input::UserTextInput;
@@ -81,6 +81,11 @@ impl Renderer {
             cfg::BORDER_UNFOCUSED_COLOR_BGRA
         };
         self.display_buffer.draw_border(cfg::BORDER_WIDTH, border_color);
+    }
+
+    /// Helper used to draw the highlight that indicates a selected row
+    pub fn draw_selected_region(&mut self, region: Rect) {
+        self.display_buffer.fill_rect(region, cfg::LIST_SELECTED_BG_COLOR_BGRA);
     }
 
     /// Draws how long the frame took (since `redraw_start`) at the right of the footer, if enabled in the config.

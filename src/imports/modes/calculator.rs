@@ -83,19 +83,10 @@ impl Mode for CalculatorMode {
                 .display_buffer
                 .fill_rect(line_rect, cfg::CALC_ROW_LINE_COLOR_BGRA);
 
-            // Draw highlight if history entry is selected. It reaches up by one line's height
-            // so it also covers the line along the bottom of the row above.
+            // Draw highlight if history entry is selected (drawn to cover divider lines)
             let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
             if is_selected {
-                let highlight_rect = row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y);
-                renderer.display_buffer.fill_rect(
-                    Rect {
-                        y: highlight_rect.y - cfg::CALC_ROW_LINE_HEIGHT,
-                        h: highlight_rect.h + cfg::CALC_ROW_LINE_HEIGHT,
-                        ..highlight_rect
-                    },
-                    cfg::LIST_SELECTED_BG_COLOR_BGRA,
-                );
+                renderer.draw_selected_region(row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, -cfg::CALC_ROW_LINE_HEIGHT));
             }
 
             let equals_rect = Rect {

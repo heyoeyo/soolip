@@ -59,10 +59,7 @@ impl Mode for SpellcheckMode {
             let row_rect = renderer.layout.list_row(row);
             let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
             if is_selected {
-                renderer.display_buffer.fill_rect(
-                    row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y),
-                    cfg::LIST_SELECTED_BG_COLOR_BGRA,
-                );
+                renderer.draw_selected_region(row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y));
             }
             renderer
                 .list_text
