@@ -3,6 +3,7 @@ use imports::config as cfg;
 use imports::modes::Mode;
 use imports::modes::app_search::AppSearchMode;
 use imports::modes::calculator::CalculatorMode;
+use imports::modes::clipboard::ClipboardMode;
 use imports::modes::spellcheck::SpellcheckMode;
 use imports::renderer::Renderer;
 
@@ -12,10 +13,19 @@ pub enum ActiveMode {
     AppSearch,
     Spellcheck,
     Calculator,
+    Clipboard,
 }
 
 impl ActiveMode {
-    const ALL: [ActiveMode; 3] = [ActiveMode::AppSearch, ActiveMode::Spellcheck, ActiveMode::Calculator];
+    fn into_iter() -> impl Iterator<Item = Self> {
+        [
+            ActiveMode::AppSearch,
+            ActiveMode::Spellcheck,
+            ActiveMode::Calculator,
+            ActiveMode::Clipboard,
+        ]
+        .into_iter()
+    }
 
     /// The single character typed to switch to this mode, which is also shown next to the input
     pub fn get_glyph(self) -> &'static str {
@@ -23,6 +33,7 @@ impl ActiveMode {
             ActiveMode::AppSearch => "@",
             ActiveMode::Spellcheck => "?",
             ActiveMode::Calculator => "=",
+            ActiveMode::Clipboard => "!",
         }
     }
 
@@ -32,11 +43,12 @@ impl ActiveMode {
             ActiveMode::AppSearch => cfg::PLACEHOLDER_APPS_TEXT,
             ActiveMode::Spellcheck => cfg::PLACEHOLDER_SPELL_TEXT,
             ActiveMode::Calculator => cfg::PLACEHOLDER_CALC_TEXT,
+            ActiveMode::Clipboard => cfg::PLACEHOLDER_CLIP_TEXT,
         }
     }
 
     pub fn from_trigger(text: &str) -> Option<ActiveMode> {
-        Self::ALL.into_iter().find(|mode| mode.get_glyph() == text)
+        Self::into_iter().find(|mode| mode.get_glyph() == text)
     }
 }
 
@@ -48,6 +60,7 @@ pub struct ModeData {
     pub appsearch: AppSearchMode,
     pub spellcheck: SpellcheckMode,
     pub calculator: CalculatorMode,
+    pub clipboard: ClipboardMode,
     active_mode: ActiveMode,
 }
 
@@ -57,6 +70,7 @@ impl ModeData {
             appsearch: AppSearchMode::new(renderer),
             spellcheck: SpellcheckMode::new(),
             calculator: CalculatorMode::new(&renderer.layout),
+            clipboard: ClipboardMode::new(),
             active_mode: ActiveMode::AppSearch,
         }
     }
@@ -82,6 +96,7 @@ impl ModeData {
             ActiveMode::AppSearch => &mut self.appsearch,
             ActiveMode::Spellcheck => &mut self.spellcheck,
             ActiveMode::Calculator => &mut self.calculator,
+            ActiveMode::Clipboard => &mut self.clipboard,
         }
     }
 }
