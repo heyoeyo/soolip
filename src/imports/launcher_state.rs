@@ -4,6 +4,7 @@ use std::time::Instant;
 use crate::imports;
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
+use imports::modes::clipboard::ClipboardListener;
 use imports::modes::{ActiveMode, EnterAction, ModeData, SelectionChangeRequest};
 use imports::renderer::Renderer;
 use imports::user_input::UserTextInput;
@@ -12,6 +13,7 @@ use imports::wayland_window::WaylandWindow;
 pub struct LauncherState {
     window: WaylandWindow,
     pub(crate) key_data: KeyData,
+    pub(crate) clipboard_listener: Option<ClipboardListener>, // None if the compositor lacks ext-data-control
     user_input: UserTextInput,
     mode_data: ModeData,
     renderer: Renderer,
@@ -20,13 +22,20 @@ pub struct LauncherState {
 }
 
 impl LauncherState {
-    pub fn new(window: WaylandWindow, pixels: MmapMut, key_data: KeyData, layout: Layout) -> Self {
+    pub fn new(
+        window: WaylandWindow,
+        pixels: MmapMut,
+        key_data: KeyData,
+        clipboard_listener: Option<ClipboardListener>,
+        layout: Layout,
+    ) -> Self {
         let mut renderer = Renderer::new(pixels, layout);
         let mode_data = ModeData::new(&mut renderer);
 
         Self {
             window,
             key_data,
+            clipboard_listener,
             user_input: UserTextInput::new(),
             mode_data,
             renderer,

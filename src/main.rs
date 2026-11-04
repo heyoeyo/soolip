@@ -13,6 +13,7 @@ mod imports;
 use imports::keyboard::{KeyAction, KeyData};
 use imports::launcher_state::LauncherState;
 use imports::layout::Layout;
+use imports::modes::clipboard::ClipboardListener;
 use imports::wayland_window::WaylandWindow;
 
 fn main() {
@@ -28,7 +29,7 @@ fn main() {
     let (global_list, evt_queue) = registry_queue_init::<LauncherState>(&conn).expect("Error getting globals");
     let qh = evt_queue.handle();
 
-    let _seat: WlSeat = global_list
+    let seat: WlSeat = global_list
         .bind(&qh, 1..=WlSeat::interface().version, ())
         .expect("Error getting seat");
 
@@ -48,7 +49,9 @@ fn main() {
         })
         .expect("Failed to insert action channel into event loop");
 
-    let mut state = LauncherState::new(window, pixels, KeyData::new(loop_handle.clone(), action_sender), layout);
+    let clipboard_listener = ClipboardListener::new(&global_list, &seat, &qh);
+    let key_data = KeyData::new(loop_handle.clone(), action_sender);
+    let mut state = LauncherState::new(window, pixels, key_data, clipboard_listener, layout);
 
     // The first frame is drawn from the shell surface's `configure` handler.
     WaylandSource::new(conn, evt_queue)
