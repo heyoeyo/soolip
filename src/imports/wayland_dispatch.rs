@@ -177,7 +177,7 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for LauncherState {
         };
         match event {
             DeviceEvent::DataOffer { .. } => listener.on_changed_copy_source(),
-            DeviceEvent::Selection { id } => listener.on_copy_event(id, conn),
+            DeviceEvent::Selection { id } => state.on_new_clipboard_entry(id, conn),
             DeviceEvent::PrimarySelection { id } => listener.on_middle_click_paste_event(id),
             DeviceEvent::Finished => println!("Clipboard data device is no longer valid"),
             _ => {}

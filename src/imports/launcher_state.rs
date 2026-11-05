@@ -1,5 +1,7 @@
 use memmap2::MmapMut;
 use std::time::Instant;
+use wayland_client::Connection;
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1;
 
 use crate::imports;
 use imports::keyboard::{KeyAction, KeyData};
@@ -57,6 +59,23 @@ impl LauncherState {
         self.window.on_frame_done();
         if self.needs_redraw {
             self.redraw();
+        }
+    }
+
+    /// Called when a system clipboard copy occurs. Records the copied text and redraws if need
+    pub fn on_new_clipboard_entry(&mut self, offer: Option<ExtDataControlOfferV1>, conn: &Connection) {
+        let Some(listener) = self.clipboard_listener.as_mut() else {
+            return;
+        };
+        // Note: The copied text borrows from the listener, so only the fields it needs are used until it's added
+        let Some(copied_text) = listener.record_newest_clipboard_data(offer, conn) else {
+            return;
+        };
+        self.mode_data
+            .clipboard
+            .add_entry(copied_text, self.user_input.as_str());
+        if self.mode_data.get_active_mode() == ActiveMode::Clipboard {
+            self.request_redraw();
         }
     }
 

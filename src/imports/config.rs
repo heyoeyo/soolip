@@ -50,6 +50,7 @@ pub const PLACEHOLDER_SPELL_TEXT: &str = "Spellcheck";
 pub const PLACEHOLDER_CALC_TEXT: &str = "Calculator";
 pub const PLACEHOLDER_CLIP_TEXT: &str = "Clipboard";
 pub const CLIPBOARD_KIND_W: i32 = 32;
+pub const CLIPBOARD_MAX_ENTRIES: usize = 50; // Oldest clipboard history entries are dropped past this
 pub const MODE_SLOT_W: i32 = 32; // Space reserved left of the input text for the mode glyph
 pub const MODE_GLYPH_COLOR_BGR: [u8; 3] = [0x99, 0x99, 0x99]; // Same as DIM for now; tweak to taste
 pub const CARET_COLOR_BGRA: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
