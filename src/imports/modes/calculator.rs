@@ -3,6 +3,7 @@ mod parser;
 mod preview;
 
 use crate::imports;
+use crate::imports::system_access::copy_to_clipboard;
 use history::CalcHistory;
 use imports::config as cfg;
 use imports::layout::{Layout, Rect};
@@ -67,7 +68,10 @@ impl Mode for CalculatorMode {
             None => self.history.commit(query_str.trim()),
         };
         match result_str {
-            Some(text_str) => EnterAction::UpdateInput { text_str },
+            Some(text_str) => {
+                let _ = copy_to_clipboard(&text_str);
+                EnterAction::UpdateInput { text_str }
+            }
             None => EnterAction::Stay,
         }
     }
