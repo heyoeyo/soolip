@@ -12,29 +12,29 @@ use launch::launch;
 
 /// The default mode: the list of installed apps, filtered by the query, where Enter launches the selected one.
 pub struct AppSearchMode {
-    apps_list: AppList, // Re-filtered whenever the query changes
-    icons: IconData,    // Per-app icons, loaded as apps are first shown
+    apps_list: AppList,          // Re-filtered whenever the query changes
+    icon_atlas_start_idx: usize, // Index of the first icon data entry belonging to apps
 }
 
 impl AppSearchMode {
     pub fn new(renderer: &mut Renderer) -> Self {
         let (mut apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL_EXEC);
-        let icons = IconData::new(cfg::ICON_SIZE, icon_names);
+        let icon_atlas_start_idx = renderer.icons.append_app_names(icon_names);
 
         // Comments are shortened to the footer's width once here, not on every draw.
         let footer_text_w = renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0).w;
         apps_list.map_comments(|c| renderer.footer_text.truncate_to_width(c, footer_text_w));
 
-        Self { apps_list, icons }
+        Self { apps_list, icon_atlas_start_idx }
     }
 
     /// Prints (and shows a notification of) where the selected app's desktop file is
-    pub fn debug_desktop_entry(&self) {
+    pub fn debug_desktop_entry(&self, icons: &mut IconData) {
         if let Some((app_index, app, details)) = self.apps_list.get_selection() {
             println!();
             println!("--- {} ---", app.name);
             let desktop_path = print_desktop_entry_info(&details.id);
-            self.icons.print_info(app_index);
+            icons.print_info(self.icon_atlas_start_idx + app_index);
             let path_text =
                 desktop_path.map_or_else(|| "desktop file not found".to_string(), |p| p.display().to_string());
             show_notification(&app.name, &path_text, 15000);
@@ -92,7 +92,7 @@ impl Mode for AppSearchMode {
             // Missing icons (including apps with no `Icon=`) draw the placeholder.
             let icon_y = content_rect.y + (content_rect.h - cfg::ICON_SIZE) / 2;
             renderer.display_buffer.draw_icon(
-                self.icons.get_pixels(app_index),
+                renderer.icons.get_pixels(self.icon_atlas_start_idx + app_index),
                 cfg::ICON_SIZE,
                 (content_rect.x, icon_y),
             );

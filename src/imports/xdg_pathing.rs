@@ -12,6 +12,11 @@ pub fn home_dir() -> Option<PathBuf> {
     env_nonempty("HOME").map(PathBuf::from)
 }
 
+/// `$XDG_RUNTIME_DIR`, a per-login tmpfs directory (wiped on logout). The spec gives no default if it's unset.
+pub fn runtime_dir() -> Option<PathBuf> {
+    env_nonempty("XDG_RUNTIME_DIR").map(PathBuf::from)
+}
+
 /// `$XDG_DATA_HOME`, defaulting to `~/.local/share`.
 pub fn data_home() -> Option<PathBuf> {
     env_nonempty("XDG_DATA_HOME")

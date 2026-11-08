@@ -1,18 +1,12 @@
 //! Wayland event handlers. These are meant to contain minimal event handling logic.
 //! Instead, they route the handling to the appropriate state handlers
 
-use ext_data_control_device_v1::{Event as DeviceEvent, ExtDataControlDeviceV1};
-use ext_data_control_manager_v1::ExtDataControlManagerV1;
-use ext_data_control_offer_v1::ExtDataControlOfferV1;
 use wayland_client::globals::GlobalListContents;
 use wayland_client::protocol::wl_keyboard::{Event as KeyEvent, KeyState};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
-use wayland_protocols::ext::data_control::v1::client::{
-    ext_data_control_device_v1, ext_data_control_manager_v1, ext_data_control_offer_v1,
-};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use wl_buffer::WlBuffer;
@@ -147,62 +141,6 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for LauncherState {
                 std::process::exit(0);
             }
             _ => {}
-        }
-    }
-}
-
-impl Dispatch<ExtDataControlManagerV1, ()> for LauncherState {
-    fn event(
-        _: &mut Self,
-        _: &ExtDataControlManagerV1,
-        _: ext_data_control_manager_v1::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<ExtDataControlDeviceV1, ()> for LauncherState {
-    fn event(
-        state: &mut Self,
-        _: &ExtDataControlDeviceV1,
-        event: ext_data_control_device_v1::Event,
-        _: &(),
-        conn: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Some(listener) = state.clipboard_listener.as_mut() else {
-            return;
-        };
-        match event {
-            DeviceEvent::DataOffer { .. } => listener.on_changed_copy_source(),
-            DeviceEvent::Selection { id } => state.on_new_clipboard_entry(id, conn),
-            DeviceEvent::PrimarySelection { id } => listener.on_middle_click_paste_event(id),
-            DeviceEvent::Finished => println!("Clipboard data device is no longer valid"),
-            _ => {}
-        }
-    }
-
-    // The `data_offer` event creates a new object (rather than us requesting one), so we must say what type it is
-    wayland_client::event_created_child!(LauncherState, ExtDataControlDeviceV1, [
-        ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
-    ]);
-}
-
-impl Dispatch<ExtDataControlOfferV1, ()> for LauncherState {
-    fn event(
-        state: &mut Self,
-        _: &ExtDataControlOfferV1,
-        event: ext_data_control_offer_v1::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let ext_data_control_offer_v1::Event::Offer { mime_type } = event
-            && let Some(listener) = state.clipboard_listener.as_mut()
-        {
-            listener.on_report_source_mime(&mime_type);
         }
     }
 }

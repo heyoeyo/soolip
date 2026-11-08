@@ -22,7 +22,14 @@ pub const INDICATE_APP_TYPES: bool = true;
 pub const SPELLCHECK_LOCALE: &str = "en_US";
 
 pub const FONT_BYTES: &[u8] = include_bytes!("../resources/SourceCodePro-Regular.ttf");
-pub const MISSING_ICON_SVG_BYTES: &[u8] = include_bytes!("../resources/missing_icon.svg");
+
+// Icon theme names of the icons used by the clipboard UI. (The launcher modes show their trigger glyph instead.)
+pub const MODE_ICON_CLIPBOARD_NAME: &str = "edit-copy"; // Shown next to the input
+pub const MODE_ICON_SIZE: i32 = 32; // Drawn size of the mode icon, centered in its (ICON_SIZE) slot
+pub const KIND_ICON_SIZE: i32 = 24; // Drawn size of the kind icons, centered in their (ICON_SIZE) slots
+pub const KIND_ICON_TEXT_NAME: &str = "format-text-plaintext-symbolic";
+pub const KIND_ICON_URL_NAME: &str = "link-symbolic";
+pub const KIND_ICON_PATH_NAME: &str = "folder-documents-symbolic";
 
 // Each section (input, list, footer) has its own text drawer, so its own font size.
 pub const INPUT_FONT_SIZE: f32 = 28.0;
@@ -49,10 +56,11 @@ pub const PLACEHOLDER_APPS_TEXT: &str = "Search apps";
 pub const PLACEHOLDER_SPELL_TEXT: &str = "Spellcheck";
 pub const PLACEHOLDER_CALC_TEXT: &str = "Calculator";
 pub const PLACEHOLDER_CLIP_TEXT: &str = "Clipboard";
-pub const CLIPBOARD_KIND_W: i32 = 32;
 pub const CLIPBOARD_MAX_ENTRIES: usize = 50; // Oldest clipboard history entries are dropped past this
-pub const MODE_SLOT_W: i32 = 32; // Space reserved left of the input text for the mode glyph
-pub const MODE_GLYPH_COLOR_BGR: [u8; 3] = [0x99, 0x99, 0x99]; // Same as DIM for now; tweak to taste
+pub const CLIPBOARD_UI_ARG: &str = "--clipboard"; // Command line argument that starts the clipboard UI
+pub const CLIPBOARD_HISTORY_DIR_NAME: &str = "applauncher"; // Folder (inside the runtime dir) holding the history
+pub const CLIPBOARD_HISTORY_FILE_NAME: &str = "clipboard_history"; // Written by the daemon, read by the clipboard UI
+pub const MODE_ICON_GAP: i32 = 12; // Space between the mode icon and the input text
 pub const CARET_COLOR_BGRA: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
 
 // Result list drawn below the text box. All rows sit inside the list's padding,
@@ -79,7 +87,7 @@ pub const FOOTER_HEIGHT: i32 = 36;
 pub const FOOTER_PADDING_X: i32 = 20; // Space left and right of the footer text
 pub const FOOTER_BG_COLOR_BGRA: [u8; 4] = [0x37, 0x37, 0x37, 0xFF];
 
-// App icons settings
+// Icon settings. Every icon (apps, mode icons) lives in one atlas, so they all share this size
 pub const ICON_SIZE: i32 = 32;
 pub const ICON_TEXT_GAP: i32 = 12; // Space between the icon and the app name
 pub const ICON_THEME: &str = "default";

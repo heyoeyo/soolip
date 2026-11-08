@@ -1,6 +1,8 @@
+pub mod clipboard_daemon;
 pub mod config;
 pub mod icon_theming;
 pub mod icons;
+pub mod instance_lock;
 pub mod keyboard;
 pub mod launcher_state;
 pub mod layout;

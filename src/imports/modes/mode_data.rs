@@ -1,39 +1,56 @@
 use crate::imports;
 use imports::config as cfg;
+use imports::icons::ReservedIcon;
 use imports::modes::Mode;
 use imports::modes::app_search::AppSearchMode;
 use imports::modes::calculator::CalculatorMode;
 use imports::modes::clipboard::ClipboardMode;
 use imports::modes::spellcheck::SpellcheckMode;
-use imports::renderer::Renderer;
+use imports::renderer::{ModeIndicator, Renderer};
 
-/// Indicator for which mode the launcher is in
+/// Which UI a window process shows, chosen when it starts
+#[derive(Clone, Copy, PartialEq)]
+pub enum UiKind {
+    Launcher,  // App search, with the calculator and spellcheck modes to switch to
+    Clipboard, // Clipboard history only
+}
+
+impl UiKind {
+    pub fn get_other(self) -> Self {
+        match self {
+            UiKind::Launcher => UiKind::Clipboard,
+            UiKind::Clipboard => UiKind::Launcher,
+        }
+    }
+
+    /// The command line argument that starts this UI (the launcher is the default, so it needs none)
+    pub fn get_cli_arg(self) -> Option<&'static str> {
+        match self {
+            UiKind::Launcher => None,
+            UiKind::Clipboard => Some(cfg::CLIPBOARD_UI_ARG),
+        }
+    }
+}
+
+/// Indicator for which mode the launcher UI is in
 #[derive(Clone, Copy, PartialEq)]
 pub enum ActiveMode {
     AppSearch,
     Spellcheck,
     Calculator,
-    Clipboard,
 }
 
 impl ActiveMode {
     fn into_iter() -> impl Iterator<Item = Self> {
-        [
-            ActiveMode::AppSearch,
-            ActiveMode::Spellcheck,
-            ActiveMode::Calculator,
-            ActiveMode::Clipboard,
-        ]
-        .into_iter()
+        [ActiveMode::AppSearch, ActiveMode::Spellcheck, ActiveMode::Calculator].into_iter()
     }
 
-    /// The single character typed to switch to this mode, which is also shown next to the input
-    pub fn get_glyph(self) -> &'static str {
+    /// The single character typed to switch to this mode
+    pub fn get_trigger(self) -> &'static str {
         match self {
             ActiveMode::AppSearch => "@",
             ActiveMode::Spellcheck => "?",
             ActiveMode::Calculator => "=",
-            ActiveMode::Clipboard => "!",
         }
     }
 
@@ -43,60 +60,93 @@ impl ActiveMode {
             ActiveMode::AppSearch => cfg::PLACEHOLDER_APPS_TEXT,
             ActiveMode::Spellcheck => cfg::PLACEHOLDER_SPELL_TEXT,
             ActiveMode::Calculator => cfg::PLACEHOLDER_CALC_TEXT,
-            ActiveMode::Clipboard => cfg::PLACEHOLDER_CLIP_TEXT,
         }
     }
 
     pub fn from_trigger(text: &str) -> Option<ActiveMode> {
-        Self::into_iter().find(|mode| mode.get_glyph() == text)
+        Self::into_iter().find(|mode| mode.get_trigger() == text)
     }
 }
 
-/// Every mode, all kept alive for the whole run so each one holds on to its own data
+/// The modes of the launcher UI, all kept alive for the whole run so each one holds on to its own data
 /// (e.g. the calculator history) while another mode is showing.
-/// The fields are public for the few things that only one mode does (e.g. the app debug keys),
-/// while anything generic goes through `get_mut`.
-pub struct ModeData {
-    pub appsearch: AppSearchMode,
-    pub spellcheck: SpellcheckMode,
-    pub calculator: CalculatorMode,
-    pub clipboard: ClipboardMode,
+pub struct LauncherModes {
+    appsearch: AppSearchMode,
+    spellcheck: SpellcheckMode,
+    calculator: CalculatorMode,
     active_mode: ActiveMode,
 }
 
+/// All of the mode data for a window process. Only the modes that its UI needs are created
+/// (e.g. the clipboard UI never loads the app list), which helps start-up time.
+pub enum ModeData {
+    Launcher(LauncherModes),
+    // The only mode, so there's nothing to switch to or from
+    Clipboard { mode: ClipboardMode },
+}
+
 impl ModeData {
-    pub fn new(renderer: &mut Renderer) -> Self {
-        Self {
-            appsearch: AppSearchMode::new(renderer),
-            spellcheck: SpellcheckMode::new(),
-            calculator: CalculatorMode::new(&renderer.layout),
-            clipboard: ClipboardMode::new(),
-            active_mode: ActiveMode::AppSearch,
+    pub fn new(ui_kind: UiKind, renderer: &mut Renderer) -> Self {
+        match ui_kind {
+            UiKind::Launcher => ModeData::Launcher(LauncherModes {
+                appsearch: AppSearchMode::new(renderer),
+                spellcheck: SpellcheckMode::new(),
+                calculator: CalculatorMode::new(&renderer.layout),
+                active_mode: ActiveMode::AppSearch,
+            }),
+            UiKind::Clipboard => ModeData::Clipboard { mode: ClipboardMode::new() },
         }
     }
 
-    /// Returns: active_glyph, active_placeholder_string
-    pub fn get_render_data(&self) -> (&'static str, &'static str) {
-        (self.active_mode.get_glyph(), self.active_mode.get_placeholder())
+    /// Returns: active_mode_indicator, active_placeholder_string
+    pub fn get_render_data(&self) -> (ModeIndicator, &'static str) {
+        match self {
+            ModeData::Launcher(modes) => (
+                ModeIndicator::Glyph(modes.active_mode.get_trigger()),
+                modes.active_mode.get_placeholder(),
+            ),
+            ModeData::Clipboard { .. } => (ModeIndicator::Icon(ReservedIcon::CBMode), cfg::PLACEHOLDER_CLIP_TEXT),
+        }
     }
 
-    pub fn get_active_mode(&self) -> ActiveMode {
-        self.active_mode
+    /// Switches mode if `text` is a mode's trigger character. Returns None if it isn't (or if this UI has no
+    /// switchable modes), so the text should be treated as normal input. Otherwise returns true if mode changed
+    pub fn switch_mode_from_trigger(&mut self, text: &str) -> Option<bool> {
+        let ModeData::Launcher(_) = self else {
+            return None;
+        };
+        let new_active_mode = ActiveMode::from_trigger(text)?;
+        Some(self.set_mode(new_active_mode))
     }
 
-    /// Set new active mode. Returns true if mode actually changed
+    /// Set new active mode. Returns true if mode actually changed (always false for UIs without switchable modes)
     pub fn set_mode(&mut self, active_mode: ActiveMode) -> bool {
-        let is_changed = active_mode != self.active_mode;
-        self.active_mode = active_mode;
-        is_changed
+        match self {
+            ModeData::Launcher(modes) => {
+                let is_changed = active_mode != modes.active_mode;
+                modes.active_mode = active_mode;
+                is_changed
+            }
+            ModeData::Clipboard { .. } => false,
+        }
+    }
+
+    /// The app search mode, but only while it's the one being shown (for its debug keys)
+    pub fn get_active_appsearch_mut(&mut self) -> Option<&mut AppSearchMode> {
+        match self {
+            ModeData::Launcher(modes) if modes.active_mode == ActiveMode::AppSearch => Some(&mut modes.appsearch),
+            _ => None,
+        }
     }
 
     pub fn get_mut(&mut self) -> &mut dyn Mode {
-        match self.active_mode {
-            ActiveMode::AppSearch => &mut self.appsearch,
-            ActiveMode::Spellcheck => &mut self.spellcheck,
-            ActiveMode::Calculator => &mut self.calculator,
-            ActiveMode::Clipboard => &mut self.clipboard,
+        match self {
+            ModeData::Launcher(modes) => match modes.active_mode {
+                ActiveMode::AppSearch => &mut modes.appsearch,
+                ActiveMode::Spellcheck => &mut modes.spellcheck,
+                ActiveMode::Calculator => &mut modes.calculator,
+            },
+            ModeData::Clipboard { mode, .. } => mode,
         }
     }
 }

@@ -25,6 +25,13 @@ pub fn copy_to_clipboard(text: &str) -> io::Result<()> {
     }
 }
 
+/// Starts another copy of this program (with an optional command line argument) and doesn't wait for it.
+pub fn spawn_self(arg: Option<&str>) -> io::Result<()> {
+    // Note: The child isn't waited on. It keeps running after we exit (and is cleaned up by the system)
+    Command::new(std::env::current_exe()?).args(arg).spawn()?;
+    Ok(())
+}
+
 /// Shows a desktop notification by running `notify-send` (it talks to the
 /// notification daemon over D-Bus). Waits for it to hand the notification to the
 /// daemon (not for the notification to close), so the launcher can exit right

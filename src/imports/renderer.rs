@@ -4,10 +4,18 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::config as cfg;
+use imports::icons::{IconData, ReservedIcon};
 use imports::layout::{Layout, Rect};
 use imports::pixel_buffer::PixelBuffer;
 use imports::text_rendering::TextBoxDrawer;
 use imports::user_input::UserTextInput;
+
+/// What is drawn at the left of the input box to show which mode is active
+#[derive(Clone, Copy)]
+pub enum ModeIndicator {
+    Glyph(&'static str), // The character typed to enter the mode, drawn as text
+    Icon(ReservedIcon),  // A theme icon
+}
 
 /// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
 /// that are shared by every mode. The fields are public so a mode can draw its own list area with
@@ -18,6 +26,7 @@ pub struct Renderer {
     pub list_text: TextBoxDrawer,
     pub footer_text: TextBoxDrawer,
     pub layout: Layout,
+    pub icons: IconData, // Every icon in the UI (mode icons, app icons). Modes add their own slots when created
     scratch_string: String, // Re-used for text built on every draw, to avoid re-allocating
 }
 
@@ -29,6 +38,7 @@ impl Renderer {
             list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE),
             footer_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::FOOTER_FONT_SIZE),
             layout,
+            icons: IconData::new(cfg::ICON_SIZE),
             scratch_string: String::with_capacity(64),
         }
     }
@@ -38,7 +48,7 @@ impl Renderer {
     pub fn draw_shared_background(
         &mut self,
         user_input: &UserTextInput,
-        mode_glyph_str: &str,
+        mode_indicator: ModeIndicator,
         placeholder_str: &str,
         is_focused: bool,
     ) {
@@ -60,13 +70,27 @@ impl Renderer {
             (user_input.as_str(), None)
         };
         let input_content_rect = self.layout.input.inset(cfg::INPUT_PADDING_X, 0);
-        self.input_text.draw_text(
-            &mut self.display_buffer,
-            mode_glyph_str,
-            input_content_rect,
-            Some(cfg::MODE_GLYPH_COLOR_BGR),
-        );
-        let input_text_rect = input_content_rect.skip_left(cfg::MODE_SLOT_W);
+        // Note: Both kinds of indicator sit in a square slot (the icon size) at the left of the input row
+        match mode_indicator {
+            ModeIndicator::Glyph(glyph_str) => {
+                let glyph_rect = Rect { w: cfg::ICON_SIZE, ..input_content_rect };
+                self.input_text.draw_text_center(
+                    &mut self.display_buffer,
+                    glyph_str,
+                    glyph_rect,
+                    Some(cfg::DIM_TXT_COLOR_BGR),
+                );
+            }
+            ModeIndicator::Icon(icon) => {
+                let icon_y = input_content_rect.y + (input_content_rect.h - cfg::ICON_SIZE) / 2;
+                self.display_buffer.draw_icon(
+                    self.icons.get_reserved_pixels(icon),
+                    cfg::ICON_SIZE,
+                    (input_content_rect.x, icon_y),
+                );
+            }
+        }
+        let input_text_rect = input_content_rect.skip_left(cfg::ICON_SIZE + cfg::MODE_ICON_GAP);
         self.input_text
             .draw_text(&mut self.display_buffer, text, input_text_rect, txt_color);
 

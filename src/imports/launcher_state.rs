@@ -1,48 +1,55 @@
 use memmap2::MmapMut;
 use std::time::Instant;
-use wayland_client::Connection;
-use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1;
 
 use crate::imports;
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
-use imports::modes::clipboard::ClipboardListener;
-use imports::modes::{ActiveMode, EnterAction, ModeData, SelectionChangeRequest};
+use imports::modes::{ActiveMode, EnterAction, ModeData, SelectionChangeRequest, UiKind};
 use imports::renderer::Renderer;
+use imports::system_access::spawn_self;
 use imports::user_input::UserTextInput;
 use imports::wayland_window::WaylandWindow;
 
 pub struct LauncherState {
     window: WaylandWindow,
     pub(crate) key_data: KeyData,
-    pub(crate) clipboard_listener: Option<ClipboardListener>, // None if the compositor lacks ext-data-control
     user_input: UserTextInput,
     mode_data: ModeData,
+    ui_kind: UiKind,
     renderer: Renderer,
     needs_redraw: bool,
     is_focused: bool,
+    is_ui_switch_requested: bool, // True once we've launched the other UI (so a held key doesn't launch it repeatedly)
 }
 
 impl LauncherState {
-    pub fn new(
-        window: WaylandWindow,
-        pixels: MmapMut,
-        key_data: KeyData,
-        clipboard_listener: Option<ClipboardListener>,
-        layout: Layout,
-    ) -> Self {
+    pub fn new(window: WaylandWindow, pixels: MmapMut, key_data: KeyData, layout: Layout, ui_kind: UiKind) -> Self {
         let mut renderer = Renderer::new(pixels, layout);
-        let mode_data = ModeData::new(&mut renderer);
+        let mode_data = ModeData::new(ui_kind, &mut renderer);
 
         Self {
             window,
             key_data,
-            clipboard_listener,
             user_input: UserTextInput::new(),
             mode_data,
+            ui_kind,
             renderer,
             needs_redraw: false,
             is_focused: false,
+            is_ui_switch_requested: false,
+        }
+    }
+
+    /// Starts the other UI, which closes this one as part of starting up (see `instance_lock`)
+    fn request_ui_switch(&mut self) {
+        if self.is_ui_switch_requested {
+            return;
+        }
+        self.is_ui_switch_requested = true;
+        let other_ui_arg = self.ui_kind.get_other().get_cli_arg();
+        if let Err(err) = spawn_self(other_ui_arg) {
+            eprintln!("Failed to start the other UI: {err}");
+            self.is_ui_switch_requested = false;
         }
     }
 
@@ -62,23 +69,6 @@ impl LauncherState {
         }
     }
 
-    /// Called when a system clipboard copy occurs. Records the copied text and redraws if need
-    pub fn on_new_clipboard_entry(&mut self, offer: Option<ExtDataControlOfferV1>, conn: &Connection) {
-        let Some(listener) = self.clipboard_listener.as_mut() else {
-            return;
-        };
-        // Note: The copied text borrows from the listener, so only the fields it needs are used until it's added
-        let Some(copied_text) = listener.record_newest_clipboard_data(offer, conn) else {
-            return;
-        };
-        self.mode_data
-            .clipboard
-            .add_entry(copied_text, self.user_input.as_str());
-        if self.mode_data.get_active_mode() == ActiveMode::Clipboard {
-            self.request_redraw();
-        }
-    }
-
     /// Records whether our surface has keyboard focus (the border color follows it).
     pub fn set_focused(&mut self, focused: bool) {
         if self.is_focused != focused {
@@ -91,9 +81,9 @@ impl LauncherState {
         let redraw_start = Instant::now();
         self.needs_redraw = false;
 
-        let (mode_glyph, mode_placeholder) = self.mode_data.get_render_data();
+        let (mode_icon, mode_placeholder) = self.mode_data.get_render_data();
         self.renderer
-            .draw_shared_background(&self.user_input, mode_glyph, mode_placeholder, self.is_focused);
+            .draw_shared_background(&self.user_input, mode_icon, mode_placeholder, self.is_focused);
 
         self.mode_data.get_mut().draw(&mut self.renderer);
         self.renderer.draw_render_time(redraw_start);
@@ -135,18 +125,17 @@ impl LauncherState {
                     .change_selection(SelectionChangeRequest::ToStart)
             }
             KeyAction::ScrollToEnd => redraw = self.mode_data.get_mut().change_selection(SelectionChangeRequest::ToEnd),
-            KeyAction::InsertText(text) => {
-                if let Some(new_active_mode) = ActiveMode::from_trigger(text) {
-                    if self.mode_data.set_mode(new_active_mode) {
-                        query_changed = true;
-                        redraw = true;
-                    }
-                } else {
+            KeyAction::InsertText(text) => match self.mode_data.switch_mode_from_trigger(text) {
+                Some(is_mode_changed) => {
+                    query_changed = is_mode_changed;
+                    redraw = is_mode_changed;
+                }
+                None => {
                     user_input.insert_str(text);
                     query_changed = true;
                     redraw = true;
                 }
-            }
+            },
             KeyAction::DeleteCharLeft => {
                 if user_input.is_empty() {
                     // Backspace on an empty input returns to search mode
@@ -176,16 +165,15 @@ impl LauncherState {
             KeyAction::MoveWordRight => redraw = user_input.move_word_right(),
             KeyAction::MoveToStart => redraw = user_input.home(),
             KeyAction::MoveToEnd => redraw = user_input.end(),
+            KeyAction::SwitchUi => self.request_ui_switch(),
             KeyAction::DebugDesktopEntry => {
-                let active_mode = self.mode_data.get_active_mode();
-                if active_mode == ActiveMode::AppSearch {
-                    self.mode_data.appsearch.debug_desktop_entry();
+                if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
+                    appsearch.debug_desktop_entry(&mut self.renderer.icons);
                 }
             }
             KeyAction::DebugExec => {
-                let active_mode = self.mode_data.get_active_mode();
-                if active_mode == ActiveMode::AppSearch {
-                    self.mode_data.appsearch.debug_exec();
+                if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
+                    appsearch.debug_exec();
                 }
             }
         }

@@ -1,74 +1,17 @@
 mod listener;
+mod store;
 pub use listener::ClipboardListener;
+pub use store::{ClipboardStore, get_history_path};
 
-use std::collections::VecDeque;
 use std::fmt::Write;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::imports;
 use imports::config as cfg;
-use imports::layout::Rect;
 use imports::list_selection::ListSelection;
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
 use imports::system_access::copy_to_clipboard;
-
-/// What a copied piece of text looks like, so entries can be shown (and later filtered) by kind
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum EntryKind {
-    Text,
-    Url,
-    Path,
-}
-
-impl EntryKind {
-    /// Guesses the kind from the text alone. To keep this predictable, only text without any
-    /// whitespace can be a URL or path (so a path containing a space is just text for now).
-    fn classify(text_str: &str) -> Self {
-        let trimmed_str = text_str.trim();
-        if trimmed_str.is_empty() || trimmed_str.contains(char::is_whitespace) {
-            return EntryKind::Text;
-        }
-        // Note: 'file://' links point at a file, so they count as paths rather than URLs
-        let is_path = trimmed_str.starts_with("file://")
-            || ["/", "~/", "./", "../"]
-                .iter()
-                .any(|prefix_str| trimmed_str.starts_with(prefix_str));
-        if is_path {
-            return EntryKind::Path;
-        }
-        if let Some((scheme_str, rest_str)) = trimmed_str.split_once("://")
-            && is_url_scheme(scheme_str)
-            && !rest_str.is_empty()
-        {
-            return EntryKind::Url;
-        }
-        EntryKind::Text
-    }
-
-    /// A short label drawn at the right of the row, or `None` for plain text
-    fn get_indicator(self) -> Option<&'static str> {
-        match self {
-            EntryKind::Text => None,
-            EntryKind::Url => Some("U"),
-            EntryKind::Path => Some("P"),
-        }
-    }
-}
-
-/// A URL scheme starts with a letter, followed by letters, digits, '+', '-' or '.'
-fn is_url_scheme(scheme_str: &str) -> bool {
-    let mut char_iter = scheme_str.chars();
-    char_iter.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && char_iter.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-}
-
-/// Current time as unix seconds (0 if the system clock is somehow set before 1970)
-fn get_unix_seconds_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs())
-}
+use store::{ClipboardEntry, get_unix_seconds_now};
 
 /// Writes a human readable age/timestamp into a re-usable buffer (out_buf)
 fn write_age_and_size(out_buf: &mut String, age_secs: u64, num_bytes: usize) {
@@ -91,64 +34,47 @@ fn write_lowercase(out_buf: &mut String, text_str: &str) {
     out_buf.extend(text_str.chars().flat_map(char::to_lowercase));
 }
 
-struct ClipboardEntry {
-    text_str: String,
-    kind: EntryKind,
-    timestamp: u64,
-}
-
-impl ClipboardEntry {
-    fn new(text_str: &str) -> Self {
-        Self {
-            text_str: text_str.to_string(),
-            kind: EntryKind::classify(text_str),
-            timestamp: get_unix_seconds_now(),
-        }
-    }
-}
-
 /// Clipboard history mode: past copies (newest first), filtered by the query, where Enter copies the selected one
-/// again.
+/// again. The history is recorded by the clipboard daemon, this only shows what was loaded when it was created.
 pub struct ClipboardMode {
-    entries: VecDeque<ClipboardEntry>, // Newest first
-    order: Vec<usize>,                 // Indices into `entries` matching the query, newest first
-    selection: ListSelection,          // Rows are positions in `order` (not indices into `entries`)
-    footer_buf: String,                // Scratch space for the footer's text (age and size), re-used on every draw
-    query_lower_buf: String,           // Scratch space for the lowercase query while filtering
-    entry_lower_buf: String,           // Scratch space for each entry's lowercase text while filtering
+    store: ClipboardStore,    // The history, newest first
+    order: Vec<usize>,        // Indices into the store's entries matching the query, newest first
+    selection: ListSelection, // Rows are positions in `order` (not indices into the entries)
+    footer_buf: String,       // Scratch space for the footer's text (age and size), re-used on every draw
+    query_lower_buf: String,  // Scratch space for the lowercase query while filtering
+    entry_lower_buf: String,  // Scratch space for each entry's lowercase text while filtering
 }
 
 impl ClipboardMode {
+    /// Shows the history saved by the daemon (empty if there isn't any, e.g. the daemon isn't running)
     pub fn new() -> Self {
-        Self {
-            entries: VecDeque::with_capacity(cfg::CLIPBOARD_MAX_ENTRIES + 1),
+        Self::from_store(ClipboardStore::load_from_history_file())
+    }
+
+    pub fn from_store(store: ClipboardStore) -> Self {
+        let mut mode = Self {
+            store,
             order: Vec::with_capacity(cfg::CLIPBOARD_MAX_ENTRIES + 1),
             selection: ListSelection::new(),
             footer_buf: String::with_capacity(32),
             query_lower_buf: String::with_capacity(64),
             entry_lower_buf: String::with_capacity(256),
-        }
-    }
-
-    /// Records a new copy as the newest entry, then re-applies `query_str` so the list is up to date.
-    /// Copying text that's already in the history moves it to the top instead of duplicating it.
-    pub fn add_entry(&mut self, text_str: &str, query_str: &str) {
-        self.entries.retain(|entry| entry.text_str != text_str);
-        self.entries.push_front(ClipboardEntry::new(text_str));
-        self.entries.truncate(cfg::CLIPBOARD_MAX_ENTRIES);
-        self.order_by_query(query_str);
+        };
+        mode.order_by_query("");
+        mode
     }
 
     /// Recomputes which entries contain `query_str` (case-insensitive), keeping their newest-first order.
     /// The selection goes back to the top match, since the old row may now hold a different entry.
     fn order_by_query(&mut self, query_str: &str) {
+        let entries = self.store.get_entries();
         self.order.clear();
         if query_str.is_empty() {
             // Note: Everything matches, so skip lowercasing every entry
-            self.order.extend(0..self.entries.len());
+            self.order.extend(0..entries.len());
         } else {
             write_lowercase(&mut self.query_lower_buf, query_str);
-            for (entry_idx, entry) in self.entries.iter().enumerate() {
+            for (entry_idx, entry) in entries.iter().enumerate() {
                 write_lowercase(&mut self.entry_lower_buf, &entry.text_str);
                 if self.entry_lower_buf.contains(self.query_lower_buf.as_str()) {
                     self.order.push(entry_idx);
@@ -160,7 +86,9 @@ impl ClipboardMode {
 
     fn get_selected_entry(&self) -> Option<&ClipboardEntry> {
         let row_idx = self.selection.get_selected()?;
-        self.order.get(row_idx).map(|&entry_idx| &self.entries[entry_idx])
+        self.order
+            .get(row_idx)
+            .map(|&entry_idx| &self.store.get_entries()[entry_idx])
     }
 }
 
@@ -193,6 +121,7 @@ impl Mode for ClipboardMode {
     }
 
     fn draw(&mut self, renderer: &mut Renderer) {
+        let entries = self.store.get_entries();
         let visible_iter = self
             .order
             .iter()
@@ -201,29 +130,28 @@ impl Mode for ClipboardMode {
             .take(cfg::NUM_ROWS);
 
         for (row_idx, &entry_idx) in visible_iter {
-            let entry = &self.entries[entry_idx];
+            let entry = &entries[entry_idx];
             let row_rect = renderer.layout.list_row(row_idx - self.selection.get_scroll());
             let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
             if self.selection.is_selected(row_idx) {
                 renderer.draw_selected_region(row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y));
             }
 
-            // Only the first line is shown, and the kind indicator keeps its own space at the right
-            let text_rect = Rect { w: content_rect.w - cfg::CLIPBOARD_KIND_W, ..content_rect };
+            // The kind icon is vertically centered at the left, like the app icons in the app list
+            let icon_y = content_rect.y + (content_rect.h - cfg::ICON_SIZE) / 2;
+            renderer.display_buffer.draw_icon(
+                renderer.icons.get_reserved_pixels(entry.kind.get_icon()),
+                cfg::ICON_SIZE,
+                (content_rect.x, icon_y),
+            );
+
+            // Only the first line is shown
+            let text_rect = content_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
             let first_line_str = entry.text_str.lines().next().unwrap_or("");
             let preview_str = renderer.list_text.truncate_to_width(first_line_str, text_rect.w);
             renderer
                 .list_text
                 .draw_text(&mut renderer.display_buffer, &preview_str, text_rect, None);
-
-            if let Some(indicator_str) = entry.kind.get_indicator() {
-                renderer.list_text.draw_text_right(
-                    &mut renderer.display_buffer,
-                    indicator_str,
-                    content_rect,
-                    Some(cfg::DIM_TXT_COLOR_BGR),
-                );
-            }
         }
 
         // Show how long ago the selected entry was copied, and its size, in the footer
@@ -248,8 +176,7 @@ impl Mode for ClipboardMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipboardMode, EntryKind, write_age_and_size, write_lowercase};
-    use crate::imports::config as cfg;
+    use super::{ClipboardMode, ClipboardStore, write_age_and_size, write_lowercase};
 
     #[test]
     fn formats_ages_and_bytes() {
@@ -278,75 +205,21 @@ mod tests {
         assert_eq!(lower_buf, "hello äö");
     }
 
-    #[test]
-    fn classifies_urls() {
-        for url_str in [
-            "https://example.com",
-            "http://localhost:8080/a?b=c",
-            "ssh://git@host/repo.git",
-        ] {
-            assert_eq!(EntryKind::classify(url_str), EntryKind::Url, "'{url_str}'");
-        }
-        // Surrounding whitespace (e.g. a trailing newline from a terminal copy) doesn't matter
-        assert_eq!(EntryKind::classify("https://example.com\n"), EntryKind::Url);
-    }
-
-    #[test]
-    fn classifies_paths() {
-        for path_str in ["/usr/bin/env", "~/notes.txt", "./run.sh", "../up", "file:///tmp/a.png"] {
-            assert_eq!(EntryKind::classify(path_str), EntryKind::Path, "'{path_str}'");
-        }
-    }
-
-    #[test]
-    fn everything_else_is_text() {
-        for text_str in [
-            "",
-            "   ",
-            "hello",
-            "hello world",
-            "see https://example.com",
-            "/ is the root",
-            "://nothing",
-            "1http://x",
-            "http://",
-        ] {
-            assert_eq!(EntryKind::classify(text_str), EntryKind::Text, "'{text_str}'");
-        }
-    }
-
     fn mode_with_entries(text_strs: &[&str]) -> ClipboardMode {
-        let mut mode = ClipboardMode::new();
+        let mut store = ClipboardStore::new();
         // Note: Oldest first, so the last one added ends up on top
         for text_str in text_strs.iter().rev() {
-            mode.add_entry(text_str, "");
+            store.add_entry(text_str);
         }
-        mode
+        ClipboardMode::from_store(store)
     }
 
     #[test]
-    fn add_entry_puts_newest_first_and_dedups() {
-        let mut mode = mode_with_entries(&["b", "a"]);
-        mode.add_entry("a", "");
-        mode.add_entry("c", "");
-        let text_strs: Vec<&str> = mode.entries.iter().map(|entry| entry.text_str.as_str()).collect();
-        assert_eq!(text_strs, ["c", "a", "b"]);
-        assert_eq!(mode.order, [0, 1, 2]);
-    }
-
-    #[test]
-    fn add_entry_respects_cap_and_query() {
-        let mut mode = ClipboardMode::new();
-        for copy_idx in 0..cfg::CLIPBOARD_MAX_ENTRIES + 5 {
-            mode.add_entry(&format!("entry {copy_idx}"), "");
-        }
-        assert_eq!(mode.entries.len(), cfg::CLIPBOARD_MAX_ENTRIES);
-        assert_eq!(mode.entries.back().unwrap().text_str, "entry 5");
-
-        // A new copy that doesn't match the current query is stored, but not shown
-        mode.add_entry("other", "entry");
-        assert_eq!(mode.entries.len(), cfg::CLIPBOARD_MAX_ENTRIES);
-        assert!(!mode.order.contains(&0));
+    fn starts_with_every_entry_shown() {
+        let mode = mode_with_entries(&["b", "a"]);
+        assert_eq!(mode.order, [0, 1]);
+        assert!(mode.get_selected_entry().is_some());
+        assert!(mode_with_entries(&[]).get_selected_entry().is_none());
     }
 
     #[test]
@@ -363,11 +236,10 @@ mod tests {
         mode.order_by_query("HTTPS://");
         assert!(mode.order.len() < all_count);
         assert!(mode.order.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(
-            mode.order
-                .iter()
-                .all(|&entry_idx| mode.entries[entry_idx].text_str.to_lowercase().contains("https://"))
-        );
+        assert!(mode.order.iter().all(|&entry_idx| {
+            let text_str = &mode.store.get_entries()[entry_idx].text_str;
+            text_str.to_lowercase().contains("https://")
+        }));
 
         mode.order_by_query("no stub entry has this text");
         assert!(mode.order.is_empty());

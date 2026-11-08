@@ -16,7 +16,7 @@ use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v
 use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1;
 
 use crate::imports;
-use imports::launcher_state::LauncherState;
+use imports::clipboard_daemon::ClipboardDaemonState;
 use imports::system_access::show_notification;
 
 // Text-like MIME types we're willing to read, in order of preference
@@ -65,7 +65,7 @@ pub struct ClipboardListener {
 
 impl ClipboardListener {
     /// Binds the data-control manager and starts listening. Returns `None` if the compositor lacks support.
-    pub fn new(global_list: &GlobalList, seat: &WlSeat, qh: &QueueHandle<LauncherState>) -> Option<Self> {
+    pub fn new(global_list: &GlobalList, seat: &WlSeat, qh: &QueueHandle<ClipboardDaemonState>) -> Option<Self> {
         let manager: ExtDataControlManagerV1 =
             match global_list.bind(qh, 1..=ExtDataControlManagerV1::interface().version, ()) {
                 Ok(manager) => manager,

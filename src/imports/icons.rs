@@ -8,6 +8,7 @@ use imports::config as cfg;
 use imports::icon_theming::IconThemeIndex;
 
 pub const BYTES_PER_PIXEL: usize = 4;
+const MAGENTA_BGRA: [u8; BYTES_PER_PIXEL] = [0xFF, 0x00, 0xFF, 0xFF]; // Opaque (so also valid premultiplied)
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IconState {
@@ -16,47 +17,112 @@ enum IconState {
     Loaded,
 }
 
+/// Icons with a fixed slot at the start of the atlas (before any app icons), so their slot numbers are the
+/// same in every process. Each one is looked up in the icon theme by the name set in the config.
+#[derive(Clone, Copy)]
+pub enum ReservedIcon {
+    CBMode,
+    CBPlainText,
+    CBUrl,
+    CBPath,
+}
+
+impl ReservedIcon {
+    const ALL: [ReservedIcon; 4] = [
+        ReservedIcon::CBMode,
+        ReservedIcon::CBPlainText,
+        ReservedIcon::CBUrl,
+        ReservedIcon::CBPath,
+    ];
+
+    fn get_name(self) -> &'static str {
+        match self {
+            ReservedIcon::CBMode => cfg::MODE_ICON_CLIPBOARD_NAME,
+            ReservedIcon::CBPlainText => cfg::KIND_ICON_TEXT_NAME,
+            ReservedIcon::CBUrl => cfg::KIND_ICON_URL_NAME,
+            ReservedIcon::CBPath => cfg::KIND_ICON_PATH_NAME,
+        }
+    }
+
+    /// Size (in pixels) to draw the icon at. If smaller than the slot, the icon is centered in it.
+    fn get_draw_size(self) -> i32 {
+        match self {
+            ReservedIcon::CBMode => cfg::MODE_ICON_SIZE,
+            ReservedIcon::CBPlainText | ReservedIcon::CBUrl | ReservedIcon::CBPath => cfg::KIND_ICON_SIZE,
+        }
+    }
+
+    pub fn get_slot(self) -> usize {
+        self as usize
+    }
+}
+
 /// Everything needed to draw icons: the names to load, the loader that reads
 /// them, and the atlas that caches the result. Icons are loaded on first use.
-/// Each app has its own icon, identified by its index in the app list.
+/// An icon is identified by its slot: the reserved icons come first (see `ReservedIcon`),
+/// then each app's icon in app list order (see `append_app_names`).
 pub struct IconData {
     atlas: IconAtlas,
     loader: IconLoader,
-    names: Vec<Option<String>>, // `Icon=` value of each app, or `None` if it has no icon
+    names: Vec<Option<String>>, // Theme name or path of each slot's icon, or `None` if it has no icon
 }
 
 impl IconData {
-    /// `names` is indexed by app index. Apps without a name draw the placeholder.
-    pub fn new(size_px: i32, names: Vec<Option<String>>) -> Self {
-        let mut atlas = IconAtlas::new(size_px, names.len());
-        for (app_index, name) in names.iter().enumerate() {
-            if name.is_none() {
-                atlas.mark_missing(app_index);
-            }
+    /// Starts with only the reserved icons' slots. Slots for apps are added later (see `append_app_names`)
+    pub fn new(size_px: i32) -> Self {
+        let names: Vec<Option<String>> = ReservedIcon::ALL
+            .iter()
+            .map(|icon| Some(icon.get_name().to_string()))
+            .collect();
+        Self {
+            atlas: IconAtlas::new(size_px, names.len()),
+            loader: IconLoader::new(size_px),
+            names,
         }
-        Self { atlas, loader: IconLoader::new(size_px), names }
     }
 
-    /// The pixels to draw for the app at `app_index`, loading the icon first if
+    /// Adds a slot for each app. Apps without a name draw the placeholder.
+    /// Returns: the slot of the first app. App `i` is at `returned_slot + i`.
+    pub fn append_app_names(&mut self, app_names: Vec<Option<String>>) -> usize {
+        let first_slot = self.names.len();
+        self.atlas.add_slots(app_names.len());
+        for (app_index, name) in app_names.iter().enumerate() {
+            if name.is_none() {
+                self.atlas.mark_missing(first_slot + app_index);
+            }
+        }
+        self.names.extend(app_names);
+        first_slot
+    }
+
+    pub fn get_reserved_pixels(&mut self, icon: ReservedIcon) -> &[u8] {
+        self.get_pixels(icon.get_slot())
+    }
+
+    /// The pixels to draw for the icon at `slot`, loading the icon first if
     /// this is the first request for it. Icons that can't be loaded give the
     /// placeholder instead.
-    pub fn get_pixels(&mut self, app_index: usize) -> &[u8] {
+    pub fn get_pixels(&mut self, slot: usize) -> &[u8] {
         // Apps without an `Icon=` were marked missing up front, so they never need a load.
-        if self.atlas.needs_load(app_index)
-            && let Some(name) = self.names[app_index].as_deref()
+        if self.atlas.needs_load(slot)
+            && let Some(name) = self.names[slot].as_deref()
         {
             let t1 = Instant::now();
-            self.atlas.load(app_index, &mut self.loader, name);
+            // Note: Only reserved icons can have a custom size. App icons fill their slot.
+            let draw_size_px = ReservedIcon::ALL
+                .get(slot)
+                .map_or(self.atlas.size_px, |icon| icon.get_draw_size());
+            self.atlas.load(slot, &mut self.loader, name, draw_size_px);
             if cfg::SHOW_LOAD_TIME {
                 println!("Loaded {} in {} us", name, t1.elapsed().as_micros());
             }
         }
-        self.atlas.get_pixels(app_index)
+        self.atlas.get_pixels(slot)
     }
 
-    /// Debugging aid: prints the icon's name, the file it resolves to and its load state.
-    pub fn print_info(&self, app_index: usize) {
-        let Some(name) = self.names[app_index].as_deref() else {
+    /// Debugging aid: prints the icon's name and the file it resolves to.
+    pub fn print_info(&mut self, slot: usize) {
+        let Some(name) = self.names[slot].as_deref() else {
             println!("Icon: none (no `Icon=` entry, drawing placeholder)");
             return;
         };
@@ -69,32 +135,36 @@ impl IconData {
 
 /// All icons packed into one buffer. Every icon is the same size.
 /// Icon data is stored at index: idx * bytes per icon
-/// The last-most icon stores the image data to use for missing icons
+/// Icons that are missing draw from a separate placeholder image, so the slots can grow freely.
 struct IconAtlas {
+    size_px: i32, // Width/height of every slot
     pixels: Vec<u8>,
     state: Vec<IconState>,
     bytes_per_icon: usize,
-    no_icon_idx: usize,
+    missing_pixels: Vec<u8>, // Image drawn in place of any missing icon
 }
 
 impl IconAtlas {
     fn new(size_px: i32, icon_count: usize) -> Self {
         let bytes_per_icon = size_px as usize * size_px as usize * BYTES_PER_PIXEL;
-        let num_icons = icon_count + 1;
-        let no_icon_idx = icon_count;
-        let mut atlas = Self {
-            pixels: vec![0; num_icons * bytes_per_icon],
-            state: vec![IconState::NotLoaded; num_icons],
-            bytes_per_icon: bytes_per_icon,
-            no_icon_idx: no_icon_idx,
-        };
+        let mut missing_pixels = vec![0; bytes_per_icon];
+        for px in missing_pixels.chunks_exact_mut(BYTES_PER_PIXEL) {
+            px.copy_from_slice(&MAGENTA_BGRA);
+        }
+        Self {
+            size_px,
+            pixels: vec![0; icon_count * bytes_per_icon],
+            state: vec![IconState::NotLoaded; icon_count],
+            bytes_per_icon,
+            missing_pixels,
+        }
+    }
 
-        // Fill in 'missing' icon image
-        render_svg_data(cfg::MISSING_ICON_SVG_BYTES, size_px, atlas.get_pixels_mut(no_icon_idx))
-            .expect("embedded missing-icon svg is valid");
-        atlas.state[no_icon_idx] = IconState::Loaded;
-
-        atlas
+    /// Adds `count` more (not yet loaded) slots after the existing ones.
+    fn add_slots(&mut self, count: usize) {
+        let new_count = self.state.len() + count;
+        self.state.resize(new_count, IconState::NotLoaded);
+        self.pixels.resize(new_count * self.bytes_per_icon, 0);
     }
 
     /// Marks index as having no icon, so `get_pixels` returns the placeholder for it.
@@ -106,23 +176,37 @@ impl IconAtlas {
         self.state[icon_index] == IconState::NotLoaded
     }
 
-    /// Loads the icon named `name` into the given index
+    /// Loads the icon named `name` into the given index, drawn at `draw_size_px` (at most the slot size).
+    /// A smaller icon is centered in the slot, with the rest left transparent.
     /// If loading fails then it's marked as missing
-    fn load(&mut self, icon_index: usize, loader: &mut IconLoader, name: &str) {
-        let loaded = loader.load_icon_image(name, self.get_pixels_mut(icon_index)).is_some();
+    fn load(&mut self, icon_index: usize, loader: &mut IconLoader, name: &str, draw_size_px: i32) {
+        let slot_size_px = self.size_px;
+        let draw_size_px = draw_size_px.min(slot_size_px);
+        let loaded = if draw_size_px == slot_size_px {
+            loader
+                .load_icon_image(name, slot_size_px, self.get_pixels_mut(icon_index))
+                .is_some()
+        } else {
+            // Note: This allocates, but it's only used for the few reserved icons that are drawn smaller
+            let mut small_pixels = vec![0; draw_size_px as usize * draw_size_px as usize * BYTES_PER_PIXEL];
+            let is_loaded = loader.load_icon_image(name, draw_size_px, &mut small_pixels).is_some();
+            if is_loaded {
+                let slot_pixels = self.get_pixels_mut(icon_index);
+                copy_centered(&small_pixels, draw_size_px as usize, slot_pixels, slot_size_px as usize);
+            }
+            is_loaded
+        };
         self.state[icon_index] = if loaded { IconState::Loaded } else { IconState::Missing };
     }
 
     /// The pixels to draw for the icon or the placeholder if it's missing.
     /// Not-yet-loaded slots are all zeros (transparent).
     fn get_pixels(&self, icon_index: usize) -> &[u8] {
-        let idx = if self.state[icon_index] == IconState::Missing {
-            self.no_icon_idx // Last entry holds icon for 'missing' case
-        } else {
-            icon_index
-        };
+        if self.state[icon_index] == IconState::Missing {
+            return &self.missing_pixels;
+        }
         let len = self.bytes_per_icon;
-        let start = idx * len;
+        let start = icon_index * len;
         &self.pixels[start..start + len]
     }
 
@@ -139,47 +223,53 @@ impl IconAtlas {
 /// Final (sized) icons are written directly into the atlas memory.
 struct IconLoader {
     size_px: i32,
-    theming: IconThemeIndex,
-    load_cache: Vec<u8>,      // Used for holding raw loaded data (e.g. png bytes of svg strings)
-    full_png_buffer: Vec<u8>, // Holds full-sized image (eg. when loading pngs) before scaling to icon size
+    theming: Option<IconThemeIndex>, // Built on the first theme lookup (parsing the themes is the slow part)
+    load_cache: Vec<u8>,             // Used for holding raw loaded data (e.g. png bytes of svg strings)
+    full_png_buffer: Vec<u8>,        // Holds full-sized image (eg. when loading pngs) before scaling to icon size
 }
 
 impl IconLoader {
     fn new(icon_size_px: i32) -> Self {
-        let timer = Instant::now();
-        let theme_index = IconThemeIndex::load_preferred_theme(cfg::ICON_THEME, icon_size_px as u16);
-        if cfg::SHOW_LOAD_TIME {
-            println!("Loaded icon themes in {} us", timer.elapsed().as_micros());
-            println!("{}", theme_index.debug_summary());
-        }
-
         let init_capacity = BYTES_PER_PIXEL * 1024 * 1024;
         Self {
             size_px: icon_size_px,
-            theming: theme_index,
+            theming: None,
             load_cache: Vec::with_capacity(init_capacity),
             full_png_buffer: Vec::with_capacity(init_capacity),
         }
     }
 
-    /// Loads the icon named by a `.desktop` `Icon=` value as `size` x `size`
-    /// premultiplied-BGRA pixels, written into `dst`, which must be exactly one
-    /// icon slot (`size` x `size` x 4 bytes). Returns `None` if no icon is found
+    /// The theme index, built first if this is the first time it's needed
+    fn get_theming(&mut self) -> &IconThemeIndex {
+        self.theming.get_or_insert_with(|| {
+            let timer = Instant::now();
+            let theme_index = IconThemeIndex::load_preferred_theme(cfg::ICON_THEME, self.size_px as u16);
+            if cfg::SHOW_LOAD_TIME {
+                println!("Loaded icon themes in {} us", timer.elapsed().as_micros());
+                println!("{}", theme_index.debug_summary());
+            }
+            theme_index
+        })
+    }
+
+    /// Loads the icon named by a `.desktop` `Icon=` value as `size_px` x `size_px`
+    /// premultiplied-BGRA pixels, written into `dst`, which must be exactly
+    /// `size_px` x `size_px` x 4 bytes. Returns `None` if no icon is found
     /// or it can't be used (e.g. an unsupported format like xpm), in which case
     /// `dst` may be left partly written.
-    fn load_icon_image(&mut self, name: &str, dst: &mut [u8]) -> Option<()> {
+    fn load_icon_image(&mut self, name: &str, size_px: i32, dst: &mut [u8]) -> Option<()> {
         let path = self.resolve_path(name)?;
         match path.extension()?.to_str()? {
             "png" => {
                 let (src_w, src_h) = self.decode_png_to_premultiplied_bgra(&path)?;
-                let size_px = self.size_px as usize;
-                if src_w == size_px && src_h == size_px {
+                let size = size_px as usize;
+                if src_w == size && src_h == size {
                     dst.copy_from_slice(&self.full_png_buffer);
                 } else {
-                    resize_with_avg(&self.full_png_buffer, (src_w, src_h), dst, size_px);
+                    resize_with_avg(&self.full_png_buffer, (src_w, src_h), dst, size);
                 }
             }
-            "svg" => self.render_svg_to_premultiplied_bgra(&path, dst)?,
+            "svg" => self.render_svg_to_premultiplied_bgra(&path, size_px, dst)?,
             _ => return None,
         }
         Some(())
@@ -225,20 +315,20 @@ impl IconLoader {
         Some((width, height))
     }
 
-    /// Reads the SVG file at `path` and renders it at the loader's size into `dst`.
-    fn render_svg_to_premultiplied_bgra(&mut self, path: &Path, dst: &mut [u8]) -> Option<()> {
+    /// Reads the SVG file at `path` and renders it at `size_px` into `dst`.
+    fn render_svg_to_premultiplied_bgra(&mut self, path: &Path, size_px: i32, dst: &mut [u8]) -> Option<()> {
         self.load_cache.clear();
         File::open(path).ok()?.read_to_end(&mut self.load_cache).ok()?;
-        render_svg_data(&self.load_cache, self.size_px, dst)
+        render_svg_data(&self.load_cache, size_px, dst)
     }
 
     /// `Icon=` is either an absolute path or a theme icon name to look up.
-    fn resolve_path(&self, name: &str) -> Option<PathBuf> {
+    fn resolve_path(&mut self, name: &str) -> Option<PathBuf> {
         let as_path = Path::new(name);
         if as_path.is_absolute() {
             return Some(as_path.to_path_buf());
         }
-        self.theming.get_icon_path(name)
+        self.get_theming().get_icon_path(name)
     }
 }
 
@@ -265,6 +355,17 @@ fn render_svg_data(svg: &[u8], size_px: i32, dst: &mut [u8]) -> Option<()> {
         px.swap(0, 2);
     }
     Some(())
+}
+
+/// Copies the `src_size` x `src_size` pixels `src` into the middle of the (larger or equal) `dst_size` x `dst_size`
+/// square `dst`. Everything else in `dst` is cleared to transparent.
+fn copy_centered(src: &[u8], src_size: usize, dst: &mut [u8], dst_size: usize) {
+    dst.fill(0);
+    let offset = (dst_size - src_size) / 2;
+    for (row, src_row) in src.chunks_exact(src_size * BYTES_PER_PIXEL).enumerate() {
+        let start = ((row + offset) * dst_size + offset) * BYTES_PER_PIXEL;
+        dst[start..start + src_row.len()].copy_from_slice(src_row);
+    }
 }
 
 /// Multiplies a color channel by alpha (both 0-255), rounding to nearest.
