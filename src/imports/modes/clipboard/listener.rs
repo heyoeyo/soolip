@@ -26,7 +26,7 @@ const TEXT_MIME_PREFERENCE: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING
 const PASSWORD_HINT_MIME: &str = "x-kde-passwordManagerHint";
 
 // Copies larger than this are ignored (the blocking read would otherwise stall the launcher)
-const MAX_ENTRY_BYTES: u64 = 48 * 1024; // Roughly 2.5MB for 50 entries
+const MAX_ENTRY_BYTES: u64 = 5 * 1024;
 const MIN_ENTRY_BYTES: u64 = 3;
 
 /// What came out of reading a copy. Too large/small aren't I/O errors, but expected reasons to skip an entry

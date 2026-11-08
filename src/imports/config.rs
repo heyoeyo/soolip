@@ -4,6 +4,7 @@ use std::time::Duration;
 pub const DISPLAY_WIDTH: i32 = 680;
 pub const NUM_ROWS: usize = 10;
 pub const CALC_NUM_HISTORY: usize = 20;
+pub const CLIPBOARD_LARGE_TEXT_THRESHOLD: usize = 500;
 pub const SEARCH_WINDOW_BG_COLOR_BGRA: [u8; 4] = [0x40, 0x40, 0x40, 0xFF];
 
 // Show a regular (xdg_shell) window instead of a wlr-layer-shell overlay.
@@ -27,7 +28,8 @@ pub const FONT_BYTES: &[u8] = include_bytes!("../resources/SourceCodePro-Regular
 pub const MODE_ICON_CLIPBOARD_NAME: &str = "edit-copy"; // Shown next to the input
 pub const MODE_ICON_SIZE: i32 = 32; // Drawn size of the mode icon, centered in its (ICON_SIZE) slot
 pub const KIND_ICON_SIZE: i32 = 24; // Drawn size of the kind icons, centered in their (ICON_SIZE) slots
-pub const KIND_ICON_TEXT_NAME: &str = "format-text-plaintext-symbolic";
+pub const KIND_ICON_SMALL_TEXT_NAME: &str = "format-text-plaintext-symbolic";
+pub const KIND_ICON_LARGE_TEXT_NAME: &str = "format-justify-left-symbolic";
 pub const KIND_ICON_URL_NAME: &str = "link-symbolic";
 pub const KIND_ICON_PATH_NAME: &str = "folder-documents-symbolic";
 

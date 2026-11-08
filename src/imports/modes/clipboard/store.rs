@@ -25,7 +25,8 @@ const FILE_MAGIC: &[u8] = b"applauncher-clipboard-v1\n";
 /// What a copied piece of text looks like, so entries can be shown (and later filtered) by kind
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EntryKind {
-    Text,
+    SmallText,
+    LargeText,
     Url,
     Path,
 }
@@ -35,30 +36,44 @@ impl EntryKind {
     /// whitespace can be a URL or path (so a path containing a space is just text for now).
     fn classify(text_str: &str) -> Self {
         let trimmed_str = text_str.trim();
-        if trimmed_str.is_empty() || trimmed_str.contains(char::is_whitespace) {
-            return EntryKind::Text;
+
+        // Early spaces imply text. We check this first to shortcut other checks
+        // -> especially file paths, which can confuse us otherwise (e.g. '// This' can look like a file path)
+        if trimmed_str.is_empty()
+            || trimmed_str
+                .get(..200)
+                .unwrap_or(trimmed_str)
+                .contains(char::is_whitespace)
+        {
+            return check_text_type(trimmed_str);
         }
-        // Note: 'file://' links point at a file, so they count as paths rather than URLs
-        let is_path = trimmed_str.starts_with("file://")
-            || ["/", "~/", "./", "../"]
-                .iter()
-                .any(|prefix_str| trimmed_str.starts_with(prefix_str));
+
+        // Check if the string starts like a path (have to do this before urls to catch 'file' protocol)
+        // -> Note this doesn't check if the path is valid on the current system!
+        let is_path = ["file://", "/", "~/", "./", "../"]
+            .iter()
+            .any(|prefix_str| trimmed_str.starts_with(prefix_str));
         if is_path {
             return EntryKind::Path;
         }
-        if let Some((scheme_str, rest_str)) = trimmed_str.split_once("://")
+
+        // Check if the first few characters look like <protocol>://<address>
+        if let Some((scheme_str, rest_str)) = trimmed_str.get(..10).unwrap_or(trimmed_str).split_once("://")
             && is_url_scheme(scheme_str)
             && !rest_str.is_empty()
         {
             return EntryKind::Url;
         }
-        EntryKind::Text
+
+        // If we get this far, assume it's text
+        check_text_type(trimmed_str)
     }
 
     /// The icon drawn at the left of the entry's row
     pub fn get_icon(self) -> ReservedIcon {
         match self {
-            EntryKind::Text => ReservedIcon::CBPlainText,
+            EntryKind::SmallText => ReservedIcon::CBSmallText,
+            EntryKind::LargeText => ReservedIcon::CBLargeText,
             EntryKind::Url => ReservedIcon::CBUrl,
             EntryKind::Path => ReservedIcon::CBPath,
         }
@@ -70,6 +85,14 @@ fn is_url_scheme(scheme_str: &str) -> bool {
     let mut char_iter = scheme_str.chars();
     char_iter.next().is_some_and(|c| c.is_ascii_alphabetic())
         && char_iter.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// Helper used to (quickly) check for large vs small text entries
+fn check_text_type(s: &str) -> EntryKind {
+    if s.len() > cfg::CLIPBOARD_LARGE_TEXT_THRESHOLD || s.as_bytes().contains(&b'\n') {
+        return EntryKind::LargeText;
+    }
+    EntryKind::SmallText
 }
 
 /// Current time as unix seconds (0 if the system clock is somehow set before 1970)
@@ -246,7 +269,7 @@ mod tests {
             "1http://x",
             "http://",
         ] {
-            assert_eq!(EntryKind::classify(text_str), EntryKind::Text, "'{text_str}'");
+            assert_eq!(EntryKind::classify(text_str), EntryKind::SmallText, "'{text_str}'");
         }
     }
 

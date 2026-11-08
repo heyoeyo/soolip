@@ -22,15 +22,17 @@ enum IconState {
 #[derive(Clone, Copy)]
 pub enum ReservedIcon {
     CBMode,
-    CBPlainText,
+    CBSmallText,
+    CBLargeText,
     CBUrl,
     CBPath,
 }
 
 impl ReservedIcon {
-    const ALL: [ReservedIcon; 4] = [
+    const ALL: [ReservedIcon; 5] = [
         ReservedIcon::CBMode,
-        ReservedIcon::CBPlainText,
+        ReservedIcon::CBSmallText,
+        ReservedIcon::CBLargeText,
         ReservedIcon::CBUrl,
         ReservedIcon::CBPath,
     ];
@@ -38,7 +40,8 @@ impl ReservedIcon {
     fn get_name(self) -> &'static str {
         match self {
             ReservedIcon::CBMode => cfg::MODE_ICON_CLIPBOARD_NAME,
-            ReservedIcon::CBPlainText => cfg::KIND_ICON_TEXT_NAME,
+            ReservedIcon::CBSmallText => cfg::KIND_ICON_SMALL_TEXT_NAME,
+            ReservedIcon::CBLargeText => cfg::KIND_ICON_LARGE_TEXT_NAME,
             ReservedIcon::CBUrl => cfg::KIND_ICON_URL_NAME,
             ReservedIcon::CBPath => cfg::KIND_ICON_PATH_NAME,
         }
@@ -48,7 +51,7 @@ impl ReservedIcon {
     fn get_draw_size(self) -> i32 {
         match self {
             ReservedIcon::CBMode => cfg::MODE_ICON_SIZE,
-            ReservedIcon::CBPlainText | ReservedIcon::CBUrl | ReservedIcon::CBPath => cfg::KIND_ICON_SIZE,
+            _ => cfg::KIND_ICON_SIZE,
         }
     }
 
