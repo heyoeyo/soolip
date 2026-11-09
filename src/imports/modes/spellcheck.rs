@@ -18,6 +18,14 @@ impl SpellcheckMode {
     pub fn new() -> Self {
         Self { results: None }
     }
+
+    /// Reports the current number of spellcheck matches (e.g. total row count in UI)
+    pub fn get_num_matches(&self) -> usize {
+        match self.results.as_ref() {
+            Some(results) => results.rows.len(),
+            None => 0,
+        }
+    }
 }
 
 impl Mode for SpellcheckMode {
@@ -37,7 +45,7 @@ impl Mode for SpellcheckMode {
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
-        let Some(word_str) = self.results.as_ref().and_then(|list| list.selection()) else {
+        let Some(word_str) = self.results.as_ref().and_then(|list| list.get_selection()) else {
             return EnterAction::Stay;
         };
         match copy_to_clipboard(word_str) {
@@ -59,7 +67,7 @@ impl Mode for SpellcheckMode {
         };
 
         // Spell-check rows: plain text, no icons
-        for (row, (text_str, is_selected)) in results.rows(cfg::NUM_ROWS).enumerate() {
+        for (row, (text_str, is_selected)) in results.get_visible_row_data(cfg::NUM_ROWS).enumerate() {
             let row_rect = renderer.layout.list_row(row);
             let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
             if is_selected {
@@ -184,7 +192,7 @@ impl SpellcheckResults {
 
     /// Up to `visible_rows` rows starting at the scroll position, each with its text
     /// and whether it is the selected one.
-    fn rows(&self, visible_rows: usize) -> impl Iterator<Item = (&str, bool)> {
+    fn get_visible_row_data(&self, visible_rows: usize) -> impl Iterator<Item = (&str, bool)> {
         self.rows
             .iter()
             .enumerate()
@@ -194,7 +202,7 @@ impl SpellcheckResults {
     }
 
     /// The highlighted text, or `None` if there are no rows.
-    fn selection(&self) -> Option<&str> {
+    fn get_selection(&self) -> Option<&str> {
         let row_idx = self.selection.get_selected()?;
         self.rows.get(row_idx).map(String::as_str)
     }
@@ -272,13 +280,13 @@ mod tests {
     #[test]
     fn correct_word_is_the_only_row() {
         let list = SpellcheckResults::from_check("the", SpellcheckResponse::Correct);
-        assert_eq!(list.rows(5).collect::<Vec<_>>(), [("the", true)]);
+        assert_eq!(list.get_visible_row_data(5).collect::<Vec<_>>(), [("the", true)]);
     }
 
     #[test]
     fn empty_results_explain_themselves_in_the_note() {
         let list = SpellcheckResults::from_check("qzxv", SpellcheckResponse::NoSuggestions);
-        assert_eq!(list.selection(), None);
+        assert_eq!(list.get_selection(), None);
         assert_eq!(list.get_note(), (true, "No suggestions for 'qzxv'"));
     }
 
@@ -286,11 +294,11 @@ mod tests {
     fn single_steps_wrap_and_big_jumps_clamp() {
         let mut list = suggestions(&["a", "b", "c"]);
         assert!(list.move_selection(-1, 5));
-        assert_eq!(list.selection(), Some("c"));
+        assert_eq!(list.get_selection(), Some("c"));
         assert!(list.move_selection(1, 5));
-        assert_eq!(list.selection(), Some("a"));
+        assert_eq!(list.get_selection(), Some("a"));
         assert!(list.move_selection(5, 5));
-        assert_eq!(list.selection(), Some("c"));
+        assert_eq!(list.get_selection(), Some("c"));
         assert!(!list.move_selection(5, 5));
         assert!(list.move_selection_to_start(5));
         assert!(!list.move_selection_to_start(5));
@@ -299,8 +307,14 @@ mod tests {
     #[test]
     fn long_suggestion_lists_scroll() {
         let mut list = suggestions(&["a", "b", "c", "d", "e"]);
-        assert_eq!(list.rows(2).collect::<Vec<_>>(), [("a", true), ("b", false)]);
+        assert_eq!(
+            list.get_visible_row_data(2).collect::<Vec<_>>(),
+            [("a", true), ("b", false)]
+        );
         assert!(list.move_selection_to_end(2));
-        assert_eq!(list.rows(2).collect::<Vec<_>>(), [("d", false), ("e", true)]);
+        assert_eq!(
+            list.get_visible_row_data(2).collect::<Vec<_>>(),
+            [("d", false), ("e", true)]
+        );
     }
 }

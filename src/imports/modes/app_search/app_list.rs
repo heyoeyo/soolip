@@ -269,6 +269,11 @@ impl AppList {
         (list, icon_names)
     }
 
+    /// Number of ordered entries after filtering by query
+    pub fn get_num_queried(&self) -> usize {
+        return self.order.len();
+    }
+
     /// Replaces every comment with `f(comment)`, e.g. to shorten them once up
     /// front instead of on every draw.
     pub fn map_comments(&mut self, mut f: impl FnMut(&str) -> String) {

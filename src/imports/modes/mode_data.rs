@@ -1,11 +1,11 @@
 use crate::imports;
 use imports::config as cfg;
 use imports::icons::ReservedIcon;
-use imports::modes::Mode;
 use imports::modes::app_search::AppSearchMode;
 use imports::modes::calculator::CalculatorMode;
 use imports::modes::clipboard::ClipboardMode;
 use imports::modes::spellcheck::SpellcheckMode;
+use imports::modes::{EnterAction, Mode};
 use imports::renderer::{ModeIndicator, Renderer};
 
 /// Which UI a window process shows, chosen when it starts
@@ -117,6 +117,29 @@ impl ModeData {
         };
         let new_active_mode = ActiveMode::from_trigger(text)?;
         Some(self.set_mode(new_active_mode))
+    }
+
+    /// Enter was pressed. Let the active mode decide what to do with this...
+    /// As a convenience, if the input would only make sense as a calculation we allow
+    /// an auto-switch into calculator mode before triggering the enter response
+    pub fn on_enter(&mut self, query_str: &str) -> EnterAction {
+        if let ModeData::Launcher(modes) = self {
+            let may_need_calculator_switch = match modes.active_mode {
+                ActiveMode::Calculator => false,
+                ActiveMode::AppSearch => modes.appsearch.get_num_queried() == 0,
+                ActiveMode::Spellcheck => {
+                    let few_matches = modes.spellcheck.get_num_matches() <= 1;
+                    few_matches && query_str.chars().any(|c| c.is_ascii_digit())
+                }
+            };
+
+            if may_need_calculator_switch && CalculatorMode::is_valid_expression(query_str) {
+                modes.active_mode = ActiveMode::Calculator;
+                modes.calculator.on_query_changed(query_str);
+            }
+        }
+
+        self.get_mut().on_enter(query_str)
     }
 
     /// Set new active mode. Returns true if mode actually changed (always false for UIs without switchable modes)

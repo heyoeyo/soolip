@@ -109,7 +109,7 @@ impl LauncherState {
                 println!("Escape pressed, exiting");
                 std::process::exit(0);
             }
-            KeyAction::Enter => match self.mode_data.get_mut().on_enter(user_input.as_str()) {
+            KeyAction::Enter => match self.mode_data.on_enter(user_input.as_str()) {
                 EnterAction::Stay => {}
                 EnterAction::Exit => std::process::exit(0),
                 EnterAction::UpdateInput { text_str } => {

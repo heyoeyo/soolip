@@ -9,6 +9,7 @@ use imports::config as cfg;
 use imports::layout::{Layout, Rect};
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
+use parser::evaluate;
 use preview::CalcPreviewState;
 
 /// Where the calculator's own parts go within the list area of the shared `Layout`.
@@ -43,6 +44,11 @@ impl CalculatorMode {
             layout: CalcLayout::new(layout),
         }
     }
+
+    /// Whether `query_str` is a complete expression that evaluates to a valid result
+    pub fn is_valid_expression(query_str: &str) -> bool {
+        evaluate(query_str.trim()).is_ok()
+    }
 }
 
 impl Mode for CalculatorMode {
@@ -62,14 +68,18 @@ impl Mode for CalculatorMode {
 
     /// A selected history row is recalled; otherwise the live expression is saved.
     /// Either way the result replaces the input. Incomplete expressions do nothing.
+    /// The result is copied to the clipboard, except when the live input was just a number (nothing was calculated)
     fn on_enter(&mut self, query_str: &str) -> EnterAction {
-        let result_str = match self.history.get_selected_result() {
-            Some(history_result_str) => Some(history_result_str.to_string()),
-            None => self.history.commit(query_str.trim()),
+        let (result_str, is_from_history) = match self.history.get_selected_result() {
+            Some(history_result_str) => (Some(history_result_str.to_string()), true),
+            None => (self.history.commit(query_str.trim()), false),
         };
         match result_str {
             Some(text_str) => {
-                let _ = copy_to_clipboard(&text_str);
+                let is_bare_number = !is_from_history && query_str.trim() == text_str;
+                if !is_bare_number {
+                    let _ = copy_to_clipboard(&text_str);
+                }
                 EnterAction::UpdateInput { text_str }
             }
             None => EnterAction::Stay,
@@ -136,5 +146,20 @@ impl Mode for CalculatorMode {
                 .list_text
                 .draw_text_right(&mut renderer.display_buffer, result_str, content_rect, None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CalculatorMode;
+
+    #[test]
+    fn valid_expressions_are_detected() {
+        assert!(CalculatorMode::is_valid_expression("5 + 5"));
+        assert!(CalculatorMode::is_valid_expression("  2*(3+4) "));
+        assert!(!CalculatorMode::is_valid_expression(""));
+        assert!(!CalculatorMode::is_valid_expression("5 +"));
+        assert!(!CalculatorMode::is_valid_expression("firefox"));
+        assert!(!CalculatorMode::is_valid_expression("1/0"));
     }
 }

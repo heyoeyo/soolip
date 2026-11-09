@@ -28,6 +28,11 @@ impl AppSearchMode {
         Self { apps_list, icon_atlas_start_idx }
     }
 
+    /// Get total count of entries in the current (filtered) listing
+    pub fn get_num_queried(&self) -> usize {
+        self.apps_list.get_num_queried()
+    }
+
     /// Prints (and shows a notification of) where the selected app's desktop file is
     pub fn debug_desktop_entry(&self, icons: &mut IconData) {
         if let Some((app_index, app, details)) = self.apps_list.get_selection() {
