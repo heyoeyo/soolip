@@ -168,6 +168,7 @@ pub enum KeyAction {
     ScrollToStart,
     ScrollToEnd,
     InsertText(String),
+    Paste,
     DeleteCharLeft,
     DeleteCharRight,
     DeleteWordLeft,
@@ -208,6 +209,7 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool) -> Option<KeyA
         (k::KEY_i | k::KEY_I, true) => Some(KeyAction::DebugDesktopEntry),
         (k::KEY_e | k::KEY_E, true) => Some(KeyAction::DebugExec),
         (k::KEY_grave, true) => Some(KeyAction::SwitchUi),
+        (k::KEY_v | k::KEY_V, true) => Some(KeyAction::Paste),
         // Keys like Tab/Enter/Escape also report utf8, but as control
         // characters (as does Ctrl+letter), so only genuine text is inserted.
         _ if !utf8.is_empty() && !utf8.chars().any(char::is_control) => Some(KeyAction::InsertText(utf8.to_owned())),

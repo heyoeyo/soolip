@@ -25,6 +25,21 @@ pub fn copy_to_clipboard(text: &str) -> io::Result<()> {
     }
 }
 
+/// Reads the current Wayland clipboard text using `wl-paste`. Blocks until `wl-paste` finishes, which depends on
+/// the program that owns the clipboard responding. Errors if the clipboard is empty or holds no text.
+pub fn paste_from_clipboard() -> io::Result<String> {
+    // Note: '--no-newline' stops wl-paste from adding its own trailing newline
+    let output = Command::new("wl-paste")
+        .arg("--no-newline")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!("wl-paste exited with {}", output.status)));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// Starts another copy of this program (with an optional command line argument) and doesn't wait for it.
 pub fn spawn_self(arg: Option<&str>) -> io::Result<()> {
     // Note: The child isn't waited on. It keeps running after we exit (and is cleaned up by the system)

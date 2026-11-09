@@ -47,6 +47,25 @@ impl UserTextInput {
         self.cursor_idx += s.len();
     }
 
+    /// Inserts pasted text at the caret, flattened to fit a single line: leading/trailing whitespace is trimmed,
+    /// inner newlines/tabs become spaces and other control characters are dropped. Returns whether anything changed.
+    pub fn insert_pasted_str(&mut self, s: &str) -> bool {
+        let cleaned_str: String = s
+            .trim()
+            .chars()
+            .filter_map(|c| match c {
+                '\n' | '\r' | '\t' => Some(' '),
+                c if c.is_control() => None,
+                c => Some(c),
+            })
+            .collect();
+        if cleaned_str.is_empty() {
+            return false;
+        }
+        self.insert_str(&cleaned_str);
+        true
+    }
+
     /// Removes the char before the caret. Returns whether anything changed.
     pub fn backspace(&mut self) -> bool {
         let Some(ch) = self.before_cursor().chars().next_back() else {
@@ -165,6 +184,18 @@ mod tests {
         assert_eq!(t.as_str(), "hlo");
         t.insert_str("é");
         assert_eq!(t.as_str(), "hélo");
+    }
+
+    #[test]
+    fn pasted_text_is_flattened_to_one_line() {
+        let mut t = UserTextInput::new();
+        t.insert_str("ab");
+        assert!(t.move_left());
+        assert!(t.insert_pasted_str("\n 1+\n2\t=\x07 3 \n"));
+        assert_eq!(t.as_str(), "a1+ 2 = 3b");
+        assert_eq!(t.before_cursor(), "a1+ 2 = 3");
+        assert!(!t.insert_pasted_str(" \n "));
+        assert_eq!(t.as_str(), "a1+ 2 = 3b");
     }
 
     #[test]

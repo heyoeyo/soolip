@@ -6,7 +6,7 @@ use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
 use imports::modes::{ActiveMode, EnterAction, ModeData, SelectionChangeRequest, UiKind};
 use imports::renderer::Renderer;
-use imports::system_access::spawn_self;
+use imports::system_access::{paste_from_clipboard, spawn_self};
 use imports::user_input::UserTextInput;
 use imports::wayland_window::WaylandWindow;
 
@@ -135,6 +135,15 @@ impl LauncherState {
                     query_changed = true;
                     redraw = true;
                 }
+            },
+            KeyAction::Paste => match paste_from_clipboard() {
+                // Note: Pasting bypasses the mode trigger check, so pasting '=' or '?' doesn't switch modes
+                Ok(text) => {
+                    let is_changed = user_input.insert_pasted_str(&text);
+                    query_changed = is_changed;
+                    redraw = is_changed;
+                }
+                Err(err) => eprintln!("Failed to paste from clipboard: {err}"),
             },
             KeyAction::DeleteCharLeft => {
                 if user_input.is_empty() {
