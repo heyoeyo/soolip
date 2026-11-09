@@ -82,8 +82,14 @@ impl LauncherState {
         self.needs_redraw = false;
 
         let (mode_icon, mode_placeholder) = self.mode_data.get_render_data();
-        self.renderer
-            .draw_shared_background(&self.user_input, mode_icon, mode_placeholder, self.is_focused);
+        let input_badge = self.mode_data.get_mut().get_input_badge();
+        self.renderer.draw_shared_background(
+            &self.user_input,
+            mode_icon,
+            mode_placeholder,
+            input_badge,
+            self.is_focused,
+        );
 
         self.mode_data.get_mut().draw(&mut self.renderer);
         self.renderer.draw_render_time(redraw_start);

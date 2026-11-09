@@ -1,5 +1,5 @@
 use crate::imports;
-use imports::renderer::Renderer;
+use imports::renderer::{InputBadge, Renderer};
 
 /// A way to indicate a selection change to the current active mode
 pub enum SelectionChangeRequest {
@@ -25,6 +25,11 @@ pub trait Mode {
     /// Enter was pressed. By default nothing happens
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
         EnterAction::Stay
+    }
+
+    /// A small tag to show at the right of the input box. By default there isn't one
+    fn get_input_badge(&self) -> Option<InputBadge> {
+        None
     }
 
     /// Adjust selection of current mode. Returns true if anything changed (so a redraw is needed)

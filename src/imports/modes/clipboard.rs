@@ -7,9 +7,10 @@ use std::fmt::Write;
 
 use crate::imports;
 use imports::config as cfg;
+use imports::instance_lock::check_is_daemon_running;
 use imports::list_selection::ListSelection;
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
-use imports::renderer::Renderer;
+use imports::renderer::{InputBadge, Renderer};
 use imports::system_access::copy_to_clipboard;
 use store::{ClipboardEntry, get_unix_seconds_now};
 
@@ -38,6 +39,7 @@ fn write_lowercase(out_buf: &mut String, text_str: &str) {
 /// again. The history is recorded by the clipboard daemon, this only shows what was loaded when it was created.
 pub struct ClipboardMode {
     store: ClipboardStore,    // The history, newest first
+    is_daemon_running: bool,  // Checked once at start-up, indicates if clipboard history is active
     order: Vec<usize>,        // Indices into the store's entries matching the query, newest first
     selection: ListSelection, // Rows are positions in `order` (not indices into the entries)
     footer_buf: String,       // Scratch space for the footer's text (age and size), re-used on every draw
@@ -54,6 +56,7 @@ impl ClipboardMode {
     pub fn from_store(store: ClipboardStore) -> Self {
         let mut mode = Self {
             store,
+            is_daemon_running: check_is_daemon_running(),
             order: Vec::with_capacity(cfg::CLIPBOARD_MAX_ENTRIES + 1),
             selection: ListSelection::new(),
             footer_buf: String::with_capacity(32),
@@ -95,6 +98,14 @@ impl ClipboardMode {
 impl Mode for ClipboardMode {
     fn on_query_changed(&mut self, query_str: &str) {
         self.order_by_query(query_str);
+    }
+
+    fn get_input_badge(&self) -> Option<InputBadge> {
+        (!self.is_daemon_running).then_some(InputBadge {
+            text_str: "OFF",
+            bg_color_bgra: cfg::INPUT_BADGE_OFF_BG_COLOR_BGRA,
+            txt_color_bgr: cfg::INPUT_BADGE_TXT_COLOR_BGR,
+        })
     }
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {

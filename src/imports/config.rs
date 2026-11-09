@@ -65,6 +65,12 @@ pub const CLIPBOARD_HISTORY_FILE_NAME: &str = "clipboard_history"; // Written by
 pub const MODE_ICON_GAP: i32 = 12; // Space between the mode icon and the input text
 pub const CARET_COLOR_BGRA: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
 
+// Small tag drawn at the far right of the input box (e.g. 'off' when the clipboard daemon isn't running)
+pub const INPUT_BADGE_HEIGHT: i32 = 22;
+pub const INPUT_BADGE_PADDING_X: i32 = 8; // Space left and right of the badge's text, inside its box
+pub const INPUT_BADGE_TXT_COLOR_BGR: [u8; 3] = [0xEE, 0xEE, 0xEE];
+pub const INPUT_BADGE_OFF_BG_COLOR_BGRA: [u8; 4] = [0x4A, 0x2A, 0xA0, 0xFF];
+
 // Result list drawn below the text box. All rows sit inside the list's padding,
 // and each row's highlight and content are inset further, as set below.
 pub const LIST_ROW_HEIGHT: i32 = 48;

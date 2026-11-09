@@ -17,6 +17,14 @@ pub enum ModeIndicator {
     Icon(ReservedIcon),  // A theme icon
 }
 
+/// A small tag drawn at the right of the input box, which a mode can use to show some status
+#[derive(Clone, Copy)]
+pub struct InputBadge {
+    pub text_str: &'static str,
+    pub bg_color_bgra: [u8; 4],
+    pub txt_color_bgr: [u8; 3],
+}
+
 /// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
 /// that are shared by every mode. The fields are public so a mode can draw its own list area with
 /// them, e.g. `renderer.list_text.draw_text(&mut renderer.display_buffer, ...)`.
@@ -44,12 +52,13 @@ impl Renderer {
     }
 
     /// Clears the frame, then draws everything that looks the same in every mode: the window background,
-    /// the dividers, the footer band, the input box (glyph, text/placeholder and caret) and the border.
+    /// the dividers, the footer band, the input box (glyph, text/placeholder, caret and badge) and the border.
     pub fn draw_shared_background(
         &mut self,
         user_input: &UserTextInput,
         mode_indicator: ModeIndicator,
         placeholder_str: &str,
+        input_badge: Option<InputBadge>,
         is_focused: bool,
     ) {
         self.display_buffer.fill(cfg::SEARCH_WINDOW_BG_COLOR_BGRA);
@@ -97,6 +106,24 @@ impl Renderer {
         let caret_x = self.input_text.caret_x(input_text_rect, user_input.before_cursor());
         let caret_y = self.input_text.caret_y_range(input_text_rect);
         self.display_buffer.draw_vline(caret_x, caret_y, cfg::CARET_COLOR_BGRA);
+
+        // Badge box hugs its text, and is right-aligned & vertically centered in the input row
+        // Note: This is drawn over the input text (which isn't clipped), so very long input will run underneath it
+        if let Some(badge) = input_badge {
+            let badge_w = self.footer_text.text_width(badge.text_str).round() as i32 + 2 * cfg::INPUT_BADGE_PADDING_X;
+            let badge_xy = (
+                input_content_rect.right() - badge_w,
+                input_content_rect.y + (input_content_rect.h - cfg::INPUT_BADGE_HEIGHT) / 2,
+            );
+            let badge_rect = Rect::new(badge_xy, (badge_w, cfg::INPUT_BADGE_HEIGHT));
+            self.display_buffer.fill_rect(badge_rect, badge.bg_color_bgra);
+            self.footer_text.draw_text_center(
+                &mut self.display_buffer,
+                badge.text_str,
+                badge_rect,
+                Some(badge.txt_color_bgr),
+            );
+        }
 
         // Draw outer-most border
         let border_color = if is_focused {
