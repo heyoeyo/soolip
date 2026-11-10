@@ -32,6 +32,19 @@ pub trait Mode {
         None
     }
 
+    /// Tab was pressed. The query is passed along because this may change what the list shows.
+    /// Returns true if anything changed (so a redraw is needed). By default nothing happens
+    fn on_tab(&mut self, _query_str: &str) -> bool {
+        false
+    }
+
+    /// Left (delta is -1) or right (delta is 1) was pressed. Returns None if the mode isn't interested, so the input's
+    /// caret moves as normal, or Some(redraw_needed) if the mode handled it. The query is passed along because
+    /// handling this may change what the list shows. By default the key is left to the caret
+    fn on_horizontal_arrow(&mut self, _delta: isize, _query_str: &str) -> Option<bool> {
+        None
+    }
+
     /// Adjust selection of current mode. Returns true if anything changed (so a redraw is needed)
     fn change_selection(&mut self, request: SelectionChangeRequest) -> bool;
 

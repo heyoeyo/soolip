@@ -174,12 +174,24 @@ impl LauncherState {
                 query_changed = user_input.delete_word_right();
                 redraw = query_changed;
             }
-            KeyAction::MoveCharLeft => redraw = user_input.move_left(),
-            KeyAction::MoveCharRight => redraw = user_input.move_right(),
+            KeyAction::MoveCharLeft | KeyAction::MoveCharRight => {
+                let delta = if matches!(action, KeyAction::MoveCharLeft) {
+                    -1
+                } else {
+                    1
+                };
+                // Note: The mode gets first go at the key, and the caret only moves if it isn't interested
+                redraw = match self.mode_data.get_mut().on_horizontal_arrow(delta, user_input.as_str()) {
+                    Some(is_handled_redraw) => is_handled_redraw,
+                    None if delta < 0 => user_input.move_left(),
+                    None => user_input.move_right(),
+                };
+            }
             KeyAction::MoveWordLeft => redraw = user_input.move_word_left(),
             KeyAction::MoveWordRight => redraw = user_input.move_word_right(),
             KeyAction::MoveToStart => redraw = user_input.home(),
             KeyAction::MoveToEnd => redraw = user_input.end(),
+            KeyAction::Tab => redraw = self.mode_data.get_mut().on_tab(user_input.as_str()),
             KeyAction::SwitchUi => self.request_ui_switch(),
             KeyAction::DebugDesktopEntry => {
                 if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {

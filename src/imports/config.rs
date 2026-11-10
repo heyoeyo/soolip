@@ -36,6 +36,7 @@ pub const KIND_ICON_PATH_NAME: &str = "folder-documents-symbolic";
 // Each section (input, list, footer) has its own text drawer, so its own font size.
 pub const INPUT_FONT_SIZE: f32 = 28.0;
 pub const LIST_FONT_SIZE: f32 = 20.0;
+pub const CLIPBOARD_LIST_FONT_SIZE: f32 = 14.0;
 pub const FOOTER_FONT_SIZE: f32 = 12.0;
 
 // Thin border around the whole window, inside the window's width.
@@ -90,6 +91,14 @@ pub const CALC_EQUALS_W: i32 = 24; // Width reserved around the '=' (also the ga
 pub const CALC_ROW_LINE_COLOR_BGRA: [u8; 4] = [0x58, 0x58, 0x58, 0xFF]; // Line along the top of each history row
 pub const CALC_ROW_LINE_HEIGHT: i32 = 1;
 pub const CALC_ROW_LINE_INSET_X: i32 = 12; // Stops the line short of the row's edges on both sides
+
+// Clipboard mode's category tabs, drawn in the top row(s) of the list area (like the calculator's preview)
+pub const CLIPBOARD_TAB_ROWS: usize = 1;
+pub const CLIPBOARD_TAB_GAP_Y: i32 = 8; // Gap trimmed off the slot's bottom, between the tabs and the entries
+pub const CLIPBOARD_TAB_INSET_X: i32 = 2; // Trimmed off each side of a tab's box, so neighbours don't touch
+pub const CLIPBOARD_LIST_ROWS: usize = NUM_ROWS - CLIPBOARD_TAB_ROWS;
+pub const CLIPBOARD_TAB_FOCUSED_BG_COLOR_BGRA: [u8; 4] = LIST_SELECTED_BG_COLOR_BGRA;
+pub const CLIPBOARD_TAB_UNFOCUSED_BG_COLOR_BGRA: [u8; 4] = [0x4A, 0x4A, 0x4A, 0xFF];
 
 // Footer below the list, reserved for diagnostics text.
 pub const FOOTER_HEIGHT: i32 = 36;

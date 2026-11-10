@@ -182,6 +182,7 @@ pub enum KeyAction {
     DebugDesktopEntry,
     DebugExec,
     SwitchUi, // Closes this UI and opens the other one (launcher <-> clipboard)
+    Tab,      // Up to the active mode (e.g. the clipboard switches between its tabs and the query)
 }
 
 /// Maps a key press to its action, or `None` if the key does nothing.
@@ -190,6 +191,7 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool) -> Option<KeyA
     match (sym.raw(), ctrl) {
         (k::KEY_Escape, _) => Some(KeyAction::Quit),
         (k::KEY_Return | k::KEY_KP_Enter, _) => Some(KeyAction::Enter),
+        (k::KEY_Tab | k::KEY_ISO_Left_Tab, _) => Some(KeyAction::Tab),
         (k::KEY_Up, _) => Some(KeyAction::ScrollRows(-1)),
         (k::KEY_Down, _) => Some(KeyAction::ScrollRows(1)),
         (k::KEY_Page_Up, _) => Some(KeyAction::ScrollRows(-(cfg::NUM_ROWS as isize))),

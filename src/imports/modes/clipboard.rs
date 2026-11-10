@@ -8,11 +8,54 @@ use std::fmt::Write;
 use crate::imports;
 use imports::config as cfg;
 use imports::instance_lock::check_is_daemon_running;
+use imports::layout::Rect;
 use imports::list_selection::ListSelection;
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::{InputBadge, Renderer};
 use imports::system_access::copy_to_clipboard;
+use imports::text_rendering::TextBoxDrawer;
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
+
+/// The category filters shown as tabs above the entries. Declared in display order (left to right)
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum ClipboardTab {
+    Favorite, // Placeholder for now: nothing can be marked as a favorite yet, so it's always empty
+    All,
+    File,
+    Url,
+    Text,
+}
+
+impl ClipboardTab {
+    const TABS: [ClipboardTab; 5] = [
+        ClipboardTab::Favorite,
+        ClipboardTab::All,
+        ClipboardTab::File,
+        ClipboardTab::Url,
+        ClipboardTab::Text,
+    ];
+
+    fn get_label(self) -> &'static str {
+        match self {
+            ClipboardTab::Favorite => "Fav",
+            ClipboardTab::All => "All",
+            ClipboardTab::File => "File",
+            ClipboardTab::Url => "URL",
+            ClipboardTab::Text => "Text",
+        }
+    }
+
+    /// Whether entries of this kind are shown under this tab
+    fn matches_kind(self, kind: EntryKind) -> bool {
+        match self {
+            ClipboardTab::Favorite => false,
+            ClipboardTab::All => true,
+            ClipboardTab::File => matches!(kind, EntryKind::Path),
+            ClipboardTab::Url => matches!(kind, EntryKind::Url),
+            ClipboardTab::Text => matches!(kind, EntryKind::SmallText | EntryKind::LargeText),
+        }
+    }
+}
 
 /// Writes a human readable age/timestamp into a re-usable buffer (out_buf)
 fn write_age_and_size(out_buf: &mut String, age_secs: u64, num_bytes: usize) {
@@ -117,8 +160,11 @@ pub struct ClipboardMode {
     store: ClipboardStore,     // The history, newest first
     preview_strs: Vec<String>, // Row text for each store entry (same order), also what the filter searches
     is_daemon_running: bool,   // Checked once at start-up, indicates if clipboard history is active
-    order: Vec<usize>,         // Indices into the store's entries matching the query, newest first
+    active_tab: ClipboardTab,  // The category filter currently applied
+    is_query_focused: bool,    // Used to toggle text input vs tab control
+    order: Vec<usize>,         // Indices into the store's entries matching tab and query, newest first
     selection: ListSelection,  // Rows are positions in `order` (not indices into the entries)
+    list_text: TextBoxDrawer,  // Draws entry rows (smaller than the other modes' list text)
     footer_buf: String,        // Scratch space for the footer's text (age and size), re-used on every draw
     query_lower_buf: String,   // Scratch space for the lowercase query while filtering
     entry_lower_buf: String,   // Scratch space for each entry's lowercase text while filtering
@@ -144,8 +190,11 @@ impl ClipboardMode {
             store,
             preview_strs,
             is_daemon_running: check_is_daemon_running(),
+            active_tab: ClipboardTab::All,
+            is_query_focused: false,
             order: Vec::with_capacity(cfg::CLIPBOARD_MAX_ENTRIES + 1),
             selection: ListSelection::new(),
+            list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::CLIPBOARD_LIST_FONT_SIZE),
             footer_buf: String::with_capacity(32),
             query_lower_buf: String::with_capacity(64),
             entry_lower_buf: String::with_capacity(256),
@@ -154,17 +203,26 @@ impl ClipboardMode {
         mode
     }
 
-    /// Recomputes which entries contain `query_str` (case-insensitive), keeping their newest-first order.
-    /// The selection goes back to the top match, since the old row may now hold a different entry.
+    /// Recomputes which entries are in the active tab and contain `query_str` (case-insensitive), keeping their
+    /// newest-first order. The selection goes back to the top match, since the old row may now hold a different entry.
     fn order_by_query(&mut self, query_str: &str) {
         let entries = self.store.get_entries();
+        let active_tab = self.active_tab;
         self.order.clear();
         if query_str.is_empty() {
-            // Note: Everything matches, so skip lowercasing every entry
-            self.order.extend(0..entries.len());
+            // Note: Every entry in the tab matches, so skip lowercasing them
+            let matching_iter = entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| active_tab.matches_kind(entry.kind))
+                .map(|(entry_idx, _)| entry_idx);
+            self.order.extend(matching_iter);
         } else {
             write_lowercase(&mut self.query_lower_buf, query_str);
             for (entry_idx, preview_str) in self.preview_strs.iter().enumerate() {
+                if !active_tab.matches_kind(entries[entry_idx].kind) {
+                    continue;
+                }
                 write_lowercase(&mut self.entry_lower_buf, preview_str);
                 if self.entry_lower_buf.contains(self.query_lower_buf.as_str()) {
                     self.order.push(entry_idx);
@@ -172,6 +230,47 @@ impl ClipboardMode {
             }
         }
         self.selection.select_first();
+    }
+
+    /// Draws the row of category tabs, splitting the row evenly between them. Only the active tab gets a box
+    /// (brighter while the tabs have focus), the others are just dim text
+    fn draw_tabs(&self, renderer: &mut Renderer) {
+        let slot_rect = renderer.layout.list_rows(0, cfg::CLIPBOARD_TAB_ROWS);
+        let band_rect = Rect { h: slot_rect.h - cfg::CLIPBOARD_TAB_GAP_Y, ..slot_rect };
+        let num_tabs = ClipboardTab::TABS.len() as i32;
+        let active_bg_color_bgra = if self.is_query_focused {
+            cfg::CLIPBOARD_TAB_UNFOCUSED_BG_COLOR_BGRA
+        } else {
+            cfg::CLIPBOARD_TAB_FOCUSED_BG_COLOR_BGRA
+        };
+
+        for (tab_idx, tab) in ClipboardTab::TABS.into_iter().enumerate() {
+            // Note: Edges are computed from the band's start (not by adding a width), so rounding never leaves a gap
+            let left_x = band_rect.x + band_rect.w * tab_idx as i32 / num_tabs;
+            let right_x = band_rect.x + band_rect.w * (tab_idx as i32 + 1) / num_tabs;
+            let tab_rect = Rect { x: left_x, w: right_x - left_x, ..band_rect }.inset(cfg::CLIPBOARD_TAB_INSET_X, 0);
+
+            let is_active = tab == self.active_tab;
+            if is_active {
+                renderer.display_buffer.fill_rect(tab_rect, active_bg_color_bgra);
+            }
+            let txt_color_bgr = (!is_active).then_some(cfg::DIM_TXT_COLOR_BGR);
+            renderer
+                .list_text
+                .draw_text_center(&mut renderer.display_buffer, tab.get_label(), tab_rect, txt_color_bgr);
+        }
+    }
+
+    /// Switches to the neighbouring tab (with wrap-around) and re-filters the list
+    fn move_tab(&mut self, delta: isize, query_str: &str) {
+        let num_tabs = ClipboardTab::TABS.len() as isize;
+        let tab_idx = ClipboardTab::TABS
+            .iter()
+            .position(|&tab| tab == self.active_tab)
+            .unwrap_or(0);
+        let new_tab_idx = (tab_idx as isize + delta).rem_euclid(num_tabs) as usize;
+        self.active_tab = ClipboardTab::TABS[new_tab_idx];
+        self.order_by_query(query_str);
     }
 
     fn get_selected_entry(&self) -> Option<&ClipboardEntry> {
@@ -184,6 +283,9 @@ impl ClipboardMode {
 
 impl Mode for ClipboardMode {
     fn on_query_changed(&mut self, query_str: &str) {
+        // Note: Typing, pasting or deleting all end up here. They hand focus to the query, unless the query was just
+        // emptied (there's nothing left to edit), which hands focus to the tabs
+        self.is_query_focused = !query_str.is_empty();
         self.order_by_query(query_str);
     }
 
@@ -195,13 +297,41 @@ impl Mode for ClipboardMode {
         })
     }
 
-    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
-        let num_rows = self.order.len();
-        match request {
-            SelectionChangeRequest::JumpRows(delta) => self.selection.move_by(delta, num_rows, cfg::NUM_ROWS),
-            SelectionChangeRequest::ToStart => self.selection.move_to_start(num_rows, cfg::NUM_ROWS),
-            SelectionChangeRequest::ToEnd => self.selection.move_to_end(num_rows, cfg::NUM_ROWS),
+    /// Tab toggles between the tabs and the query
+    fn on_tab(&mut self, _query_str: &str) -> bool {
+        self.is_query_focused = !self.is_query_focused;
+        true
+    }
+
+    /// Left/right steps through the tabs while they have focus. On an empty query (where the caret has nowhere to go)
+    /// it also takes focus for the tabs, and steps right away so the key press isn't wasted
+    fn on_horizontal_arrow(&mut self, delta: isize, query_str: &str) -> Option<bool> {
+        if self.is_query_focused && !query_str.is_empty() {
+            return None;
         }
+        self.is_query_focused = false;
+        self.move_tab(delta, query_str);
+        Some(true)
+    }
+
+    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
+        // Note: Navigating the list (up/down, page up/down, ctrl+home/end) also hands focus to the tabs, so left/right
+        // can switch tabs while browsing. This needs a redraw even if the selection itself can't move (e.g. a single
+        // row). An empty list leaves focus alone though, so the user can keep editing a query that has no matches
+        let num_rows = self.order.len();
+        let is_focus_changed = self.is_query_focused && num_rows > 0;
+        if num_rows > 0 {
+            self.is_query_focused = false;
+        }
+
+        let is_selection_changed = match request {
+            SelectionChangeRequest::JumpRows(delta) => {
+                self.selection.move_by(delta, num_rows, cfg::CLIPBOARD_LIST_ROWS)
+            }
+            SelectionChangeRequest::ToStart => self.selection.move_to_start(num_rows, cfg::CLIPBOARD_LIST_ROWS),
+            SelectionChangeRequest::ToEnd => self.selection.move_to_end(num_rows, cfg::CLIPBOARD_LIST_ROWS),
+        };
+        is_focus_changed || is_selection_changed
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
@@ -219,17 +349,22 @@ impl Mode for ClipboardMode {
     }
 
     fn draw(&mut self, renderer: &mut Renderer) {
+        self.draw_tabs(renderer);
+
         let entries = self.store.get_entries();
         let visible_iter = self
             .order
             .iter()
             .enumerate()
             .skip(self.selection.get_scroll())
-            .take(cfg::NUM_ROWS);
+            .take(cfg::CLIPBOARD_LIST_ROWS);
 
         for (row_idx, &entry_idx) in visible_iter {
             let entry = &entries[entry_idx];
-            let row_rect = renderer.layout.list_row(row_idx - self.selection.get_scroll());
+            // Note: Entry rows start below the tab row
+            let row_rect = renderer
+                .layout
+                .list_row(row_idx - self.selection.get_scroll() + cfg::CLIPBOARD_TAB_ROWS);
             let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
             if self.selection.is_selected(row_idx) {
                 renderer.draw_selected_region(row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y));
@@ -248,13 +383,10 @@ impl Mode for ClipboardMode {
             let text_rect = content_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
             let preview_str = &self.preview_strs[entry_idx];
             let fitted_str = match entry.kind {
-                EntryKind::Path => renderer.list_text.truncate_to_width_from_left(preview_str, text_rect.w),
-                _ => renderer
-                    .list_text
-                    .truncate_to_width_from_right(preview_str, text_rect.w),
+                EntryKind::Path => self.list_text.truncate_to_width_from_left(preview_str, text_rect.w),
+                _ => self.list_text.truncate_to_width_from_right(preview_str, text_rect.w),
             };
-            renderer
-                .list_text
+            self.list_text
                 .draw_text(&mut renderer.display_buffer, &fitted_str, text_rect, None);
         }
 
@@ -281,7 +413,7 @@ impl Mode for ClipboardMode {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClipboardMode, ClipboardStore, cfg, write_age_and_size, write_lowercase, write_path_preview_str,
+        ClipboardMode, ClipboardStore, Mode, cfg, write_age_and_size, write_lowercase, write_path_preview_str,
         write_plain_text_preview_str, write_url_preview_str,
     };
 
@@ -401,6 +533,88 @@ mod tests {
         assert_eq!(mode.order, [0, 1]);
         assert!(mode.get_selected_entry().is_some());
         assert!(mode_with_entries(&[]).get_selected_entry().is_none());
+    }
+
+    #[test]
+    fn tabs_filter_by_kind_and_combine_with_query() {
+        // Note: Newest first, so entry indices follow this order
+        let mut mode = mode_with_entries(&["https://a.example", "/home/user/a.txt", "plain a", "https://b.example"]);
+        assert_eq!(mode.active_tab, super::ClipboardTab::All);
+        assert!(!mode.is_query_focused);
+        assert_eq!(mode.order.len(), 4);
+
+        // Left goes to the (empty) placeholder favorites tab, and another left wraps around to the last tab (Text)
+        assert_eq!(mode.on_horizontal_arrow(-1, ""), Some(true));
+        assert!(mode.order.is_empty());
+        assert_eq!(mode.on_horizontal_arrow(-1, ""), Some(true));
+        assert_eq!(mode.active_tab, super::ClipboardTab::Text);
+        assert_eq!(mode.order, [2]);
+
+        // Right wraps back to Favorites, then x2 -> All, File
+        mode.on_horizontal_arrow(1, "");
+        assert_eq!(mode.active_tab, super::ClipboardTab::Favorite);
+        mode.on_horizontal_arrow(1, "");
+        mode.on_horizontal_arrow(1, "");
+        assert_eq!(mode.active_tab, super::ClipboardTab::File);
+        assert_eq!(mode.order, [1]);
+        mode.on_horizontal_arrow(1, "");
+        assert_eq!(mode.order, [0, 3]);
+        // The query is kept when changing tab
+        mode.order_by_query("b.example");
+        assert_eq!(mode.order, [3]);
+
+        // Text is the last tab
+        mode.on_horizontal_arrow(1, "a");
+        assert_eq!(mode.order, [2]);
+    }
+
+    #[test]
+    fn focus_moves_between_tabs_and_query() {
+        let mut mode = mode_with_entries(&["a", "b"]);
+        assert!(!mode.is_query_focused);
+
+        // Tab toggles focus
+        assert!(mode.on_tab(""));
+        assert!(mode.is_query_focused);
+        assert!(mode.on_tab(""));
+        assert!(!mode.is_query_focused);
+
+        // Typing hands focus to the query
+        mode.on_query_changed("a");
+        assert!(mode.is_query_focused);
+
+        // Clearing the query hands focus back to the tabs, and typing again returns it to the query
+        mode.on_query_changed("");
+        assert!(!mode.is_query_focused);
+        mode.on_query_changed("a");
+        assert!(mode.is_query_focused);
+
+        // Scrolling the list hands focus to the tabs (and needs a redraw for that, even with nothing to scroll)
+        mode.on_query_changed("a");
+        assert!(mode.is_query_focused);
+        assert!(mode.change_selection(super::SelectionChangeRequest::JumpRows(1)));
+        assert!(!mode.is_query_focused);
+
+        // With no matches there's nothing to scroll, so focus stays on the query
+        mode.on_query_changed("no stub entry has this text");
+        assert!(mode.order.is_empty());
+        assert!(!mode.change_selection(super::SelectionChangeRequest::JumpRows(1)));
+        assert!(mode.is_query_focused);
+
+        // With text in the query, arrows are left to the caret
+        mode.on_query_changed("a");
+        assert_eq!(mode.on_horizontal_arrow(1, "a"), None);
+        assert!(mode.is_query_focused);
+        assert_eq!(mode.active_tab, super::ClipboardTab::All);
+
+        // With an empty query, an arrow takes focus for the tabs and steps right away
+        assert_eq!(mode.on_horizontal_arrow(1, ""), Some(true));
+        assert!(!mode.is_query_focused);
+        assert_eq!(mode.active_tab, super::ClipboardTab::File);
+
+        // Once the tabs have focus, arrows step even with text in the query
+        assert_eq!(mode.on_horizontal_arrow(1, "a"), Some(true));
+        assert_eq!(mode.active_tab, super::ClipboardTab::Url);
     }
 
     #[test]
