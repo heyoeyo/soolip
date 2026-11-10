@@ -35,16 +35,67 @@ fn write_lowercase(out_buf: &mut String, text_str: &str) {
     out_buf.extend(text_str.chars().flat_map(char::to_lowercase));
 }
 
+/// Creates preview text (e.g. text shown in a single row on UI) for a clipboard entry
+/// -> Indicators replace newlines, tabs and leading spaces for readability (e.g. literal '\n')
+fn write_preview_str(text_str: &str) -> String {
+    // Initialize storage for output
+    let capacity = text_str.len().min(cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+    let mut preview_str = String::with_capacity(capacity);
+    let mut num_charspace_remaining = capacity.max(20); // 'max' to account for short text that requires add '\\' chars
+
+    // First check: If text starts with leading spaces, we want the preview to instead show an indicator
+    // For example: '          Some text' becomes '\s Some text'
+    // -> As a special case, we don't do this for a single leading space!
+    const SPACES_MARKER_STR: &str = "\\s ";
+    let after_spaces_str = text_str.trim_start_matches(' ');
+    let body_str = if text_str.len() - after_spaces_str.len() >= 2 {
+        preview_str.push_str(SPACES_MARKER_STR);
+        num_charspace_remaining -= SPACES_MARKER_STR.len();
+        after_spaces_str
+    } else {
+        text_str
+    };
+
+    // Now copy remaining characters into output (until it's full), replacing newline/tabs etc. with indicators
+    for ch in body_str.chars() {
+        let escaped_ch = match ch {
+            '\t' => Some('t'),
+            '\r' => Some('r'),
+            '\n' => Some('n'),
+            _ => None,
+        };
+
+        // Stop building preview if we run out of space
+        let num_chars_to_write = if escaped_ch.is_some() { 2 } else { 1 };
+        if num_chars_to_write > num_charspace_remaining {
+            break;
+        }
+
+        // Add characters to output
+        match escaped_ch {
+            Some(escaped_letter) => {
+                preview_str.push('\\');
+                preview_str.push(escaped_letter);
+            }
+            None => preview_str.push(ch),
+        }
+        num_charspace_remaining -= num_chars_to_write;
+    }
+
+    preview_str
+}
+
 /// Clipboard history mode: past copies (newest first), filtered by the query, where Enter copies the selected one
 /// again. The history is recorded by the clipboard daemon, this only shows what was loaded when it was created.
 pub struct ClipboardMode {
-    store: ClipboardStore,    // The history, newest first
-    is_daemon_running: bool,  // Checked once at start-up, indicates if clipboard history is active
-    order: Vec<usize>,        // Indices into the store's entries matching the query, newest first
-    selection: ListSelection, // Rows are positions in `order` (not indices into the entries)
-    footer_buf: String,       // Scratch space for the footer's text (age and size), re-used on every draw
-    query_lower_buf: String,  // Scratch space for the lowercase query while filtering
-    entry_lower_buf: String,  // Scratch space for each entry's lowercase text while filtering
+    store: ClipboardStore,     // The history, newest first
+    preview_strs: Vec<String>, // Row text for each store entry (same order), also what the filter searches
+    is_daemon_running: bool,   // Checked once at start-up, indicates if clipboard history is active
+    order: Vec<usize>,         // Indices into the store's entries matching the query, newest first
+    selection: ListSelection,  // Rows are positions in `order` (not indices into the entries)
+    footer_buf: String,        // Scratch space for the footer's text (age and size), re-used on every draw
+    query_lower_buf: String,   // Scratch space for the lowercase query while filtering
+    entry_lower_buf: String,   // Scratch space for each entry's lowercase text while filtering
 }
 
 impl ClipboardMode {
@@ -54,8 +105,14 @@ impl ClipboardMode {
     }
 
     pub fn from_store(store: ClipboardStore) -> Self {
+        let preview_strs = store
+            .get_entries()
+            .iter()
+            .map(|entry| write_preview_str(&entry.text_str))
+            .collect();
         let mut mode = Self {
             store,
+            preview_strs,
             is_daemon_running: check_is_daemon_running(),
             order: Vec::with_capacity(cfg::CLIPBOARD_MAX_ENTRIES + 1),
             selection: ListSelection::new(),
@@ -77,8 +134,8 @@ impl ClipboardMode {
             self.order.extend(0..entries.len());
         } else {
             write_lowercase(&mut self.query_lower_buf, query_str);
-            for (entry_idx, entry) in entries.iter().enumerate() {
-                write_lowercase(&mut self.entry_lower_buf, &entry.text_str);
+            for (entry_idx, preview_str) in self.preview_strs.iter().enumerate() {
+                write_lowercase(&mut self.entry_lower_buf, preview_str);
                 if self.entry_lower_buf.contains(self.query_lower_buf.as_str()) {
                     self.order.push(entry_idx);
                 }
@@ -156,13 +213,14 @@ impl Mode for ClipboardMode {
                 (content_rect.x, icon_y),
             );
 
-            // Only the first line is shown
+            // The preview is a single line, so it only needs fitting to the row's width
             let text_rect = content_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
-            let first_line_str = entry.text_str.lines().next().unwrap_or("");
-            let preview_str = renderer.list_text.truncate_to_width(first_line_str, text_rect.w);
+            let fitted_str = renderer
+                .list_text
+                .truncate_to_width(&self.preview_strs[entry_idx], text_rect.w);
             renderer
                 .list_text
-                .draw_text(&mut renderer.display_buffer, &preview_str, text_rect, None);
+                .draw_text(&mut renderer.display_buffer, &fitted_str, text_rect, None);
         }
 
         // Show how long ago the selected entry was copied, and its size, in the footer
@@ -187,7 +245,49 @@ impl Mode for ClipboardMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipboardMode, ClipboardStore, write_age_and_size, write_lowercase};
+    use super::{ClipboardMode, ClipboardStore, write_age_and_size, write_lowercase, write_preview_str};
+
+    fn get_preview(text_str: &str) -> String {
+        // let mut preview_str = String::from("old contents");
+        write_preview_str(text_str)
+        // preview_str
+    }
+
+    #[test]
+    fn preview_marks_leading_blank_space() {
+        assert_eq!(get_preview("plain"), "plain");
+        assert_eq!(get_preview(""), "");
+        // Note: Only a run of 2+ spaces is replaced, a single one is left as is
+        assert_eq!(get_preview("    indented"), "\\s indented");
+        assert_eq!(get_preview("  two"), "\\s two");
+        assert_eq!(get_preview(" single"), " single");
+        assert_eq!(get_preview("   "), "\\s ");
+        // Note: Leading tabs and newlines are kept (escaped), and spaces after them aren't replaced
+        assert_eq!(get_preview("\t\tindented"), "\\t\\tindented");
+        assert_eq!(get_preview("\t    foo"), "\\t    foo");
+        assert_eq!(get_preview("   \n\t"), "\\s \\n\\t");
+        assert_eq!(get_preview(" \t\n  mixed"), " \\t\\n  mixed");
+    }
+
+    #[test]
+    fn preview_escapes_special_chars() {
+        assert_eq!(get_preview("a\tb"), "a\\tb");
+        assert_eq!(get_preview("a\r\nb"), "a\\r\\nb");
+        // Note: The original text is untouched, only the preview is modified
+        assert_eq!(get_preview("end\n"), "end\\n");
+    }
+
+    #[test]
+    fn query_matches_preview_text_only() {
+        let mut mode = mode_with_entries(&["   indented", "one\ntwo"]);
+        mode.order_by_query("\\n");
+        assert_eq!(mode.order, [1]);
+        mode.order_by_query("\\s");
+        assert_eq!(mode.order, [0]);
+        // Note: The replaced run of spaces can't be matched as spaces
+        mode.order_by_query("   indented");
+        assert!(mode.order.is_empty());
+    }
 
     #[test]
     fn formats_ages_and_bytes() {

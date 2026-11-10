@@ -62,6 +62,7 @@ pub const CLIPBOARD_MAX_ENTRIES: usize = 50; // Oldest clipboard history entries
 pub const CLIPBOARD_UI_ARG: &str = "--clipboard"; // Command line argument that starts the clipboard UI
 pub const CLIPBOARD_HISTORY_DIR_NAME: &str = "applauncher"; // Folder (inside the runtime dir) holding the history
 pub const CLIPBOARD_HISTORY_FILE_NAME: &str = "clipboard_history"; // Written by the daemon, read by the clipboard UI
+pub const CLIPBOARD_PREVIEW_MAX_CHARS: usize = 100; // CBoard row previews are parsed/cleaned up to this length
 pub const MODE_ICON_GAP: i32 = 12; // Space between the mode icon and the input text
 pub const CARET_COLOR_BGRA: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
 
