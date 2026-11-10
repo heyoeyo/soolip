@@ -72,14 +72,14 @@ impl TextBoxDrawer {
     /// `text` cut so it fits within `max_w` pixels, ending in "..." if anything
     /// was removed. Text that already fits is returned unchanged. If even the
     /// ellipsis doesn't fit, the result is just the ellipsis.
-    pub fn truncate_to_width(&mut self, text: &str, max_w: i32) -> String {
-        let max_w = max_w as f32;
-        if self.text_width(text) <= max_w {
+    pub fn truncate_to_width_from_right(&mut self, text: &str, max_w_px: i32) -> String {
+        let max_w_px = max_w_px as f32;
+        if self.text_width(text) <= max_w_px {
             return text.to_string();
         }
 
         // Keep chars while there is still room for the ellipsis after them.
-        let budget = max_w - self.text_width(ELLIPSIS_STR);
+        let budget = max_w_px - self.text_width(ELLIPSIS_STR);
         let mut used = 0.0;
         let mut keep_bytes = 0;
         for (idx, ch) in text.char_indices() {
@@ -92,6 +92,31 @@ impl TextBoxDrawer {
 
         let mut out = text[..keep_bytes].trim_end().to_string();
         out.push_str(ELLIPSIS_STR);
+        out
+    }
+
+    /// Like `truncate_to_width`, but removes the start of (overly long) input strings
+    /// For example "some very long text" becomes: "...ery long text" (depending on the max pixel width)
+    pub fn truncate_to_width_from_left(&mut self, text: &str, max_w_px: i32) -> String {
+        let max_w_px = max_w_px as f32;
+        if self.text_width(text) <= max_w_px {
+            return text.to_string();
+        }
+
+        // Keep chars (working backwards from the end) while there is still room for the ellipsis before them.
+        let budget = max_w_px - self.text_width(ELLIPSIS_STR);
+        let mut used = 0.0;
+        let mut keep_from_byte = text.len();
+        for (idx, ch) in text.char_indices().rev() {
+            used += self.font.rasterize(ch).0.advance_width;
+            if used > budget {
+                break;
+            }
+            keep_from_byte = idx;
+        }
+
+        let mut out = String::from(ELLIPSIS_STR);
+        out.push_str(text[keep_from_byte..].trim_start());
         out
     }
 
@@ -184,5 +209,31 @@ impl TextBoxDrawer {
             // Step forward so we don't draw characters on top of one another
             curr_x_pos += metrics.advance_width;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TextBoxDrawer;
+    use crate::imports::config as cfg;
+
+    #[test]
+    fn truncating_the_start_keeps_the_end() {
+        let mut drawer = TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE);
+        let path_str = "/some/path/to/folder/filename.txt";
+        let full_w = drawer.text_width(path_str).ceil() as i32;
+
+        // Fits, so it's unchanged
+        assert_eq!(drawer.truncate_to_width_from_left(path_str, full_w), path_str);
+
+        // Doesn't fit, so only the end is kept (and it's still within the width)
+        let fitted_str = drawer.truncate_to_width_from_left(path_str, full_w / 2);
+        assert!(fitted_str.starts_with("..."));
+        assert!(fitted_str.ends_with("filename.txt"));
+        assert!(fitted_str.len() < path_str.len());
+        assert!(drawer.text_width(&fitted_str) <= (full_w / 2) as f32);
+
+        // Not even room for the ellipsis
+        assert_eq!(drawer.truncate_to_width_from_left(path_str, 1), "...");
     }
 }

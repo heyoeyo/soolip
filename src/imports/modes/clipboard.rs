@@ -12,7 +12,7 @@ use imports::list_selection::ListSelection;
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::{InputBadge, Renderer};
 use imports::system_access::copy_to_clipboard;
-use store::{ClipboardEntry, get_unix_seconds_now};
+use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 
 /// Writes a human readable age/timestamp into a re-usable buffer (out_buf)
 fn write_age_and_size(out_buf: &mut String, age_secs: u64, num_bytes: usize) {
@@ -85,6 +85,21 @@ fn write_preview_str(text_str: &str) -> String {
     preview_str
 }
 
+/// Creates preview text for a path entry. Unlike `write_preview_str`, the end (file/folder name) of the path is the
+/// important part, so if it's too long it's the start that gets dropped. We also don't need to replace special
+/// characters (like \n or \t) for paths
+fn write_path_preview_str(text_str: &str) -> String {
+    // Note: The nth-from-last char is where the final `CLIPBOARD_PREVIEW_MAX_CHARS` chars start (if there are that
+    // many)
+    let trimmed_str = text_str.trim();
+    let keep_from_byte = trimmed_str
+        .char_indices()
+        .rev()
+        .nth(cfg::CLIPBOARD_PREVIEW_MAX_CHARS - 1)
+        .map_or(0, |(char_idx, _)| char_idx);
+    trimmed_str[keep_from_byte..].to_string()
+}
+
 /// Clipboard history mode: past copies (newest first), filtered by the query, where Enter copies the selected one
 /// again. The history is recorded by the clipboard daemon, this only shows what was loaded when it was created.
 pub struct ClipboardMode {
@@ -108,7 +123,10 @@ impl ClipboardMode {
         let preview_strs = store
             .get_entries()
             .iter()
-            .map(|entry| write_preview_str(&entry.text_str))
+            .map(|entry| match entry.kind {
+                EntryKind::Path => write_path_preview_str(&entry.text_str),
+                _ => write_preview_str(&entry.text_str),
+            })
             .collect();
         let mut mode = Self {
             store,
@@ -214,10 +232,15 @@ impl Mode for ClipboardMode {
             );
 
             // The preview is a single line, so it only needs fitting to the row's width
+            // Note: Paths lose their start instead of their end, so the file name stays visible
             let text_rect = content_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
-            let fitted_str = renderer
-                .list_text
-                .truncate_to_width(&self.preview_strs[entry_idx], text_rect.w);
+            let preview_str = &self.preview_strs[entry_idx];
+            let fitted_str = match entry.kind {
+                EntryKind::Path => renderer.list_text.truncate_to_width_from_left(preview_str, text_rect.w),
+                _ => renderer
+                    .list_text
+                    .truncate_to_width_from_right(preview_str, text_rect.w),
+            };
             renderer
                 .list_text
                 .draw_text(&mut renderer.display_buffer, &fitted_str, text_rect, None);
@@ -245,7 +268,25 @@ impl Mode for ClipboardMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipboardMode, ClipboardStore, write_age_and_size, write_lowercase, write_preview_str};
+    use super::{
+        ClipboardMode, ClipboardStore, cfg, write_age_and_size, write_lowercase, write_path_preview_str,
+        write_preview_str,
+    };
+
+    #[test]
+    fn path_preview_keeps_the_end() {
+        assert_eq!(write_path_preview_str("/some/path/file.txt"), "/some/path/file.txt");
+
+        // Too long: the start is dropped (on a char boundary), so the file name survives
+        let long_path_str = format!("/{}/é/file.txt", "a".repeat(cfg::CLIPBOARD_PREVIEW_MAX_CHARS * 2));
+        let preview_str = write_path_preview_str(&long_path_str);
+        assert_eq!(preview_str.chars().count(), cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+        assert!(preview_str.ends_with("/é/file.txt"));
+
+        // Note: Exactly at the cap isn't cut
+        let exact_path_str = format!("/{}", "é".repeat(cfg::CLIPBOARD_PREVIEW_MAX_CHARS - 1));
+        assert_eq!(write_path_preview_str(&exact_path_str), exact_path_str);
+    }
 
     fn get_preview(text_str: &str) -> String {
         // let mut preview_str = String::from("old contents");

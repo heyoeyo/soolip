@@ -23,7 +23,7 @@ impl AppSearchMode {
 
         // Comments are shortened to the footer's width once here, not on every draw.
         let footer_text_w = renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0).w;
-        apps_list.map_comments(|c| renderer.footer_text.truncate_to_width(c, footer_text_w));
+        apps_list.map_comments(|c| renderer.footer_text.truncate_to_width_from_right(c, footer_text_w));
 
         Self { apps_list, icon_atlas_start_idx }
     }

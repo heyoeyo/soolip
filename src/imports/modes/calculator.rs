@@ -132,7 +132,7 @@ impl Mode for CalculatorMode {
             };
             // A long expression is shortened so it stops before the '='
             let expr_rect = Rect { w: equals_rect.x - content_rect.x, ..content_rect };
-            let expr_text = renderer.list_text.truncate_to_width(expr_str, expr_rect.w);
+            let expr_text = renderer.list_text.truncate_to_width_from_right(expr_str, expr_rect.w);
             renderer
                 .list_text
                 .draw_text(&mut renderer.display_buffer, &expr_text, expr_rect, None);
