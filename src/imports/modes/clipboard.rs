@@ -37,7 +37,7 @@ fn write_lowercase(out_buf: &mut String, text_str: &str) {
 
 /// Creates preview text (e.g. text shown in a single row on UI) for a clipboard entry
 /// -> Indicators replace newlines, tabs and leading spaces for readability (e.g. literal '\n')
-fn write_preview_str(text_str: &str) -> String {
+fn write_plain_text_preview_str(text_str: &str) -> String {
     // Initialize storage for output
     let capacity = text_str.len().min(cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
     let mut preview_str = String::with_capacity(capacity);
@@ -85,9 +85,9 @@ fn write_preview_str(text_str: &str) -> String {
     preview_str
 }
 
-/// Creates preview text for a path entry. Unlike `write_preview_str`, the end (file/folder name) of the path is the
-/// important part, so if it's too long it's the start that gets dropped. We also don't need to replace special
-/// characters (like \n or \t) for paths
+/// Creates preview text for a path entry. Unlike `write_plain_text_preview_str`, the end (file/folder name) of
+/// the path is the important part, so if it's too long it's the start that gets dropped. We also don't need to
+/// replace special characters (like \n or \t) for paths
 fn write_path_preview_str(text_str: &str) -> String {
     // Note: The nth-from-last char is where the final `CLIPBOARD_PREVIEW_MAX_CHARS` chars start (if there are that
     // many)
@@ -98,6 +98,17 @@ fn write_path_preview_str(text_str: &str) -> String {
         .nth(cfg::CLIPBOARD_PREVIEW_MAX_CHARS - 1)
         .map_or(0, |(char_idx, _)| char_idx);
     trimmed_str[keep_from_byte..].to_string()
+}
+
+/// Creates preview text for a url entry. The start (scheme and domain) is the important part, so if it's too long it's
+/// the end that gets dropped. We also don't need to replace special characters (like \n or \t) for urls
+fn write_url_preview_str(text_str: &str) -> String {
+    let trimmed_str = text_str.trim();
+    let keep_until_byte = trimmed_str
+        .char_indices()
+        .nth(cfg::CLIPBOARD_PREVIEW_MAX_CHARS)
+        .map_or(trimmed_str.len(), |(char_idx, _)| char_idx);
+    trimmed_str[..keep_until_byte].to_string()
 }
 
 /// Clipboard history mode: past copies (newest first), filtered by the query, where Enter copies the selected one
@@ -125,7 +136,8 @@ impl ClipboardMode {
             .iter()
             .map(|entry| match entry.kind {
                 EntryKind::Path => write_path_preview_str(&entry.text_str),
-                _ => write_preview_str(&entry.text_str),
+                EntryKind::Url => write_url_preview_str(&entry.text_str),
+                _ => write_plain_text_preview_str(&entry.text_str),
             })
             .collect();
         let mut mode = Self {
@@ -270,8 +282,27 @@ impl Mode for ClipboardMode {
 mod tests {
     use super::{
         ClipboardMode, ClipboardStore, cfg, write_age_and_size, write_lowercase, write_path_preview_str,
-        write_preview_str,
+        write_plain_text_preview_str, write_url_preview_str,
     };
+
+    #[test]
+    fn url_preview_keeps_the_start() {
+        assert_eq!(write_url_preview_str("https://example.com/a"), "https://example.com/a");
+        assert_eq!(write_url_preview_str("https://example.com\n"), "https://example.com");
+
+        // Too long: the end is dropped (on a char boundary), so the domain survives
+        let long_url_str = format!(
+            "https://example.com/{}é",
+            "a".repeat(cfg::CLIPBOARD_PREVIEW_MAX_CHARS * 2)
+        );
+        let preview_str = write_url_preview_str(&long_url_str);
+        assert_eq!(preview_str.chars().count(), cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+        assert!(preview_str.starts_with("https://example.com/a"));
+
+        // Note: Exactly at the cap isn't cut
+        let exact_url_str = format!("https://{}", "é".repeat(cfg::CLIPBOARD_PREVIEW_MAX_CHARS - 8));
+        assert_eq!(write_url_preview_str(&exact_url_str), exact_url_str);
+    }
 
     #[test]
     fn path_preview_keeps_the_end() {
@@ -289,9 +320,7 @@ mod tests {
     }
 
     fn get_preview(text_str: &str) -> String {
-        // let mut preview_str = String::from("old contents");
-        write_preview_str(text_str)
-        // preview_str
+        write_plain_text_preview_str(text_str)
     }
 
     #[test]
