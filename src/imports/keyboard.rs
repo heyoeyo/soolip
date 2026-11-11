@@ -139,7 +139,7 @@ impl KeyData {
         };
         self.send_action(action.clone());
 
-        if is_allowed_to_repeat {
+        if is_allowed_to_repeat && action.is_repeatable() {
             self.repeater.start(key, action);
         }
     }
@@ -185,6 +185,17 @@ pub enum KeyAction {
     Tab,      // Up to the active mode (e.g. the clipboard switches between its tabs and the query)
     Save,     // Up to the active mode (e.g. the clipboard saves the selected entry as a favorite)
     Hide,     // Up to the active mode (e.g. the clipboard deletes the selected history entry)
+}
+
+impl KeyAction {
+    /// Whether holding the key should keep re-sending this action. Save/Hide/Paste/Enter are one-shot, since repeating
+    /// them would (for example) keep deleting whatever entry moves under the selection
+    fn is_repeatable(&self) -> bool {
+        !matches!(
+            self,
+            KeyAction::Save | KeyAction::Hide | KeyAction::Paste | KeyAction::Enter
+        )
+    }
 }
 
 /// Maps a key press to its action, or `None` if the key does nothing.
