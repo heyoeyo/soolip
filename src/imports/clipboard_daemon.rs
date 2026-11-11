@@ -16,7 +16,7 @@ use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v
 use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::{self, ExtDataControlOfferV1};
 
 use crate::imports;
-use imports::modes::clipboard::{ClipboardListener, ClipboardStore, get_history_path};
+use imports::modes::clipboard::{ClipboardListener, ClipboardStore, StoreKind, get_history_path};
 
 pub struct ClipboardDaemonState {
     listener: ClipboardListener,
@@ -64,7 +64,7 @@ pub fn run_clipboard_daemon() {
     };
 
     // Note: If the daemon is restarted mid-session, it picks up the history that's already in the file
-    let store = ClipboardStore::load_from_file(&history_path);
+    let store = ClipboardStore::load_from_file(&history_path, StoreKind::History);
     println!("Saving clipboard history to {}", history_path.display());
     let mut state = ClipboardDaemonState { listener, store, history_path };
 

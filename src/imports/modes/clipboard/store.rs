@@ -17,10 +17,35 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::imports;
 use imports::config as cfg;
 use imports::icons::ReservedIcon;
-use imports::xdg_pathing::runtime_dir;
+use imports::xdg_pathing::{cache_home, runtime_dir};
 
 // The version is part of the magic, so a changed format is read as 'empty' instead of garbage
-const FILE_MAGIC: &[u8] = b"applauncher-clipboard-v1\n";
+// Note: Each kind of file has its own magic, so a favorites file is never mistaken for history (or vice versa)
+const HISTORY_FILE_MAGIC: &[u8] = b"cb-history-v1\n";
+const FAVORITES_FILE_MAGIC: &[u8] = b"cb-favorites-v1\n";
+
+/// Which list a store holds. Both use the same entries/file format, but differ in their magic and size cap
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StoreKind {
+    History,   // Recent copies, recorded by the daemon (runtime dir)
+    Favorites, // Entries the user chose to keep, written by the clipboard UI (cache dir)
+}
+
+impl StoreKind {
+    fn get_magic(self) -> &'static [u8] {
+        match self {
+            StoreKind::History => HISTORY_FILE_MAGIC,
+            StoreKind::Favorites => FAVORITES_FILE_MAGIC,
+        }
+    }
+
+    fn get_max_entries(self) -> usize {
+        match self {
+            StoreKind::History => cfg::CLIPBOARD_MAX_ENTRIES,
+            StoreKind::Favorites => cfg::CLIPBOARD_MAX_FAVORITES,
+        }
+    }
+}
 
 /// What a copied piece of text looks like, so entries can be shown (and later filtered) by kind
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,22 +145,29 @@ impl ClipboardEntry {
 
 /// Where the daemon saves the history. None if there's no runtime dir (`XDG_RUNTIME_DIR` unset)
 pub fn get_history_path() -> Option<PathBuf> {
-    runtime_dir().map(|dir_path| {
+    runtime_dir().map(|dir_path| dir_path.join(cfg::DIR_SAVE_NAME).join(cfg::CLIPBOARD_HISTORY_FILE_NAME))
+}
+
+/// Where the clipboard UI saves favorites. None if there's no cache dir (neither `XDG_CACHE_HOME` nor `HOME` set)
+pub fn get_favorites_path() -> Option<PathBuf> {
+    cache_home().map(|dir_path| {
         dir_path
-            .join(cfg::CLIPBOARD_HISTORY_DIR_NAME)
-            .join(cfg::CLIPBOARD_HISTORY_FILE_NAME)
+            .join(cfg::DIR_SAVE_NAME)
+            .join(cfg::CLIPBOARD_FAVORITES_FILE_NAME)
     })
 }
 
-/// Past copies, newest first
+/// A list of entries, newest first (either the history of copies, or the user's favorites)
 pub struct ClipboardStore {
+    kind: StoreKind,
     entries: VecDeque<ClipboardEntry>,
 }
 
 impl ClipboardStore {
-    pub fn new() -> Self {
+    pub fn new(kind: StoreKind) -> Self {
         Self {
-            entries: VecDeque::with_capacity(cfg::CLIPBOARD_MAX_ENTRIES + 1),
+            kind,
+            entries: VecDeque::with_capacity(kind.get_max_entries() + 1),
         }
     }
 
@@ -143,28 +175,37 @@ impl ClipboardStore {
         &self.entries
     }
 
-    /// Records a new copy as the newest entry.
-    /// Copying text that's already in the history moves it to the top instead of duplicating it.
+    /// Records a new entry as the newest one (a copy, or a newly favorited entry).
+    /// Text that's already in the store moves to the top instead of being duplicated.
     pub fn add_entry(&mut self, text_str: &str) {
         self.entries.retain(|entry| entry.text_str != text_str);
         self.entries
             .push_front(ClipboardEntry::new(text_str, get_unix_seconds_now()));
-        self.entries.truncate(cfg::CLIPBOARD_MAX_ENTRIES);
+        self.entries.truncate(self.kind.get_max_entries());
     }
 
     /// Loads the history from the daemon's file. Gives an empty history if there's no file (e.g. no daemon is running)
     pub fn load_from_history_file() -> Self {
         match get_history_path() {
-            Some(history_path) => Self::load_from_file(&history_path),
-            None => Self::new(),
+            Some(history_path) => Self::load_from_file(&history_path, StoreKind::History),
+            None => Self::new(StoreKind::History),
         }
     }
 
-    /// Loads history from the given file. Missing/unreadable/corrupt files give an empty (or shortened) history
-    pub fn load_from_file(file_path: &Path) -> Self {
+    /// Loads the favorites from the cache dir. Gives an empty list if there's no file yet
+    pub fn load_from_favorites_file() -> Self {
+        match get_favorites_path() {
+            Some(favorites_path) => Self::load_from_file(&favorites_path, StoreKind::Favorites),
+            None => Self::new(StoreKind::Favorites),
+        }
+    }
+
+    /// Loads a store of the given kind from the given file. Missing/unreadable/corrupt files give an empty (or
+    /// shortened) store
+    pub fn load_from_file(file_path: &Path, kind: StoreKind) -> Self {
         match fs::read(file_path) {
-            Ok(file_bytes) => Self::from_bytes(&file_bytes),
-            Err(_) => Self::new(),
+            Ok(file_bytes) => Self::from_bytes(&file_bytes, kind),
+            Err(_) => Self::new(kind),
         }
     }
 
@@ -189,8 +230,9 @@ impl ClipboardStore {
     }
 
     fn to_bytes(&self) -> Vec<u8> {
-        let mut out_bytes = Vec::with_capacity(FILE_MAGIC.len() + self.entries.len() * 64);
-        out_bytes.extend_from_slice(FILE_MAGIC);
+        let magic_bytes = self.kind.get_magic();
+        let mut out_bytes = Vec::with_capacity(magic_bytes.len() + self.entries.len() * 64);
+        out_bytes.extend_from_slice(magic_bytes);
         for entry in &self.entries {
             // Note: Writing to a Vec can't fail, so the result is ignored
             let _ = writeln!(out_bytes, "{} {}", entry.timestamp, entry.text_str.len());
@@ -201,16 +243,16 @@ impl ClipboardStore {
     }
 
     /// Reads entries until the end of the data or the first bad entry (anything after that can't be trusted)
-    fn from_bytes(bytes: &[u8]) -> Self {
-        let mut store = Self::new();
-        let Some(mut remaining_bytes) = bytes.strip_prefix(FILE_MAGIC) else {
+    fn from_bytes(bytes: &[u8], kind: StoreKind) -> Self {
+        let mut store = Self::new(kind);
+        let Some(mut remaining_bytes) = bytes.strip_prefix(kind.get_magic()) else {
             return store;
         };
         while let Some((entry, rest_bytes)) = parse_entry(remaining_bytes) {
             store.entries.push_back(entry);
             remaining_bytes = rest_bytes;
         }
-        store.entries.truncate(cfg::CLIPBOARD_MAX_ENTRIES);
+        store.entries.truncate(kind.get_max_entries());
         store
     }
 }
@@ -233,7 +275,7 @@ fn parse_entry(bytes: &[u8]) -> Option<(ClipboardEntry, &[u8])> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipboardStore, EntryKind, FILE_MAGIC};
+    use super::{ClipboardStore, EntryKind, HISTORY_FILE_MAGIC, StoreKind};
     use crate::imports::config as cfg;
 
     #[test]
@@ -283,7 +325,7 @@ mod tests {
 
     #[test]
     fn add_entry_puts_newest_first_and_dedups() {
-        let mut store = ClipboardStore::new();
+        let mut store = ClipboardStore::new(StoreKind::History);
         for text_str in ["b", "a", "a", "c"] {
             store.add_entry(text_str);
         }
@@ -292,17 +334,24 @@ mod tests {
 
     #[test]
     fn add_entry_respects_cap() {
-        let mut store = ClipboardStore::new();
+        let mut store = ClipboardStore::new(StoreKind::History);
         for copy_idx in 0..cfg::CLIPBOARD_MAX_ENTRIES + 5 {
             store.add_entry(&format!("entry {copy_idx}"));
         }
         assert_eq!(store.get_entries().len(), cfg::CLIPBOARD_MAX_ENTRIES);
         assert_eq!(store.get_entries().back().unwrap().text_str, "entry 5");
+
+        // Note: Favorites have their own (separate) cap
+        let mut favorites_store = ClipboardStore::new(StoreKind::Favorites);
+        for copy_idx in 0..cfg::CLIPBOARD_MAX_FAVORITES + 5 {
+            favorites_store.add_entry(&format!("entry {copy_idx}"));
+        }
+        assert_eq!(favorites_store.get_entries().len(), cfg::CLIPBOARD_MAX_FAVORITES);
     }
 
     #[test]
     fn bytes_round_trip_including_awkward_text() {
-        let mut store = ClipboardStore::new();
+        let mut store = ClipboardStore::new(StoreKind::History);
         for text_str in [
             "plain",
             "two\nlines\n",
@@ -313,33 +362,56 @@ mod tests {
         ] {
             store.add_entry(text_str);
         }
-        let loaded_store = ClipboardStore::from_bytes(&store.to_bytes());
-        assert_eq!(get_text_strs(&loaded_store), get_text_strs(&store));
-        for (loaded, original) in loaded_store.get_entries().iter().zip(store.get_entries()) {
-            assert_eq!(loaded.timestamp, original.timestamp);
-            assert_eq!(loaded.kind, original.kind);
+        for kind in [StoreKind::History, StoreKind::Favorites] {
+            let mut kind_store = ClipboardStore::new(kind);
+            for text_str in store.get_entries().iter().rev().map(|entry| entry.text_str.as_str()) {
+                kind_store.add_entry(text_str);
+            }
+            let loaded_store = ClipboardStore::from_bytes(&kind_store.to_bytes(), kind);
+            assert_eq!(get_text_strs(&loaded_store), get_text_strs(&kind_store));
+            for (loaded, original) in loaded_store.get_entries().iter().zip(kind_store.get_entries()) {
+                assert_eq!(loaded.timestamp, original.timestamp);
+                assert_eq!(loaded.kind, original.kind);
+            }
         }
     }
 
     #[test]
     fn bad_data_gives_empty_or_shortened_history() {
-        assert!(ClipboardStore::from_bytes(b"").get_entries().is_empty());
-        assert!(ClipboardStore::from_bytes(b"not our format").get_entries().is_empty());
+        let kind = StoreKind::History;
+        assert!(ClipboardStore::from_bytes(b"", kind).get_entries().is_empty());
+        assert!(
+            ClipboardStore::from_bytes(b"not our format", kind)
+                .get_entries()
+                .is_empty()
+        );
 
-        let mut store = ClipboardStore::new();
+        let mut store = ClipboardStore::new(kind);
         for text_str in ["first copy", "second copy"] {
             store.add_entry(text_str);
         }
         let good_bytes = store.to_bytes();
 
         // Cut off part way through the last entry: the earlier entry is kept
-        let truncated_store = ClipboardStore::from_bytes(&good_bytes[..good_bytes.len() - 5]);
+        let truncated_store = ClipboardStore::from_bytes(&good_bytes[..good_bytes.len() - 5], kind);
         assert_eq!(get_text_strs(&truncated_store), ["second copy"]);
 
         // A length that points past the end of the data
-        let mut bad_bytes = FILE_MAGIC.to_vec();
+        let mut bad_bytes = HISTORY_FILE_MAGIC.to_vec();
         bad_bytes.extend_from_slice(b"123 9999\nshort\n");
-        assert!(ClipboardStore::from_bytes(&bad_bytes).get_entries().is_empty());
+        assert!(ClipboardStore::from_bytes(&bad_bytes, kind).get_entries().is_empty());
+    }
+
+    #[test]
+    fn a_file_of_the_other_kind_is_read_as_empty() {
+        let mut history_store = ClipboardStore::new(StoreKind::History);
+        history_store.add_entry("copied");
+        let history_bytes = history_store.to_bytes();
+        assert!(
+            ClipboardStore::from_bytes(&history_bytes, StoreKind::Favorites)
+                .get_entries()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -348,15 +420,19 @@ mod tests {
         let history_path = temp_dir.path().join("nested").join("history");
 
         // Nothing saved yet
-        assert!(ClipboardStore::load_from_file(&history_path).get_entries().is_empty());
+        assert!(
+            ClipboardStore::load_from_file(&history_path, StoreKind::History)
+                .get_entries()
+                .is_empty()
+        );
 
-        let mut store = ClipboardStore::new();
+        let mut store = ClipboardStore::new(StoreKind::History);
         store.add_entry("hello\nworld");
         store.save_to_file(&history_path).unwrap();
         store.add_entry("newer");
         store.save_to_file(&history_path).unwrap(); // Replacing an existing file works too
 
-        let loaded_store = ClipboardStore::load_from_file(&history_path);
+        let loaded_store = ClipboardStore::load_from_file(&history_path, StoreKind::History);
         assert_eq!(get_text_strs(&loaded_store), ["newer", "hello\nworld"]);
     }
 }

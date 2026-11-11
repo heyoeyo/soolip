@@ -45,6 +45,13 @@ pub trait Mode {
         None
     }
 
+    /// Ctrl+S was pressed (save the selected entry, e.g. as a clipboard favorite). Returns true if anything changed
+    /// (so a redraw is needed). The query is passed along because this may change what the list shows. By default
+    /// nothing happens
+    fn on_save(&mut self, _query_str: &str) -> bool {
+        false
+    }
+
     /// Adjust selection of current mode. Returns true if anything changed (so a redraw is needed)
     fn change_selection(&mut self, request: SelectionChangeRequest) -> bool;
 

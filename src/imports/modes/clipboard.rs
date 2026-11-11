@@ -1,9 +1,10 @@
 mod listener;
 mod store;
 pub use listener::ClipboardListener;
-pub use store::{ClipboardStore, get_history_path};
+pub use store::{ClipboardStore, StoreKind, get_favorites_path, get_history_path};
 
 use std::fmt::Write;
+use std::path::PathBuf;
 
 use crate::imports;
 use imports::config as cfg;
@@ -16,10 +17,12 @@ use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::TextBoxDrawer;
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 
+const EMPTY_FAVORITES_HINT_STR: &str = "No favorites yet. Press Ctrl+S on a history entry to add one";
+
 /// The category filters shown as tabs above the entries. Declared in display order (left to right)
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum ClipboardTab {
-    Favorite, // Placeholder for now: nothing can be marked as a favorite yet, so it's always empty
+    Favorite,
     All,
     File,
     Url,
@@ -45,10 +48,11 @@ impl ClipboardTab {
         }
     }
 
-    /// Whether entries of this kind are shown under this tab
+    /// Whether entries of this kind (from the list this tab shows) are shown under this tab
+    /// Note: Favorites aren't split up by kind, so all of them are shown
     fn matches_kind(self, kind: EntryKind) -> bool {
         match self {
-            ClipboardTab::Favorite => false,
+            ClipboardTab::Favorite => true,
             ClipboardTab::All => true,
             ClipboardTab::File => matches!(kind, EntryKind::Path),
             ClipboardTab::Url => matches!(kind, EntryKind::Url),
@@ -154,30 +158,28 @@ fn write_url_preview_str(text_str: &str) -> String {
     trimmed_str[..keep_until_byte].to_string()
 }
 
-/// Clipboard history mode: past copies (newest first), filtered by the query, where Enter copies the selected one
-/// again. The history is recorded by the clipboard daemon, this only shows what was loaded when it was created.
-pub struct ClipboardMode {
-    store: ClipboardStore,     // The history, newest first
+/// A store of entries plus the row text for each of them
+struct EntryList {
+    store: ClipboardStore,     // Newest first
     preview_strs: Vec<String>, // Row text for each store entry (same order), also what the filter searches
-    is_daemon_running: bool,   // Checked once at start-up, indicates if clipboard history is active
-    active_tab: ClipboardTab,  // The category filter currently applied
-    is_query_focused: bool,    // Used to toggle text input vs tab control
-    order: Vec<usize>,         // Indices into the store's entries matching tab and query, newest first
-    selection: ListSelection,  // Rows are positions in `order` (not indices into the entries)
-    list_text: TextBoxDrawer,  // Draws entry rows (smaller than the other modes' list text)
-    footer_buf: String,        // Scratch space for the footer's text (age and size), re-used on every draw
-    query_lower_buf: String,   // Scratch space for the lowercase query while filtering
-    entry_lower_buf: String,   // Scratch space for each entry's lowercase text while filtering
 }
 
-impl ClipboardMode {
-    /// Shows the history saved by the daemon (empty if there isn't any, e.g. the daemon isn't running)
-    pub fn new() -> Self {
-        Self::from_store(ClipboardStore::load_from_history_file())
+impl EntryList {
+    fn new(store: ClipboardStore) -> Self {
+        let mut list = Self { store, preview_strs: Vec::new() };
+        list.rebuild_previews();
+        list
     }
 
-    pub fn from_store(store: ClipboardStore) -> Self {
-        let preview_strs = store
+    /// Records a new (newest) entry. Note: Adding can move/drop other entries, so all the previews are re-made
+    fn add_entry(&mut self, text_str: &str) {
+        self.store.add_entry(text_str);
+        self.rebuild_previews();
+    }
+
+    fn rebuild_previews(&mut self) {
+        self.preview_strs = self
+            .store
             .get_entries()
             .iter()
             .map(|entry| match entry.kind {
@@ -186,9 +188,48 @@ impl ClipboardMode {
                 _ => write_plain_text_preview_str(&entry.text_str),
             })
             .collect();
+    }
+}
+
+/// Clipboard history mode: past copies (newest first), filtered by the query, where Enter copies the selected one
+/// again. The history is recorded by the clipboard daemon, this only shows what was loaded when it was created.
+/// Ctrl+S (save) copies the selected entry into the favorites, which are kept in their own list (and file) and shown
+/// under the Favorite tab. Unlike the history, favorites are written by this mode.
+pub struct ClipboardMode {
+    history_list: EntryList,         // Shown under every tab except Favorite
+    favorites_list: EntryList,       // Shown under the Favorite tab
+    order: Vec<usize>,               // Indices into the active list's entries matching tab and query, newest first
+    active_tab: ClipboardTab,        // The category filter currently applied
+    selection: ListSelection,        // Rows are positions in `order` (not indices into the entries)
+    list_text: TextBoxDrawer,        // Draws entry rows (smaller than the other modes' list text)
+    is_daemon_running: bool,         // Checked once at start-up, indicates if clipboard history is active
+    is_query_focused: bool,          // Used to toggle text input vs tab control
+    favorites_path: Option<PathBuf>, // Where favorites are saved (None if there's nowhere to save them)
+    footer_buf: String,              // Scratch space for the footer's text (age and size), re-used on every draw
+    query_lower_buf: String,         // Scratch space for the lowercase query while filtering
+    entry_lower_buf: String,         // Scratch space for each entry's lowercase text while filtering
+}
+
+impl ClipboardMode {
+    /// Shows the history saved by the daemon (empty if there isn't any, e.g. the daemon isn't running) and the
+    /// favorites saved by earlier sessions
+    pub fn new() -> Self {
+        Self::from_stores(
+            ClipboardStore::load_from_history_file(),
+            ClipboardStore::load_from_favorites_file(),
+            get_favorites_path(),
+        )
+    }
+
+    pub fn from_stores(
+        history_store: ClipboardStore,
+        favorites_store: ClipboardStore,
+        favorites_path: Option<PathBuf>,
+    ) -> Self {
         let mut mode = Self {
-            store,
-            preview_strs,
+            history_list: EntryList::new(history_store),
+            favorites_list: EntryList::new(favorites_store),
+            favorites_path,
             is_daemon_running: check_is_daemon_running(),
             active_tab: ClipboardTab::All,
             is_query_focused: false,
@@ -206,7 +247,12 @@ impl ClipboardMode {
     /// Recomputes which entries are in the active tab and contain `query_str` (case-insensitive), keeping their
     /// newest-first order. The selection goes back to the top match, since the old row may now hold a different entry.
     fn order_by_query(&mut self, query_str: &str) {
-        let entries = self.store.get_entries();
+        // Note: Fields are accessed directly (rather than through a method) so the borrow doesn't cover all of `self`
+        let active_list = match self.active_tab {
+            ClipboardTab::Favorite => &self.favorites_list,
+            _ => &self.history_list,
+        };
+        let entries = active_list.store.get_entries();
         let active_tab = self.active_tab;
         self.order.clear();
         if query_str.is_empty() {
@@ -219,7 +265,7 @@ impl ClipboardMode {
             self.order.extend(matching_iter);
         } else {
             write_lowercase(&mut self.query_lower_buf, query_str);
-            for (entry_idx, preview_str) in self.preview_strs.iter().enumerate() {
+            for (entry_idx, preview_str) in active_list.preview_strs.iter().enumerate() {
                 if !active_tab.matches_kind(entries[entry_idx].kind) {
                     continue;
                 }
@@ -273,11 +319,23 @@ impl ClipboardMode {
         self.order_by_query(query_str);
     }
 
-    fn get_selected_entry(&self) -> Option<&ClipboardEntry> {
+    /// The list that the active tab shows
+    fn get_active_list(&self) -> &EntryList {
+        match self.active_tab {
+            ClipboardTab::Favorite => &self.favorites_list,
+            _ => &self.history_list,
+        }
+    }
+
+    /// Index (into the active list's entries) of the selected entry, if there is one
+    fn get_selected_entry_idx(&self) -> Option<usize> {
         let row_idx = self.selection.get_selected()?;
-        self.order
-            .get(row_idx)
-            .map(|&entry_idx| &self.store.get_entries()[entry_idx])
+        self.order.get(row_idx).copied()
+    }
+
+    fn get_selected_entry(&self) -> Option<&ClipboardEntry> {
+        let entry_idx = self.get_selected_entry_idx()?;
+        Some(&self.get_active_list().store.get_entries()[entry_idx])
     }
 }
 
@@ -312,6 +370,41 @@ impl Mode for ClipboardMode {
         self.is_query_focused = false;
         self.move_tab(delta, query_str);
         Some(true)
+    }
+
+    /// Saves the selected entry as the newest favorite (saving the favorites to file), then shows the Favorite tab
+    /// with it on top, which also confirms that it worked. On the Favorite tab itself this just refreshes the
+    /// selected favorite's timestamp, which moves it to the top (a simple way to re-order favorites)
+    fn on_save(&mut self, query_str: &str) -> bool {
+        let Some(entry_idx) = self.get_selected_entry_idx() else {
+            return false;
+        };
+
+        if self.active_tab == ClipboardTab::Favorite {
+            // Note: The favorites are both the source and the target here, so the text has to be copied out first
+            let text_str = self.favorites_list.store.get_entries()[entry_idx].text_str.clone();
+            self.favorites_list.add_entry(&text_str);
+        } else {
+            // Note: The text is borrowed from the history while the (separate) favorites field is updated
+            let text_str = &self.history_list.store.get_entries()[entry_idx].text_str;
+            self.favorites_list.add_entry(text_str);
+        }
+        match &self.favorites_path {
+            Some(favorites_path) => {
+                if let Err(err) = self.favorites_list.store.save_to_file(favorites_path) {
+                    eprintln!(
+                        "Failed to save clipboard favorites to {}: {err}",
+                        favorites_path.display()
+                    );
+                }
+            }
+            None => eprintln!("Can't save clipboard favorites: neither XDG_CACHE_HOME nor HOME is set"),
+        }
+
+        self.active_tab = ClipboardTab::Favorite;
+        self.is_query_focused = false;
+        self.order_by_query(query_str);
+        true
     }
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
@@ -351,7 +444,11 @@ impl Mode for ClipboardMode {
     fn draw(&mut self, renderer: &mut Renderer) {
         self.draw_tabs(renderer);
 
-        let entries = self.store.get_entries();
+        let active_list = match self.active_tab {
+            ClipboardTab::Favorite => &self.favorites_list,
+            _ => &self.history_list,
+        };
+        let entries = active_list.store.get_entries();
         let visible_iter = self
             .order
             .iter()
@@ -381,7 +478,7 @@ impl Mode for ClipboardMode {
             // The preview is a single line, so it only needs fitting to the row's width
             // Note: Paths lose their start instead of their end, so the file name stays visible
             let text_rect = content_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
-            let preview_str = &self.preview_strs[entry_idx];
+            let preview_str = &active_list.preview_strs[entry_idx];
             let fitted_str = match entry.kind {
                 EntryKind::Path => self.list_text.truncate_to_width_from_left(preview_str, text_rect.w),
                 _ => self.list_text.truncate_to_width_from_right(preview_str, text_rect.w),
@@ -396,13 +493,21 @@ impl Mode for ClipboardMode {
             let age_secs = get_unix_seconds_now().saturating_sub(entry.timestamp);
             (age_secs, entry.text_str.len())
         });
+        let footer_text_rect = renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
         if let Some((age_secs, num_bytes)) = selected_info {
             self.footer_buf.clear();
             write_age_and_size(&mut self.footer_buf, age_secs, num_bytes);
-            let footer_text_rect = renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
             renderer.footer_text.draw_text(
                 &mut renderer.display_buffer,
                 &self.footer_buf,
+                footer_text_rect,
+                Some(cfg::DIM_TXT_COLOR_BGR),
+            );
+        } else if self.active_tab == ClipboardTab::Favorite && self.favorites_list.store.get_entries().is_empty() {
+            // Note: With no favorites yet, the (otherwise empty) footer says how to add one
+            renderer.footer_text.draw_text(
+                &mut renderer.display_buffer,
+                EMPTY_FAVORITES_HINT_STR,
                 footer_text_rect,
                 Some(cfg::DIM_TXT_COLOR_BGR),
             );
@@ -413,8 +518,8 @@ impl Mode for ClipboardMode {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClipboardMode, ClipboardStore, Mode, cfg, write_age_and_size, write_lowercase, write_path_preview_str,
-        write_plain_text_preview_str, write_url_preview_str,
+        ClipboardMode, ClipboardStore, Mode, StoreKind, cfg, write_age_and_size, write_lowercase,
+        write_path_preview_str, write_plain_text_preview_str, write_url_preview_str,
     };
 
     #[test]
@@ -518,13 +623,97 @@ mod tests {
         assert_eq!(lower_buf, "hello äö");
     }
 
-    fn mode_with_entries(text_strs: &[&str]) -> ClipboardMode {
-        let mut store = ClipboardStore::new();
-        // Note: Oldest first, so the last one added ends up on top
+    fn store_with_entries(kind: StoreKind, text_strs: &[&str]) -> ClipboardStore {
+        let mut store = ClipboardStore::new(kind);
+        // Note: Listed newest first, so they're added in reverse
         for text_str in text_strs.iter().rev() {
             store.add_entry(text_str);
         }
-        ClipboardMode::from_store(store)
+        store
+    }
+
+    /// A mode with no favorites, which (having no path to save to) never touches the file system
+    fn mode_with_entries(text_strs: &[&str]) -> ClipboardMode {
+        ClipboardMode::from_stores(
+            store_with_entries(StoreKind::History, text_strs),
+            ClipboardStore::new(StoreKind::Favorites),
+            None,
+        )
+    }
+
+    #[test]
+    fn saving_copies_the_entry_and_shows_the_favorites_tab() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let favorites_path = temp_dir.path().join("nested").join("favorites");
+        let mut mode = ClipboardMode::from_stores(
+            store_with_entries(StoreKind::History, &["https://b.example", "plain a"]),
+            ClipboardStore::new(StoreKind::Favorites),
+            Some(favorites_path.clone()),
+        );
+
+        // Select the second history entry and favorite it
+        mode.change_selection(super::SelectionChangeRequest::JumpRows(1));
+        assert!(mode.on_save(""));
+        assert_eq!(mode.active_tab, super::ClipboardTab::Favorite);
+        assert!(!mode.is_query_focused);
+        assert_eq!(mode.order, [0]);
+        assert_eq!(mode.get_selected_entry().unwrap().text_str, "plain a");
+
+        // The history is unchanged, and the favorite was saved
+        assert_eq!(mode.history_list.store.get_entries().len(), 2);
+        let saved_store = ClipboardStore::load_from_file(&favorites_path, StoreKind::Favorites);
+        assert_eq!(saved_store.get_entries().len(), 1);
+        assert_eq!(saved_store.get_entries()[0].text_str, "plain a");
+
+        // Saving from the Favorite tab keeps the single favorite (as the only/top entry)
+        assert!(mode.on_save(""));
+        assert_eq!(mode.favorites_list.store.get_entries().len(), 1);
+
+        // Another favorite goes on top of the first (and previews follow the new order)
+        mode.on_horizontal_arrow(1, ""); // -> All
+        mode.on_save("");
+        assert_eq!(mode.order, [0, 1]);
+        assert_eq!(mode.get_selected_entry().unwrap().text_str, "https://b.example");
+        assert_eq!(mode.favorites_list.preview_strs, ["https://b.example", "plain a"]);
+
+        // Saving the second favorite (while on the Favorite tab) moves it back to the top, and the file follows
+        mode.change_selection(super::SelectionChangeRequest::JumpRows(1));
+        assert_eq!(mode.get_selected_entry().unwrap().text_str, "plain a");
+        assert!(mode.on_save(""));
+        assert_eq!(mode.active_tab, super::ClipboardTab::Favorite);
+        assert_eq!(mode.order, [0, 1]);
+        assert_eq!(mode.get_selected_entry().unwrap().text_str, "plain a");
+        assert_eq!(mode.favorites_list.preview_strs, ["plain a", "https://b.example"]);
+        let saved_store = ClipboardStore::load_from_file(&favorites_path, StoreKind::Favorites);
+        assert_eq!(saved_store.get_entries()[0].text_str, "plain a");
+        assert_eq!(saved_store.get_entries().len(), 2);
+    }
+
+    #[test]
+    fn saving_respects_the_query_and_an_empty_selection() {
+        let mut mode = mode_with_entries(&["alpha", "beta"]);
+        mode.on_query_changed("beta");
+        assert!(mode.on_save("beta"));
+        assert_eq!(mode.get_selected_entry().unwrap().text_str, "beta");
+
+        // Nothing selected: nothing to save
+        let mut empty_mode = mode_with_entries(&[]);
+        assert!(!empty_mode.on_save(""));
+        assert_eq!(empty_mode.active_tab, super::ClipboardTab::All);
+    }
+
+    #[test]
+    fn favorite_tab_shows_only_favorites() {
+        let mut mode = ClipboardMode::from_stores(
+            store_with_entries(StoreKind::History, &["history a"]),
+            store_with_entries(StoreKind::Favorites, &["https://fav.example", "fav b"]),
+            None,
+        );
+        assert_eq!(mode.order, [0]);
+        mode.on_horizontal_arrow(-1, ""); // -> Favorite
+        assert_eq!(mode.order, [0, 1]);
+        mode.order_by_query("fav b");
+        assert_eq!(mode.order, [1]);
     }
 
     #[test]
@@ -543,7 +732,7 @@ mod tests {
         assert!(!mode.is_query_focused);
         assert_eq!(mode.order.len(), 4);
 
-        // Left goes to the (empty) placeholder favorites tab, and another left wraps around to the last tab (Text)
+        // Left goes to the (empty) favorites tab, and another left wraps around to the last tab (Text)
         assert_eq!(mode.on_horizontal_arrow(-1, ""), Some(true));
         assert!(mode.order.is_empty());
         assert_eq!(mode.on_horizontal_arrow(-1, ""), Some(true));
@@ -632,7 +821,7 @@ mod tests {
         assert!(mode.order.len() < all_count);
         assert!(mode.order.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(mode.order.iter().all(|&entry_idx| {
-            let text_str = &mode.store.get_entries()[entry_idx].text_str;
+            let text_str = &mode.history_list.store.get_entries()[entry_idx].text_str;
             text_str.to_lowercase().contains("https://")
         }));
 

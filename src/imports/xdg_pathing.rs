@@ -24,6 +24,13 @@ pub fn data_home() -> Option<PathBuf> {
         .or_else(|| home_dir().map(|h| h.join(".local/share")))
 }
 
+/// `$XDG_CACHE_HOME`, defaulting to `~/.cache`. Persistent, but only for data that's OK to lose.
+pub fn cache_home() -> Option<PathBuf> {
+    env_nonempty("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".cache")))
+}
+
 /// `$XDG_DATA_DIRS` entries in priority order, defaulting to `/usr/local/share:/usr/share`.
 pub fn data_dirs() -> Vec<PathBuf> {
     parse_dirs(env_nonempty("XDG_DATA_DIRS").as_deref().unwrap_or(DEFAULT_DATA_DIRS))
