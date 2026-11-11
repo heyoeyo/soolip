@@ -48,6 +48,21 @@ impl ListSelection {
         self.scroll = 0;
     }
 
+    /// Keeps the selection on the same row after the list's contents changed (e.g. an item was deleted, so the next
+    /// one slid up into the row). If the list got shorter, the selection moves up to the last row. The scroll is
+    /// pulled back so the list doesn't end with blank rows, and kept as is otherwise.
+    /// Note: Does nothing to an empty selection, and an empty list is just reset to the top
+    pub fn clamp_to(&mut self, count: usize, visible_rows: usize) {
+        if count == 0 {
+            self.select_first();
+            return;
+        }
+        if let Some(row_idx) = self.selected {
+            self.selected = Some(row_idx.min(count - 1));
+        }
+        self.scroll = self.scroll.min(count.saturating_sub(visible_rows.max(1)));
+    }
+
     /// Moves the selection by `delta` rows (negative is up). Returns true if the selection changed.
     pub fn move_by(&mut self, delta: isize, count: usize, visible_rows: usize) -> bool {
         if count == 0 || delta == 0 {
@@ -185,6 +200,36 @@ mod tests {
         assert!(!selection.move_by(1, 1, 3));
         assert!(!selection.move_by(-1, 1, 3));
         assert_eq!(selection.get_selected(), Some(0));
+    }
+
+    #[test]
+    fn clamping_keeps_the_row_unless_the_list_got_shorter() {
+        let mut selection = ListSelection::new();
+        selection.move_by(1, 10, 3);
+        selection.move_by(1, 10, 3);
+        selection.move_by(1, 10, 3);
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(3), 1));
+
+        // One item was removed, which doesn't affect the row (or the scroll)
+        selection.clamp_to(9, 3);
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(3), 1));
+
+        // At the end of the list, the selection moves up to the new last row, and the scroll stops leaving blank rows
+        selection.move_to_end(9, 3);
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(8), 6));
+        selection.clamp_to(8, 3);
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(7), 5));
+
+        // A list that now fits on screen has no scroll, and an empty list goes back to the top
+        selection.clamp_to(2, 3);
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(1), 0));
+        selection.clamp_to(0, 3);
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(0), 0));
+
+        // An empty selection stays empty
+        let mut unselected = ListSelection::new_unselected();
+        unselected.clamp_to(5, 3);
+        assert_eq!(unselected.get_selected(), None);
     }
 
     #[test]

@@ -285,6 +285,12 @@ impl ClipboardMode {
     /// Recomputes which entries are in the active tab and contain `query_str` (case-insensitive), keeping their
     /// newest-first order. The selection goes back to the top match, since the old row may now hold a different entry.
     fn order_by_query(&mut self, query_str: &str) {
+        self.rebuild_order(query_str);
+        self.selection.select_first();
+    }
+
+    /// Does the work of `order_by_query`, but leaves the selection where it is (so it can be fixed up by the caller)
+    fn rebuild_order(&mut self, query_str: &str) {
         // Note: Fields are accessed directly (rather than through a method) so the borrow doesn't cover all of `self`
         let active_list = match self.active_tab {
             ClipboardTab::Favorite => &self.favorites_list,
@@ -313,7 +319,6 @@ impl ClipboardMode {
                 }
             }
         }
-        self.selection.select_first();
     }
 
     /// Draws the row of category tabs, splitting the row evenly between them. Only the active tab gets a box
@@ -461,7 +466,9 @@ impl Mode for ClipboardMode {
             self.history_list.remove_entry(&text_str);
         }
 
-        self.order_by_query(query_str);
+        // Note: The selection stays on the same row, so the entry after the hidden one is now selected
+        self.rebuild_order(query_str);
+        self.selection.clamp_to(self.order.len(), cfg::CLIPBOARD_LIST_ROWS);
         true
     }
 
@@ -776,6 +783,28 @@ mod tests {
         assert!(mode.on_hide(""));
         assert!(mode.get_selected_entry().is_none());
         assert!(!mode.on_hide(""));
+    }
+
+    #[test]
+    fn hiding_keeps_the_selected_row() {
+        let mut mode = ClipboardMode::from_stores(
+            ClipboardStore::new(StoreKind::History),
+            store_with_entries(StoreKind::Favorites, &["fav a", "fav b", "fav c"]),
+            None,
+        );
+        mode.is_daemon_running = false; // See the test above
+        mode.on_horizontal_arrow(-1, ""); // -> Favorite
+
+        // Hiding the middle row selects whatever slid up into it
+        mode.change_selection(super::SelectionChangeRequest::JumpRows(1));
+        assert_eq!(mode.get_selected_entry().unwrap().text_str, "fav b");
+        assert!(mode.on_hide(""));
+        assert_eq!(mode.get_selected_entry().unwrap().text_str, "fav c");
+
+        // Hiding the last row selects the new last row
+        assert!(mode.on_hide(""));
+        assert_eq!(mode.get_selected_entry().unwrap().text_str, "fav a");
+        assert_eq!(mode.selection.get_selected(), Some(0));
     }
 
     #[test]
