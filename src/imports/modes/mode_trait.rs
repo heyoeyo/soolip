@@ -52,6 +52,12 @@ pub trait Mode {
         false
     }
 
+    /// Ctrl+H ('hide') was pressed. Returns true if anything changed (so a redraw is needed).
+    ///  The query is passed along because this may change what the list shows. By default nothing happens
+    fn on_hide(&mut self, _query_str: &str) -> bool {
+        false
+    }
+
     /// Adjust selection of current mode. Returns true if anything changed (so a redraw is needed)
     fn change_selection(&mut self, request: SelectionChangeRequest) -> bool;
 

@@ -184,6 +184,7 @@ pub enum KeyAction {
     SwitchUi, // Closes this UI and opens the other one (launcher <-> clipboard)
     Tab,      // Up to the active mode (e.g. the clipboard switches between its tabs and the query)
     Save,     // Up to the active mode (e.g. the clipboard saves the selected entry as a favorite)
+    Hide,     // Up to the active mode (e.g. the clipboard deletes the selected history entry)
 }
 
 /// Maps a key press to its action, or `None` if the key does nothing.
@@ -214,6 +215,7 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool) -> Option<KeyA
         (k::KEY_grave, true) => Some(KeyAction::SwitchUi),
         (k::KEY_v | k::KEY_V, true) => Some(KeyAction::Paste),
         (k::KEY_s | k::KEY_S, true) => Some(KeyAction::Save),
+        (k::KEY_h | k::KEY_H, true) => Some(KeyAction::Hide),
         // Keys like Tab/Enter/Escape also report utf8, but as control
         // characters (as does Ctrl+letter), so only genuine text is inserted.
         _ if !utf8.is_empty() && !utf8.chars().any(char::is_control) => Some(KeyAction::InsertText(utf8.to_owned())),

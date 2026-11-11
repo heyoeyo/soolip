@@ -184,6 +184,14 @@ impl ClipboardStore {
         self.entries.truncate(self.kind.get_max_entries());
     }
 
+    /// Removes the entry with the given text (if there is one). Returns true if anything was removed
+    /// Note: Entries are unique by text (see `add_entry`), so the text identifies at most one entry
+    pub fn remove_entry(&mut self, text_str: &str) -> bool {
+        let num_entries_before = self.entries.len();
+        self.entries.retain(|entry| entry.text_str != text_str);
+        self.entries.len() != num_entries_before
+    }
+
     /// Loads the history from the daemon's file. Gives an empty history if there's no file (e.g. no daemon is running)
     pub fn load_from_history_file() -> Self {
         match get_history_path() {
@@ -330,6 +338,21 @@ mod tests {
             store.add_entry(text_str);
         }
         assert_eq!(get_text_strs(&store), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn remove_entry_removes_only_the_matching_text() {
+        let mut store = ClipboardStore::new(StoreKind::History);
+        for text_str in ["c", "b", "a"] {
+            store.add_entry(text_str);
+        }
+        assert!(store.remove_entry("b"));
+        assert_eq!(get_text_strs(&store), ["a", "c"]);
+
+        // Removing something that isn't there changes nothing
+        assert!(!store.remove_entry("b"));
+        assert!(!store.remove_entry("A"));
+        assert_eq!(get_text_strs(&store), ["a", "c"]);
     }
 
     #[test]

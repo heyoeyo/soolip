@@ -1,6 +1,7 @@
 //! Headless background process that listens for clipboard changes (no window, renderer or keyboard).
 //! Started with `--clipboard-daemon`. Needs the compositor to support ext-data-control, otherwise it exits.
 
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 
 use calloop::EventLoop;
@@ -16,6 +17,7 @@ use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v
 use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::{self, ExtDataControlOfferV1};
 
 use crate::imports;
+use imports::clipboard_daemon_ipc::{DaemonRequest, insert_request_source};
 use imports::modes::clipboard::{ClipboardListener, ClipboardStore, StoreKind, get_history_path};
 
 pub struct ClipboardDaemonState {
@@ -33,7 +35,28 @@ impl ClipboardDaemonState {
         };
         self.store.add_entry(copied_text);
         println!("Recorded clipboard entry ({} bytes)", copied_text.len());
+        self.save_history();
+    }
 
+    /// Called when the clipboard UI asks for an edit to the history
+    fn on_request_edit(&mut self, request: DaemonRequest) {
+        match request {
+            DaemonRequest::Add(text_str) => {
+                self.store.add_entry(&text_str);
+                println!("Added clipboard entry by request ({} bytes)", text_str.len());
+            }
+            DaemonRequest::Remove(text_str) => {
+                // Note: Nothing changed if the entry's already gone (e.g. it aged out), so there's nothing to save
+                if !self.store.remove_entry(&text_str) {
+                    return;
+                }
+                println!("Removed clipboard entry by request ({} bytes)", text_str.len());
+            }
+        }
+        self.save_history();
+    }
+
+    fn save_history(&self) {
         if let Err(err) = self.store.save_to_file(&self.history_path) {
             eprintln!(
                 "Failed to save clipboard history to {}: {err}",
@@ -44,7 +67,8 @@ impl ClipboardDaemonState {
 }
 
 /// Connects to the compositor and records clipboard copies until the process is killed.
-pub fn run_clipboard_daemon() {
+/// The lock listener is also used to receive history edit requests from the clipboard UI.
+pub fn run_clipboard_daemon(lock_listener: UnixListener) {
     let conn = Connection::connect_to_env().expect("Failed to connect to Wayland server");
     let (global_list, evt_queue) = registry_queue_init::<ClipboardDaemonState>(&conn).expect("Error getting globals");
     let qh = evt_queue.handle();
@@ -73,6 +97,9 @@ pub fn run_clipboard_daemon() {
     WaylandSource::new(conn, evt_queue)
         .insert(event_loop.handle())
         .expect("Failed to insert Wayland source into event loop");
+    insert_request_source(&event_loop.handle(), lock_listener, |state, request| {
+        state.on_request_edit(request)
+    });
 
     println!("Clipboard daemon running");
     event_loop.run(None, &mut state, |_state| {}).expect("Event loop error");

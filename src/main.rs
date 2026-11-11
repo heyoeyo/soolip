@@ -55,10 +55,10 @@ fn main() {
             (ui_kind, lock)
         }
         RunMode::ClipboardDaemon => {
-            let Some(_lock) = acquire_daemon_lock() else {
+            let Some(lock) = acquire_daemon_lock() else {
                 return;
             };
-            run_clipboard_daemon();
+            run_clipboard_daemon(lock);
             return;
         }
     };

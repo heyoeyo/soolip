@@ -1,4 +1,5 @@
 pub mod clipboard_daemon;
+pub mod clipboard_daemon_ipc;
 pub mod config;
 pub mod icon_theming;
 pub mod icons;

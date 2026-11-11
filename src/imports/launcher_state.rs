@@ -193,6 +193,7 @@ impl LauncherState {
             KeyAction::MoveToEnd => redraw = user_input.end(),
             KeyAction::Tab => redraw = self.mode_data.get_mut().on_tab(user_input.as_str()),
             KeyAction::Save => redraw = self.mode_data.get_mut().on_save(user_input.as_str()),
+            KeyAction::Hide => redraw = self.mode_data.get_mut().on_hide(user_input.as_str()),
             KeyAction::SwitchUi => self.request_ui_switch(),
             KeyAction::DebugDesktopEntry => {
                 if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {

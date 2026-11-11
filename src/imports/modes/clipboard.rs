@@ -7,6 +7,7 @@ use std::fmt::Write;
 use std::path::PathBuf;
 
 use crate::imports;
+use imports::clipboard_daemon_ipc::{DaemonRequest, send_request};
 use imports::config as cfg;
 use imports::instance_lock::check_is_daemon_running;
 use imports::layout::Rect;
@@ -177,6 +178,13 @@ impl EntryList {
         self.rebuild_previews();
     }
 
+    /// Removes the entry with the given text (if present), keeping the previews in step with the entries
+    fn remove_entry(&mut self, text_str: &str) {
+        if self.store.remove_entry(text_str) {
+            self.rebuild_previews();
+        }
+    }
+
     fn rebuild_previews(&mut self) {
         self.preview_strs = self
             .store
@@ -242,6 +250,36 @@ impl ClipboardMode {
         };
         mode.order_by_query("");
         mode
+    }
+
+    /// Writes the favorites to their file (and reports, rather than fails, if that isn't possible)
+    fn save_favorites(&self) {
+        match &self.favorites_path {
+            Some(favorites_path) => {
+                if let Err(err) = self.favorites_list.store.save_to_file(favorites_path) {
+                    eprintln!(
+                        "Failed to save clipboard favorites to {}: {err}",
+                        favorites_path.display()
+                    );
+                }
+            }
+            None => eprintln!("Can't save clipboard favorites: neither XDG_CACHE_HOME nor HOME is set"),
+        }
+    }
+
+    /// Asks the daemon to edit the history. Returns true if the request was sent, which means the history list
+    /// shown here should follow suit (there's no reply, so the daemon is assumed to carry it out)
+    fn send_history_request(&self, request: DaemonRequest) -> bool {
+        if !self.is_daemon_running {
+            return false;
+        }
+        match send_request(&request) {
+            Ok(()) => true,
+            Err(err) => {
+                eprintln!("Failed to send request to the clipboard daemon: {err}");
+                false
+            }
+        }
     }
 
     /// Recomputes which entries are in the active tab and contain `query_str` (case-insensitive), keeping their
@@ -389,20 +427,40 @@ impl Mode for ClipboardMode {
             let text_str = &self.history_list.store.get_entries()[entry_idx].text_str;
             self.favorites_list.add_entry(text_str);
         }
-        match &self.favorites_path {
-            Some(favorites_path) => {
-                if let Err(err) = self.favorites_list.store.save_to_file(favorites_path) {
-                    eprintln!(
-                        "Failed to save clipboard favorites to {}: {err}",
-                        favorites_path.display()
-                    );
-                }
-            }
-            None => eprintln!("Can't save clipboard favorites: neither XDG_CACHE_HOME nor HOME is set"),
-        }
+        self.save_favorites();
 
         self.active_tab = ClipboardTab::Favorite;
         self.is_query_focused = false;
+        self.order_by_query(query_str);
+        true
+    }
+
+    /// Deletes the selected entry. For favorites, this also copies the entry to 'regular history'
+    /// Returns true if something actually changed (e.g. requires redraw)
+    fn on_hide(&mut self, query_str: &str) -> bool {
+        let Some(entry_idx) = self.get_selected_entry_idx() else {
+            return false;
+        };
+
+        if self.active_tab == ClipboardTab::Favorite {
+            // Remove selected entry from listing
+            let text_str = self.favorites_list.store.get_entries()[entry_idx].text_str.clone();
+            self.favorites_list.remove_entry(&text_str);
+            self.save_favorites();
+
+            // Try to add removed entry back to 'regular' history (so user keeps a backup)
+            if self.send_history_request(DaemonRequest::Add(text_str.clone())) {
+                self.history_list.add_entry(&text_str);
+            }
+        } else {
+            // Here we're dealing with regular history. Have to ask daemon to remove entry from persistent storage
+            let text_str = self.history_list.store.get_entries()[entry_idx].text_str.clone();
+            if !self.send_history_request(DaemonRequest::Remove(text_str.clone())) {
+                return false;
+            }
+            self.history_list.remove_entry(&text_str);
+        }
+
         self.order_by_query(query_str);
         true
     }
@@ -687,6 +745,47 @@ mod tests {
         let saved_store = ClipboardStore::load_from_file(&favorites_path, StoreKind::Favorites);
         assert_eq!(saved_store.get_entries()[0].text_str, "plain a");
         assert_eq!(saved_store.get_entries().len(), 2);
+    }
+
+    #[test]
+    fn hiding_a_favorite_removes_it_from_the_favorites_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let favorites_path = temp_dir.path().join("favorites");
+        let mut mode = ClipboardMode::from_stores(
+            store_with_entries(StoreKind::History, &["history a"]),
+            store_with_entries(StoreKind::Favorites, &["fav b", "fav a"]),
+            Some(favorites_path.clone()),
+        );
+        // Note: Without this the test could send requests to a real daemon (this machine's clipboard history!)
+        mode.is_daemon_running = false;
+
+        mode.on_horizontal_arrow(-1, ""); // -> Favorite
+        assert_eq!(mode.get_selected_entry().unwrap().text_str, "fav b");
+        assert!(mode.on_hide(""));
+
+        assert_eq!(mode.favorites_list.preview_strs, ["fav a"]);
+        assert_eq!(mode.get_selected_entry().unwrap().text_str, "fav a");
+        let saved_store = ClipboardStore::load_from_file(&favorites_path, StoreKind::Favorites);
+        assert_eq!(saved_store.get_entries().len(), 1);
+        assert_eq!(saved_store.get_entries()[0].text_str, "fav a");
+
+        // With no daemon to take the entry, the history is left alone
+        assert_eq!(mode.history_list.preview_strs, ["history a"]);
+
+        // Hiding the last favorite leaves nothing selected, and a further hide does nothing
+        assert!(mode.on_hide(""));
+        assert!(mode.get_selected_entry().is_none());
+        assert!(!mode.on_hide(""));
+    }
+
+    #[test]
+    fn hiding_a_history_entry_needs_the_daemon() {
+        let mut mode = mode_with_entries(&["alpha", "beta"]);
+        mode.is_daemon_running = false;
+
+        // The history belongs to the daemon, so without one nothing changes
+        assert!(!mode.on_hide(""));
+        assert_eq!(mode.history_list.preview_strs, ["alpha", "beta"]);
     }
 
     #[test]

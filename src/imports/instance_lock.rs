@@ -39,11 +39,17 @@ pub fn acquire_daemon_lock() -> Option<UnixListener> {
     UnixListener::bind_addr(&get_address(DAEMON_LOCK_NAME)).ok()
 }
 
-/// Checks whether a clipboard daemon is running, by seeing if anything is holding its lock.
+/// Connects to the clipboard daemon's lock socket. Fails if no daemon is running
 /// Note: This connects rather than binds, so it never takes the lock (which could stop a starting daemon).
-/// The daemon never accepts connections, so being connected to has no effect on it.
+pub fn connect_to_daemon() -> io::Result<UnixStream> {
+    UnixStream::connect_addr(&get_address(DAEMON_LOCK_NAME))
+}
+
+/// Checks whether a clipboard daemon is running, by seeing if anything is holding its lock.
+/// Note: The daemon reads requests from its lock socket (see clipboard_ipc.rs), but an empty connection like this
+/// one is ignored, so it has no effect on the daemon.
 pub fn check_is_daemon_running() -> bool {
-    UnixStream::connect_addr(&get_address(DAEMON_LOCK_NAME)).is_ok()
+    connect_to_daemon().is_ok()
 }
 
 /// Claims the lock for the given window UI, and closes the other window UI if it's open.
