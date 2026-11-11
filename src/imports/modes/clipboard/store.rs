@@ -54,36 +54,61 @@ pub enum EntryKind {
     LargeText,
     Url,
     Path,
+    MultiPath,
+}
+
+/// What a path starts with (this doesn't check that the path is valid on the current system!)
+const PATH_PREFIXES: [&str; 5] = ["file://", "/", "~/", "./", "../"];
+
+fn has_path_prefix(text_str: &str) -> bool {
+    PATH_PREFIXES.iter().any(|prefix_str| text_str.starts_with(prefix_str))
+}
+
+/// True if the given text splits into 2 or more path-like strings
+fn is_multi_path_list(text_str: &str) -> bool {
+    let mut num_paths = 0;
+    for line_str in text_str.lines().map(str::trim).filter(|line_str| !line_str.is_empty()) {
+        if !has_path_prefix(line_str) {
+            return false;
+        }
+        num_paths += 1;
+    }
+    num_paths >= 2
 }
 
 impl EntryKind {
-    /// Guesses the kind from the text alone. To keep this predictable, only text without any
-    /// whitespace can be a URL or path (so a path containing a space is just text for now).
+    /// Guesses the kind from the text alone. This is only a simple approximation for now.
+    /// For example, paths containing early spaces will be flagged as text. Can improve this in the future.
     fn classify(text_str: &str) -> Self {
         let trimmed_str = text_str.trim();
+        if trimmed_str.is_empty() {
+            return EntryKind::SmallText;
+        }
 
         // Early spaces imply text. We check this first to shortcut other checks
         // -> especially file paths, which can confuse us otherwise (e.g. '// This' can look like a file path)
-        if trimmed_str.is_empty()
-            || trimmed_str
-                .get(..200)
-                .unwrap_or(trimmed_str)
-                .contains(char::is_whitespace)
-        {
+        let early_txt = trimmed_str.get(..12).unwrap_or(trimmed_str);
+        if early_txt.contains(' ') {
             return check_text_type(trimmed_str);
         }
 
-        // Check if the string starts like a path (have to do this before urls to catch 'file' protocol)
-        // -> Note this doesn't check if the path is valid on the current system!
-        let is_path = ["file://", "/", "~/", "./", "../"]
-            .iter()
-            .any(|prefix_str| trimmed_str.starts_with(prefix_str));
-        if is_path {
+        // Handle path-like strings (have to do this before urls, so we catch 'file://' prefix)
+        if has_path_prefix(trimmed_str) {
+            let is_multiline_txt = trimmed_str.get(..512).unwrap_or(trimmed_str).contains('\n');
+            if is_multiline_txt {
+                if is_multi_path_list(trimmed_str) {
+                    return EntryKind::MultiPath;
+                } else {
+                    // Here we got multi-line text that starts path-like, but not all lines are paths
+                    // In this case, we just assume it's a block of text
+                    return EntryKind::LargeText;
+                }
+            }
             return EntryKind::Path;
         }
 
         // Check if the first few characters look like <protocol>://<address>
-        if let Some((scheme_str, rest_str)) = trimmed_str.get(..10).unwrap_or(trimmed_str).split_once("://")
+        if let Some((scheme_str, rest_str)) = early_txt.split_once("://")
             && is_url_scheme(scheme_str)
             && !rest_str.is_empty()
         {
@@ -101,6 +126,7 @@ impl EntryKind {
             EntryKind::LargeText => ReservedIcon::CBLargeText,
             EntryKind::Url => ReservedIcon::CBUrl,
             EntryKind::Path => ReservedIcon::CBPath,
+            EntryKind::MultiPath => ReservedIcon::CBMultiPath,
         }
     }
 }
@@ -304,6 +330,37 @@ mod tests {
         for path_str in ["/usr/bin/env", "~/notes.txt", "./run.sh", "../up", "file:///tmp/a.png"] {
             assert_eq!(EntryKind::classify(path_str), EntryKind::Path, "'{path_str}'");
         }
+    }
+
+    #[test]
+    fn classifies_multiple_paths() {
+        for paths_str in [
+            "/a/one.txt\n/a/two.txt",
+            "file:///a/one.png\nfile:///a/two.png\n",
+            "file:///a/one.png\r\nfile:///a/two.png\r\n", // Line endings of a uri-list
+            "~/a\n./b\n../c",
+            "/a/one.txt\n\n/a/two.txt\n", // Blank lines are ignored
+        ] {
+            println!("USING PATH: {}", paths_str);
+            println!("RES: {:?}", EntryKind::classify(paths_str));
+            assert_eq!(EntryKind::classify(paths_str), EntryKind::MultiPath, "'{paths_str}'");
+        }
+    }
+
+    #[test]
+    fn multiple_paths_need_every_line_to_be_a_path() {
+        for text_str in [
+            "/a/one.txt\nnot a path",
+            "/a/one.txt\n/a/two.txt\nhttps://example.com",
+            "/ is the root\n/ is also something",
+            "/a/one.txt\nplain",
+        ] {
+            assert_eq!(EntryKind::classify(text_str), EntryKind::LargeText, "'{text_str}'");
+        }
+
+        // A single path (even with a trailing newline, or blank lines around it) is still just a path
+        assert_eq!(EntryKind::classify("/a/one.txt\n"), EntryKind::Path);
+        assert_eq!(EntryKind::classify("\n\n/a/one.txt\n\n"), EntryKind::Path);
     }
 
     #[test]

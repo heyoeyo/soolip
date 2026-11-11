@@ -55,7 +55,7 @@ impl ClipboardTab {
         match self {
             ClipboardTab::Favorite => true,
             ClipboardTab::All => true,
-            ClipboardTab::File => matches!(kind, EntryKind::Path),
+            ClipboardTab::File => matches!(kind, EntryKind::Path | EntryKind::MultiPath),
             ClipboardTab::Url => matches!(kind, EntryKind::Url),
             ClipboardTab::Text => matches!(kind, EntryKind::SmallText | EntryKind::LargeText),
         }
@@ -148,6 +148,31 @@ fn write_path_preview_str(text_str: &str) -> String {
     trimmed_str[keep_from_byte..].to_string()
 }
 
+/// Creates preview multiple-paths entries. Formatted as comma separated names (e.g. 'file1.txt, file2.jpg')
+fn write_multi_path_preview_str(text_str: &str) -> String {
+    let mut preview_str = String::with_capacity(cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+    let mut num_chars = 0;
+    for line_str in text_str.lines().map(str::trim).filter(|line_str| !line_str.is_empty()) {
+        // Note: The name is the last part of the path (ignoring a trailing slash on folders). The root has no name
+        let name_str = line_str
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .filter(|name_str| !name_str.is_empty())
+            .unwrap_or(line_str);
+
+        let separator_str = if preview_str.is_empty() { "" } else { ", " };
+        for ch in separator_str.chars().chain(name_str.chars()) {
+            if num_chars >= cfg::CLIPBOARD_PREVIEW_MAX_CHARS {
+                return preview_str;
+            }
+            preview_str.push(ch);
+            num_chars += 1;
+        }
+    }
+    preview_str
+}
+
 /// Creates preview text for a url entry. The start (scheme and domain) is the important part, so if it's too long it's
 /// the end that gets dropped. We also don't need to replace special characters (like \n or \t) for urls
 fn write_url_preview_str(text_str: &str) -> String {
@@ -192,6 +217,7 @@ impl EntryList {
             .iter()
             .map(|entry| match entry.kind {
                 EntryKind::Path => write_path_preview_str(&entry.text_str),
+                EntryKind::MultiPath => write_multi_path_preview_str(&entry.text_str),
                 EntryKind::Url => write_url_preview_str(&entry.text_str),
                 _ => write_plain_text_preview_str(&entry.text_str),
             })
@@ -584,7 +610,7 @@ impl Mode for ClipboardMode {
 mod tests {
     use super::{
         ClipboardMode, ClipboardStore, Mode, StoreKind, cfg, write_age_and_size, write_lowercase,
-        write_path_preview_str, write_plain_text_preview_str, write_url_preview_str,
+        write_multi_path_preview_str, write_path_preview_str, write_plain_text_preview_str, write_url_preview_str,
     };
 
     #[test]
@@ -619,6 +645,38 @@ mod tests {
         // Note: Exactly at the cap isn't cut
         let exact_path_str = format!("/{}", "é".repeat(cfg::CLIPBOARD_PREVIEW_MAX_CHARS - 1));
         assert_eq!(write_path_preview_str(&exact_path_str), exact_path_str);
+    }
+
+    #[test]
+    fn multi_path_preview_lists_the_names() {
+        assert_eq!(
+            write_multi_path_preview_str("/a/report.pdf\nfile:///b/photo.png\n~/notes.txt"),
+            "report.pdf, photo.png, notes.txt"
+        );
+        // Folders (with or without a trailing slash) show their name, the root has no name so shows as is
+        assert_eq!(write_multi_path_preview_str("/a/dir/\n/b/\r\n/\n"), "dir, b, /");
+
+        // Too long: the end is dropped (on a char boundary), so the first names survive
+        let long_paths_str = format!(
+            "/a/first\n/a/{}é\n/a/last",
+            "é".repeat(cfg::CLIPBOARD_PREVIEW_MAX_CHARS)
+        );
+        let preview_str = write_multi_path_preview_str(&long_paths_str);
+        assert_eq!(preview_str.chars().count(), cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+        assert!(preview_str.starts_with("first, éé"));
+    }
+
+    #[test]
+    fn multiple_paths_are_shown_under_the_file_tab() {
+        let mut mode = mode_with_entries(&["/a/one.txt\n/a/two.txt", "plain a\nplain b", "/a/three.txt"]);
+        assert_eq!(mode.history_list.preview_strs[0], "one.txt, two.txt");
+
+        mode.on_horizontal_arrow(1, ""); // All -> File
+        assert_eq!(mode.active_tab, super::ClipboardTab::File);
+        assert_eq!(mode.order, [0, 2]);
+        mode.on_horizontal_arrow(1, ""); // -> Url
+        mode.on_horizontal_arrow(1, ""); // -> Text
+        assert_eq!(mode.order, [1]);
     }
 
     fn get_preview(text_str: &str) -> String {

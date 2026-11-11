@@ -26,15 +26,17 @@ pub enum ReservedIcon {
     CBLargeText,
     CBUrl,
     CBPath,
+    CBMultiPath,
 }
 
 impl ReservedIcon {
-    const ALL: [ReservedIcon; 5] = [
+    const ALL: [ReservedIcon; 6] = [
         ReservedIcon::CBMode,
         ReservedIcon::CBSmallText,
         ReservedIcon::CBLargeText,
         ReservedIcon::CBUrl,
         ReservedIcon::CBPath,
+        ReservedIcon::CBMultiPath,
     ];
 
     fn get_name(self) -> &'static str {
@@ -44,6 +46,7 @@ impl ReservedIcon {
             ReservedIcon::CBLargeText => cfg::KIND_ICON_LARGE_TEXT_NAME,
             ReservedIcon::CBUrl => cfg::KIND_ICON_URL_NAME,
             ReservedIcon::CBPath => cfg::KIND_ICON_PATH_NAME,
+            ReservedIcon::CBMultiPath => cfg::KIND_ICON_MULTI_PATH_NAME,
         }
     }
 

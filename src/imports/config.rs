@@ -32,6 +32,7 @@ pub const KIND_ICON_SMALL_TEXT_NAME: &str = "format-text-plaintext-symbolic";
 pub const KIND_ICON_LARGE_TEXT_NAME: &str = "format-justify-left-symbolic";
 pub const KIND_ICON_URL_NAME: &str = "link-symbolic";
 pub const KIND_ICON_PATH_NAME: &str = "folder-documents-symbolic";
+pub const KIND_ICON_MULTI_PATH_NAME: &str = "view-list-ordered-symbolic";
 
 // Each section (input, list, footer) has its own text drawer, so its own font size.
 pub const INPUT_FONT_SIZE: f32 = 28.0;
