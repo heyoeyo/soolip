@@ -47,7 +47,8 @@ pub struct Layout {
     pub size: (i32, i32),
     pub input: Rect,
     pub top_divider: Rect,
-    pub rows_area: Rect, // The list area (between the dividers) with its insets removed, where rows are placed
+    pub content_area: Rect,
+    pub inset_content_area: Rect,
     pub bot_divider: Rect,
     pub footer: Rect,
 }
@@ -59,16 +60,17 @@ impl Layout {
         let list_row_h = cfg::NUM_ROWS as i32 * cfg::LIST_ROW_HEIGHT + 2 * cfg::LIST_INSET_Y;
         let input = Rect::new((x, cfg::BORDER_WIDTH), (w, cfg::INPUT_HEIGHT));
         let top_divider = Rect::new((x, input.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset(cfg::DIVIDER_INSET_X, 0);
-        let list = Rect::new((x, top_divider.bottom()), (w, list_row_h));
-        let bot_divider = Rect::new((x, list.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset(cfg::DIVIDER_INSET_X, 0);
+        let content = Rect::new((x, top_divider.bottom()), (w, list_row_h));
+        let bot_divider = Rect::new((x, content.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset(cfg::DIVIDER_INSET_X, 0);
         let footer = Rect::new((x, bot_divider.bottom()), (w, cfg::FOOTER_HEIGHT));
-        let rows_area = list.inset(cfg::LIST_INSET_X, cfg::LIST_INSET_Y);
+        let inset_area = content.inset(cfg::LIST_INSET_X, cfg::LIST_INSET_Y);
 
         Self {
             size: (cfg::DISPLAY_WIDTH, footer.bottom() + cfg::BORDER_WIDTH),
             input,
             top_divider,
-            rows_area,
+            content_area: content,
+            inset_content_area: inset_area,
             bot_divider,
             footer,
         }
@@ -82,9 +84,9 @@ impl Layout {
     /// The rectangle covering `row_count` list rows, starting at `first_row`.
     pub fn list_rows(&self, first_row: usize, row_count: usize) -> Rect {
         Rect {
-            y: self.rows_area.y + first_row as i32 * cfg::LIST_ROW_HEIGHT,
+            y: self.inset_content_area.y + first_row as i32 * cfg::LIST_ROW_HEIGHT,
             h: row_count as i32 * cfg::LIST_ROW_HEIGHT,
-            ..self.rows_area
+            ..self.inset_content_area
         }
     }
 }

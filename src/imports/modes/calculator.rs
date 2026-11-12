@@ -24,7 +24,8 @@ impl CalcLayout {
         let preview_slot = layout.list_rows(0, cfg::CALC_PREVIEW_ROWS);
         Self {
             preview_band: Rect { h: preview_slot.h - cfg::CALC_PREVIEW_GAP_Y, ..preview_slot },
-            equals_x: layout.rows_area.x + (layout.rows_area.w as f32 * cfg::CALC_EQUALS_X_NORM).round() as i32,
+            equals_x: layout.inset_content_area.x
+                + (layout.inset_content_area.w as f32 * cfg::CALC_EQUALS_X_NORM).round() as i32,
         }
     }
 }

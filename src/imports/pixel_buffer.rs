@@ -58,6 +58,70 @@ impl PixelBuffer {
         }
     }
 
+    /// Draws an unfilled box along the inside edge of `rect`, clipped to the buffer bounds.
+    pub fn draw_rect_outline(&mut self, rect: Rect, thickness: i32, color_bgra: [u8; BYTES_PER_PIXEL]) {
+        // Note: A thickness over half the size would make the strips overlap, which is harmless (just a filled box)
+        let thickness = thickness.max(0);
+        let side_h = (rect.h - 2 * thickness).max(0); // Side strips sit between the top and bottom ones
+        for strip in [
+            Rect { h: thickness, ..rect },
+            Rect { y: rect.bottom() - thickness, h: thickness, ..rect },
+            Rect { y: rect.y + thickness, w: thickness, h: side_h, ..rect },
+            Rect {
+                x: rect.right() - thickness,
+                y: rect.y + thickness,
+                w: thickness,
+                h: side_h,
+                ..rect
+            },
+        ] {
+            self.fill_rect(strip, color_bgra);
+        }
+    }
+
+    /// Fills `rect` with diagonal ('/') lines, clipped to the buffer bounds
+    pub fn fill_rect_hatched(&mut self, rect: Rect, spacing: i32, thickness: i32, color_bgra: [u8; BYTES_PER_PIXEL]) {
+        // Bail on bad settings
+        let spacing = spacing.max(1);
+        let thickness = thickness.clamp(0, spacing);
+        if thickness == 0 {
+            return;
+        }
+
+        // Get drawing boundaries (in absolute pixel coords.)
+        let x_min = rect.x.max(0);
+        let x_max = rect.right().min(self.width);
+        let y_min = rect.y.max(0);
+        let y_max = rect.bottom().min(self.height);
+        if x_min >= x_max || y_min >= y_max {
+            return;
+        }
+
+        // Offset used to make pattern 'centered' or symmetric-ish
+        let x_cen_offset = rect.w / 2 + rect.h / 2 - (thickness - 1) / 2;
+
+        // Draw evenly spaced bands of filled pixels on each row, offset by 1 pixel each time to create diagonal
+        let num_row_bytes = (self.width * BPP_I32) as usize;
+        for y in y_min..y_max {
+            let row_px_idx = y as usize * num_row_bytes;
+            let row_bytes = &mut self.pixels[row_px_idx..(row_px_idx + num_row_bytes)];
+
+            // Note: The first line may start left of rectangle (so a partly clipped line is still drawn)
+            let phase_at_x1 = (x_min - rect.x + y - rect.y - x_cen_offset).rem_euclid(spacing);
+            let first_line_x = x_min - phase_at_x1;
+            for line_x in (first_line_x..x_max).step_by(spacing as usize) {
+                let col_x1 = line_x.max(x_min);
+                let col_x2 = (line_x + thickness).min(x_max);
+                if col_x1 < col_x2 {
+                    let col_bytes = &mut row_bytes[(col_x1 * BPP_I32) as usize..(col_x2 * BPP_I32) as usize];
+                    for pixel in col_bytes.chunks_exact_mut(BYTES_PER_PIXEL) {
+                        pixel.copy_from_slice(&color_bgra);
+                    }
+                }
+            }
+        }
+    }
+
     /// Draws a 1px-wide vertical line at column `x` from `y1` (inclusive) to
     /// `y2` (exclusive), clipped to the buffer bounds.
     pub fn draw_vline(&mut self, x: i32, (y1, y2): (i32, i32), color_bgra: [u8; BYTES_PER_PIXEL]) {
@@ -65,6 +129,17 @@ impl PixelBuffer {
             return;
         }
         for y in y1.max(0)..y2.min(self.height) {
+            let offset = ((y * self.width + x) * BPP_I32) as usize;
+            self.pixels[offset..offset + BYTES_PER_PIXEL].copy_from_slice(&color_bgra);
+        }
+    }
+
+    /// Draws a 1px-tall horizontal line at row `y` from `x1` (inclusive) to `x2` (exclusive)
+    pub fn draw_hline(&mut self, y: i32, (x1, x2): (i32, i32), color_bgra: [u8; BYTES_PER_PIXEL]) {
+        if y < 0 || y >= self.height {
+            return;
+        }
+        for x in x1.max(0)..x2.min(self.width) {
             let offset = ((y * self.width + x) * BPP_I32) as usize;
             self.pixels[offset..offset + BYTES_PER_PIXEL].copy_from_slice(&color_bgra);
         }
@@ -119,5 +194,96 @@ impl PixelBuffer {
 
     pub fn get_wh(&self) -> (i32, i32) {
         return (self.width, self.height);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BYTES_PER_PIXEL, PixelBuffer};
+    use crate::imports::layout::Rect;
+
+    const LINE_COLOR_BGRA: [u8; BYTES_PER_PIXEL] = [1, 2, 3, 4];
+
+    /// An empty (all zero) buffer
+    fn new_buffer(width: i32, height: i32) -> PixelBuffer {
+        let pixels = memmap2::MmapMut::map_anon((width * height) as usize * BYTES_PER_PIXEL).unwrap();
+        PixelBuffer::new(pixels, (width, height))
+    }
+
+    /// The buffer as text, one string per row, where '#' is a pixel with the line color and '.' is anything else
+    fn get_rows(buffer: &PixelBuffer) -> Vec<String> {
+        buffer
+            .pixels
+            .chunks_exact(buffer.width as usize * BYTES_PER_PIXEL)
+            .map(|row_bytes| {
+                row_bytes
+                    .chunks_exact(BYTES_PER_PIXEL)
+                    .map(|pixel| if pixel == LINE_COLOR_BGRA { '#' } else { '.' })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hatching_draws_diagonal_lines() {
+        let mut buffer = new_buffer(8, 4);
+        buffer.fill_rect_hatched(Rect::new((0, 0), (8, 4)), 4, 1, LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&buffer), ["..#...#.", ".#...#..", "#...#...", "...#...#"]);
+
+        // Thicker lines are wider along each row
+        let mut thick_buffer = new_buffer(8, 2);
+        thick_buffer.fill_rect_hatched(Rect::new((0, 0), (8, 2)), 4, 2, LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&thick_buffer), [".##..##.", "##..##.."]);
+    }
+
+    #[test]
+    fn hatching_is_centered_on_the_rect() {
+        // The middle pixel (w/2, h/2) is always on a line, including for even sizes and thicknesses
+        for (w, h, spacing, thickness) in [(8, 4, 4, 1), (9, 5, 4, 1), (7, 7, 5, 2), (10, 3, 6, 3), (11, 6, 3, 2)] {
+            let mut buffer = new_buffer(w, h);
+            buffer.fill_rect_hatched(Rect::new((0, 0), (w, h)), spacing, thickness, LINE_COLOR_BGRA);
+            let rows = get_rows(&buffer);
+            let center_char = rows[(h / 2) as usize].chars().nth((w / 2) as usize);
+            assert_eq!(
+                center_char,
+                Some('#'),
+                "size {w}x{h}, spacing {spacing}, thickness {thickness}"
+            );
+        }
+    }
+
+    #[test]
+    fn hatching_only_draws_inside_the_rect_and_keeps_its_pattern_when_clipped() {
+        // Pattern is counted from the rect's center (not the buffer's), and nothing is drawn outside the rect
+        let mut buffer = new_buffer(6, 4);
+        buffer.fill_rect_hatched(Rect::new((1, 1), (3, 2)), 4, 1, LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&buffer), ["......", "...#..", "..#...", "......"]);
+
+        // Partly off the buffer: the lines match what the un-clipped rect would have drawn
+        let mut clipped_buffer = new_buffer(4, 2);
+        clipped_buffer.fill_rect_hatched(Rect::new((-2, 0), (6, 2)), 4, 1, LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&clipped_buffer), ["..#.", ".#.."]);
+
+        // Fully off the buffer
+        let mut off_buffer = new_buffer(4, 2);
+        off_buffer.fill_rect_hatched(Rect::new((10, 10), (6, 2)), 4, 1, LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&off_buffer), ["....", "...."]);
+    }
+
+    #[test]
+    fn hatching_handles_odd_sizes() {
+        // No thickness draws nothing, and a thickness of at least the spacing fills the rect
+        let mut buffer = new_buffer(4, 2);
+        buffer.fill_rect_hatched(Rect::new((0, 0), (4, 2)), 3, 0, LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&buffer), ["....", "...."]);
+        buffer.fill_rect_hatched(Rect::new((0, 0), (4, 2)), 3, 5, LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&buffer), ["####", "####"]);
+
+        // Negative thickness draws nothing, and a spacing under 1 counts as 1 (which is a filled rect)
+        let mut other_buffer = new_buffer(4, 2);
+        other_buffer.fill_rect_hatched(Rect::new((0, 0), (4, 2)), 3, -2, LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&other_buffer), ["....", "...."]);
+        other_buffer.fill_rect_hatched(Rect::new((0, 0), (4, 2)), 0, 1, LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&other_buffer), ["####", "####"]);
     }
 }

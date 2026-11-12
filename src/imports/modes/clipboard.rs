@@ -43,8 +43,8 @@ impl ClipboardTab {
         match self {
             ClipboardTab::Favorite => "Fav",
             ClipboardTab::All => "All",
-            ClipboardTab::File => "File",
-            ClipboardTab::Url => "URL",
+            ClipboardTab::File => "Files",
+            ClipboardTab::Url => "URLs",
             ClipboardTab::Text => "Text",
         }
     }
@@ -347,29 +347,65 @@ impl ClipboardMode {
         }
     }
 
-    /// Draws the row of category tabs, splitting the row evenly between them. Only the active tab gets a box
-    /// (brighter while the tabs have focus), the others are just dim text
+    /// Draws the row of category tabs for filtering clipboard entries
     fn draw_tabs(&self, renderer: &mut Renderer) {
         let slot_rect = renderer.layout.list_rows(0, cfg::CLIPBOARD_TAB_ROWS);
         let band_rect = Rect { h: slot_rect.h - cfg::CLIPBOARD_TAB_GAP_Y, ..slot_rect };
         let num_tabs = ClipboardTab::TABS.len() as i32;
-        let active_bg_color_bgra = if self.is_query_focused {
-            cfg::CLIPBOARD_TAB_UNFOCUSED_BG_COLOR_BGRA
-        } else {
-            cfg::CLIPBOARD_TAB_FOCUSED_BG_COLOR_BGRA
+
+        // Draw a background behind all the tabs (to set them apart from the entry list)
+        // Note: It fills the full list width, from the top divider down to the end of the tab slot (including the gap)
+        let full_content_area = renderer.layout.content_area;
+        let bar_rect = Rect {
+            h: slot_rect.bottom() - full_content_area.y,
+            ..full_content_area
         };
+        renderer
+            .display_buffer
+            .fill_rect(bar_rect, cfg::CLIPBOARD_TAB_BAR_BG_COLOR_BGRA);
+        renderer
+            .display_buffer
+            .draw_hline(bar_rect.bottom() - 1, (bar_rect.x, bar_rect.right()), [0, 0, 0, 0xff]);
 
         for (tab_idx, tab) in ClipboardTab::TABS.into_iter().enumerate() {
-            // Note: Edges are computed from the band's start (not by adding a width), so rounding never leaves a gap
             let left_x = band_rect.x + band_rect.w * tab_idx as i32 / num_tabs;
             let right_x = band_rect.x + band_rect.w * (tab_idx as i32 + 1) / num_tabs;
-            let tab_rect = Rect { x: left_x, w: right_x - left_x, ..band_rect }.inset(cfg::CLIPBOARD_TAB_INSET_X, 0);
+            let inset_left = if tab_idx > 0 { cfg::CLIPBOARD_TAB_INSET_X } else { 0 };
+            let inset_right = if tab_idx + 1 < ClipboardTab::TABS.len() {
+                cfg::CLIPBOARD_TAB_INSET_X
+            } else {
+                0
+            };
+            let tab_rect = Rect {
+                x: left_x + inset_left,
+                w: right_x - inset_right - (left_x + inset_left),
+                ..band_rect
+            };
 
-            let is_active = tab == self.active_tab;
-            if is_active {
-                renderer.display_buffer.fill_rect(tab_rect, active_bg_color_bgra);
+            // Render indicators differently depending on tab vs. query focus state
+            let is_tab_selected = tab == self.active_tab;
+            if is_tab_selected && self.is_query_focused {
+                // Fill with hatching to indicate un-focused state (e.g. tabs can't be navigated)
+                renderer.display_buffer.fill_rect_hatched(
+                    tab_rect.inset(
+                        cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_THICKNESS,
+                        cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_THICKNESS,
+                    ),
+                    cfg::CLIPBOARD_TAB_HATCH_SPACING,
+                    cfg::CLIPBOARD_TAB_HATCH_THICKNESS,
+                    cfg::CLIPBOARD_TAB_HATCH_COLOR_BGRA,
+                );
+            } else if is_tab_selected {
+                renderer
+                    .display_buffer
+                    .fill_rect(tab_rect, cfg::CLIPBOARD_TAB_FOCUSED_BG_COLOR_BGRA);
+                renderer.display_buffer.draw_rect_outline(
+                    tab_rect,
+                    cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_THICKNESS,
+                    cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_BGRA,
+                );
             }
-            let txt_color_bgr = (!is_active).then_some(cfg::DIM_TXT_COLOR_BGR);
+            let txt_color_bgr = (!is_tab_selected).then_some(cfg::DIM_TXT_COLOR_BGR);
             renderer
                 .list_text
                 .draw_text_center(&mut renderer.display_buffer, tab.get_label(), tab_rect, txt_color_bgr);
@@ -554,8 +590,37 @@ impl Mode for ClipboardMode {
                 .layout
                 .list_row(row_idx - self.selection.get_scroll() + cfg::CLIPBOARD_TAB_ROWS);
             let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
+
+            // Draw a partial divider line under each entry
+            let line_rect = Rect::new(
+                (
+                    row_rect.x + cfg::CLIPBOARD_ROW_LINE_INSET_X,
+                    row_rect.bottom() - cfg::CLIPBOARD_ROW_LINE_HEIGHT,
+                ),
+                (
+                    row_rect.w - 2 * cfg::CLIPBOARD_ROW_LINE_INSET_X,
+                    cfg::CLIPBOARD_ROW_LINE_HEIGHT,
+                ),
+            );
+            renderer
+                .display_buffer
+                .fill_rect(line_rect, cfg::CLIPBOARD_ROW_LINE_COLOR_BGRA);
+
+            // Draw highlight if the entry is selected (drawn to cover its own divider line and the one above it)
+            // Note: The first row has no line above (the tab bar sits there), so it isn't extended upward into the bar
             if self.selection.is_selected(row_idx) {
-                renderer.draw_selected_region(row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y));
+                let highlight_rect = row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y);
+                let is_first_row = row_idx == self.selection.get_scroll();
+                let line_above_h = if is_first_row {
+                    0
+                } else {
+                    cfg::CLIPBOARD_ROW_LINE_HEIGHT
+                };
+                renderer.draw_selected_region(Rect {
+                    y: highlight_rect.y - line_above_h,
+                    h: highlight_rect.h + line_above_h,
+                    ..highlight_rect
+                });
             }
 
             // The kind icon is vertically centered at the left, like the app icons in the app list

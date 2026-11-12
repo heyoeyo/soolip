@@ -100,8 +100,16 @@ pub const CLIPBOARD_TAB_ROWS: usize = 1;
 pub const CLIPBOARD_TAB_GAP_Y: i32 = 8; // Gap trimmed off the slot's bottom, between the tabs and the entries
 pub const CLIPBOARD_TAB_INSET_X: i32 = 2; // Trimmed off each side of a tab's box, so neighbours don't touch
 pub const CLIPBOARD_LIST_ROWS: usize = NUM_ROWS - CLIPBOARD_TAB_ROWS;
+pub const CLIPBOARD_TAB_BAR_BG_COLOR_BGRA: [u8; 4] = [0x37, 0x37, 0x37, 0xFF];
 pub const CLIPBOARD_TAB_FOCUSED_BG_COLOR_BGRA: [u8; 4] = LIST_SELECTED_BG_COLOR_BGRA;
-pub const CLIPBOARD_TAB_UNFOCUSED_BG_COLOR_BGRA: [u8; 4] = [0x4A, 0x4A, 0x4A, 0xFF];
+pub const CLIPBOARD_TAB_FOCUSED_OUTLINE_THICKNESS: i32 = 1;
+pub const CLIPBOARD_TAB_FOCUSED_OUTLINE_BGRA: [u8; 4] = [0x00, 0x00, 0x00, 0xFF];
+pub const CLIPBOARD_TAB_HATCH_SPACING: i32 = 16;
+pub const CLIPBOARD_TAB_HATCH_THICKNESS: i32 = 10;
+pub const CLIPBOARD_TAB_HATCH_COLOR_BGRA: [u8; 4] = LIST_SELECTED_BG_COLOR_BGRA;
+pub const CLIPBOARD_ROW_LINE_COLOR_BGRA: [u8; 4] = [0x58, 0x58, 0x58, 0xFF];
+pub const CLIPBOARD_ROW_LINE_HEIGHT: i32 = 1;
+pub const CLIPBOARD_ROW_LINE_INSET_X: i32 = 12; // Stops the line short of the row's edges on both sides
 
 // Footer below the list, reserved for diagnostics text.
 pub const FOOTER_HEIGHT: i32 = 36;
