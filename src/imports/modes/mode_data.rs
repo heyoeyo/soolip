@@ -41,8 +41,12 @@ pub enum ActiveMode {
 }
 
 impl ActiveMode {
-    fn into_iter() -> impl Iterator<Item = Self> {
-        [ActiveMode::AppSearch, ActiveMode::Spellcheck, ActiveMode::Calculator].into_iter()
+    const ALL: [ActiveMode; 3] = [ActiveMode::AppSearch, ActiveMode::Spellcheck, ActiveMode::Calculator];
+
+    /// The mode `delta` steps along from this one (with wrap-around)
+    fn get_stepped(self, delta: isize) -> Self {
+        let idx = Self::ALL.iter().position(|&mode| mode == self).unwrap_or(0);
+        Self::ALL[(idx as isize + delta).rem_euclid(Self::ALL.len() as isize) as usize]
     }
 
     /// The single character typed to switch to this mode
@@ -64,7 +68,7 @@ impl ActiveMode {
     }
 
     pub fn from_trigger(text: &str) -> Option<ActiveMode> {
-        Self::into_iter().find(|mode| mode.get_trigger() == text)
+        Self::ALL.into_iter().find(|mode| mode.get_trigger() == text)
     }
 }
 
@@ -151,6 +155,25 @@ impl ModeData {
                 is_changed
             }
             ModeData::Clipboard { .. } => false,
+        }
+    }
+
+    /// Change modes (if possible) with wrap-around. Returns true if mode actually changed
+    pub fn cycle_mode(&mut self, delta: isize, query_str: &str) -> bool {
+        match self {
+            ModeData::Launcher(modes) => {
+                let new_mode = modes.active_mode.get_stepped(delta);
+                if !self.set_mode(new_mode) {
+                    return false;
+                }
+                // Note: The query text carries over, so the new mode has to catch up with it
+                self.get_mut().on_query_changed(query_str);
+                true
+            }
+            ModeData::Clipboard { mode } => {
+                mode.move_tab(delta, query_str);
+                true
+            }
         }
     }
 

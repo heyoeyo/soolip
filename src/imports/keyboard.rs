@@ -130,11 +130,12 @@ impl KeyData {
         let utf8 = xkb_state.key_get_utf8(keycode);
         let is_allowed_to_repeat = xkb_state.get_keymap().key_repeats(keycode);
         let is_ctrl_held = xkb_state.mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE);
+        let is_alt_held = xkb_state.mod_name_is_active(xkb::MOD_NAME_ALT, xkb::STATE_MODS_EFFECTIVE);
 
         // Decide which action to take based on key (can be text input or control command).
         // Presses and repeats both go through the action channel, which the
         // event loop drains into `LauncherState::apply_action`
-        let Some(action) = action_from_keypress(sym, &utf8, is_ctrl_held) else {
+        let Some(action) = action_from_keypress(sym, &utf8, is_ctrl_held, is_alt_held) else {
             return;
         };
         self.send_action(action.clone());
@@ -181,10 +182,11 @@ pub enum KeyAction {
     MoveToEnd,
     DebugDesktopEntry,
     DebugExec,
-    SwitchUi, // Closes this UI and opens the other one (launcher <-> clipboard)
-    Tab,      // Up to the active mode (e.g. the clipboard switches between its tabs and the query)
-    Save,     // Up to the active mode (e.g. the clipboard saves the selected entry as a favorite)
-    Hide,     // Up to the active mode (e.g. the clipboard deletes the selected history entry)
+    SwitchUi,         // Closes this UI and opens the other one (launcher <-> clipboard)
+    CycleMode(isize), // Varies by mode, used as an alternate 'left/right' input
+    Tab,              // Up to the active mode (e.g. the clipboard switches between its tabs and the query)
+    Save,             // Up to the active mode (e.g. the clipboard saves the selected entry as a favorite)
+    Hide,             // Up to the active mode (e.g. the clipboard deletes the selected history entry)
 }
 
 impl KeyAction {
@@ -199,9 +201,12 @@ impl KeyAction {
 }
 
 /// Maps a key press to its action, or `None` if the key does nothing.
-fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool) -> Option<KeyAction> {
+fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool, alt: bool) -> Option<KeyAction> {
     use xkb::keysyms as k;
     match (sym.raw(), ctrl) {
+        // Note: Alt is checked before the plain/ctrl arrows below, so alt wins if both are held
+        (k::KEY_Left, _) if alt => Some(KeyAction::CycleMode(-1)),
+        (k::KEY_Right, _) if alt => Some(KeyAction::CycleMode(1)),
         (k::KEY_Escape, _) => Some(KeyAction::Quit),
         (k::KEY_Return | k::KEY_KP_Enter, _) => Some(KeyAction::Enter),
         (k::KEY_Tab | k::KEY_ISO_Left_Tab, _) => Some(KeyAction::Tab),

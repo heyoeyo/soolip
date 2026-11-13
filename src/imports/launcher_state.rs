@@ -180,13 +180,18 @@ impl LauncherState {
                 } else {
                     1
                 };
-                // Note: The mode gets first go at the key, and the caret only moves if it isn't interested
+
+                // Let the mode try to handle movement. A 'None' result means the mode does nothing,
+                // in which case we fall back to a special case of mode cycling on empty inputs,
+                // then finally just regular text input caret movement
                 redraw = match self.mode_data.get_mut().on_horizontal_arrow(delta, user_input.as_str()) {
                     Some(is_handled_redraw) => is_handled_redraw,
+                    None if user_input.is_empty() => self.mode_data.cycle_mode(delta, user_input.as_str()),
                     None if delta < 0 => user_input.move_left(),
                     None => user_input.move_right(),
                 };
             }
+            KeyAction::CycleMode(delta) => redraw = self.mode_data.cycle_mode(*delta, user_input.as_str()),
             KeyAction::MoveWordLeft => redraw = user_input.move_word_left(),
             KeyAction::MoveWordRight => redraw = user_input.move_word_right(),
             KeyAction::MoveToStart => redraw = user_input.home(),

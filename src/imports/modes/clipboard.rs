@@ -442,7 +442,7 @@ impl ClipboardMode {
     }
 
     /// Switches to the neighbouring tab (with wrap-around) and re-filters the list
-    fn move_tab(&mut self, delta: isize, query_str: &str) {
+    pub fn move_tab(&mut self, delta: isize, query_str: &str) {
         let num_tabs = ClipboardTab::TABS.len() as isize;
         let tab_idx = ClipboardTab::TABS
             .iter()
