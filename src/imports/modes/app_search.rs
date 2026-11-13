@@ -45,19 +45,20 @@ impl AppSearchMode {
             show_notification(&app.name, &path_text, 15000);
         }
     }
+}
 
-    /// Prints (and shows a notification of) the command the selected app would run
-    pub fn debug_exec(&self) {
+impl Mode for AppSearchMode {
+    fn on_alt_enter(&mut self, _query_str: &str) -> bool {
+        // Reports the 'exec' command for the selected application
         if let Some((_, app, details)) = self.apps_list.get_selection() {
             println!();
             println!("{} exec:", app.name);
             println!("{}", details.exec);
-            show_notification(&app.name, &details.exec, 15000);
+            show_notification(&app.name, &details.exec, 10000);
         }
+        false
     }
-}
 
-impl Mode for AppSearchMode {
     fn on_query_changed(&mut self, query_str: &str) {
         self.apps_list.order_by_query(query_str);
     }

@@ -165,6 +165,7 @@ impl KeyData {
 pub enum KeyAction {
     Quit,
     Enter,
+    AltEnter,
     ScrollRows(isize),
     ScrollToStart,
     ScrollToEnd,
@@ -181,7 +182,6 @@ pub enum KeyAction {
     MoveToStart,
     MoveToEnd,
     DebugDesktopEntry,
-    DebugExec,
     SwitchUi,         // Closes this UI and opens the other one (launcher <-> clipboard)
     CycleMode(isize), // Varies by mode, used as an alternate 'left/right' input
     Tab,              // Up to the active mode (e.g. the clipboard switches between its tabs and the query)
@@ -190,12 +190,11 @@ pub enum KeyAction {
 }
 
 impl KeyAction {
-    /// Whether holding the key should keep re-sending this action. Save/Hide/Paste/Enter are one-shot, since repeating
-    /// them would (for example) keep deleting whatever entry moves under the selection
+    /// Whether holding the key should keep re-sending this action
     fn is_repeatable(&self) -> bool {
         !matches!(
             self,
-            KeyAction::Save | KeyAction::Hide | KeyAction::Paste | KeyAction::Enter
+            KeyAction::Save | KeyAction::Hide | KeyAction::Paste | KeyAction::Enter | KeyAction::AltEnter
         )
     }
 }
@@ -207,6 +206,7 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool, alt: bool) -> 
         // Note: Alt is checked before the plain/ctrl arrows below, so alt wins if both are held
         (k::KEY_Left, _) if alt => Some(KeyAction::CycleMode(-1)),
         (k::KEY_Right, _) if alt => Some(KeyAction::CycleMode(1)),
+        (k::KEY_Return | k::KEY_KP_Enter, _) if alt || ctrl => Some(KeyAction::AltEnter),
         (k::KEY_Escape, _) => Some(KeyAction::Quit),
         (k::KEY_Return | k::KEY_KP_Enter, _) => Some(KeyAction::Enter),
         (k::KEY_Tab | k::KEY_ISO_Left_Tab, _) => Some(KeyAction::Tab),
@@ -227,7 +227,6 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool, alt: bool) -> 
         (k::KEY_Home, true) => Some(KeyAction::ScrollToStart),
         (k::KEY_End, true) => Some(KeyAction::ScrollToEnd),
         (k::KEY_i | k::KEY_I, true) => Some(KeyAction::DebugDesktopEntry),
-        (k::KEY_e | k::KEY_E, true) => Some(KeyAction::DebugExec),
         (k::KEY_grave, true) => Some(KeyAction::SwitchUi),
         (k::KEY_v | k::KEY_V, true) => Some(KeyAction::Paste),
         (k::KEY_s | k::KEY_S, true) => Some(KeyAction::Save),

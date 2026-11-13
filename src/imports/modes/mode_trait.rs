@@ -27,6 +27,11 @@ pub trait Mode {
         EnterAction::Stay
     }
 
+    /// Alternate enter command. Returns true if a redraw is needed. Does nothing by default
+    fn on_alt_enter(&mut self, _query_str: &str) -> bool {
+        false
+    }
+
     /// A small tag to show at the right of the input box. By default there isn't one
     fn get_input_badge(&self) -> Option<InputBadge> {
         None

@@ -118,6 +118,7 @@ impl LauncherState {
                     redraw = true;
                 }
             },
+            KeyAction::AltEnter => redraw = self.mode_data.get_mut().on_alt_enter(user_input.as_str()),
             KeyAction::ScrollRows(delta) => {
                 redraw = self
                     .mode_data
@@ -203,11 +204,6 @@ impl LauncherState {
             KeyAction::DebugDesktopEntry => {
                 if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
                     appsearch.debug_desktop_entry(&mut self.renderer.icons);
-                }
-            }
-            KeyAction::DebugExec => {
-                if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
-                    appsearch.debug_exec();
                 }
             }
         }
