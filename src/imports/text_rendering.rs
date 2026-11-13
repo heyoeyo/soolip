@@ -51,6 +51,11 @@ impl TextBoxDrawer {
         Self { font, color_bgr: DEFAULT_COLOR_BGR }
     }
 
+    /// The color used for text when no color is given to the draw methods
+    pub fn get_color_bgr(&self) -> [u8; 3] {
+        self.color_bgr
+    }
+
     pub fn new_from_font_bytes(font_bytes: &[u8], size: f32) -> Self {
         Self::new(FontConfig::new(font_bytes, size))
     }

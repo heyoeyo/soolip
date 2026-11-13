@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use crate::imports;
 use imports::clipboard_daemon_ipc::{DaemonRequest, send_request};
 use imports::config as cfg;
+use imports::icons::ReservedIcon;
 use imports::instance_lock::check_is_daemon_running;
 use imports::layout::Rect;
 use imports::list_selection::ListSelection;
@@ -41,11 +42,19 @@ impl ClipboardTab {
 
     fn get_label(self) -> &'static str {
         match self {
-            ClipboardTab::Favorite => "Fav",
+            ClipboardTab::Favorite => "*",
             ClipboardTab::All => "All",
             ClipboardTab::File => "Files",
             ClipboardTab::Url => "URLs",
             ClipboardTab::Text => "Text",
+        }
+    }
+
+    /// The icon drawn in place of the label, for tabs that have one
+    fn get_icon(self) -> Option<ReservedIcon> {
+        match self {
+            ClipboardTab::Favorite => Some(ReservedIcon::CBFavorite),
+            _ => None,
         }
     }
 
@@ -405,10 +414,30 @@ impl ClipboardMode {
                     cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_BGRA,
                 );
             }
+
+            // Draw tab text label or icon (tinted to match text)
             let txt_color_bgr = (!is_tab_selected).then_some(cfg::DIM_TXT_COLOR_BGR);
-            renderer
-                .list_text
-                .draw_text_center(&mut renderer.display_buffer, tab.get_label(), tab_rect, txt_color_bgr);
+            match tab.get_icon() {
+                Some(icon) => {
+                    let tint_bgr = txt_color_bgr.unwrap_or_else(|| renderer.list_text.get_color_bgr());
+                    let icon_pos = (
+                        tab_rect.x + (tab_rect.w - cfg::ICON_SIZE) / 2,
+                        tab_rect.y + (tab_rect.h - cfg::ICON_SIZE) / 2,
+                    );
+                    renderer.display_buffer.draw_icon_tinted(
+                        renderer.icons.get_reserved_pixels(icon),
+                        cfg::ICON_SIZE,
+                        icon_pos,
+                        tint_bgr,
+                    );
+                }
+                None => renderer.list_text.draw_text_center(
+                    &mut renderer.display_buffer,
+                    tab.get_label(),
+                    tab_rect,
+                    txt_color_bgr,
+                ),
+            }
         }
     }
 

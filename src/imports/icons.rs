@@ -17,8 +17,34 @@ enum IconState {
     Loaded,
 }
 
-/// Icons with a fixed slot at the start of the atlas (before any app icons), so their slot numbers are the
-/// same in every process. Each one is looked up in the icon theme by the name set in the config.
+/// Where an icon's image comes from
+enum IconSource {
+    Named(String),           // Theme icon name or absolute path
+    Embedded(&'static [u8]), // Icon bytes bundled into the binary
+}
+
+/// Everything needed to load one slot's icon
+struct IconSpec {
+    source: IconSource,
+    draw_size_px: i32, // At most the slot size. If smaller, the icon is centered in the slot
+}
+
+impl IconSpec {
+    /// An icon that fills its whole slot (like all app icons)
+    fn new_named(name: String, slot_size_px: i32) -> Self {
+        Self { source: IconSource::Named(name), draw_size_px: slot_size_px }
+    }
+
+    /// Name shown in load logs
+    fn get_label(&self) -> &str {
+        match &self.source {
+            IconSource::Named(name) => name,
+            IconSource::Embedded(_) => "<embedded>",
+        }
+    }
+}
+
+/// Icons with a fixed slot at the start of the atlas (before any app icons), used by the launcher UI itself
 #[derive(Clone, Copy)]
 pub enum ReservedIcon {
     CBMode,
@@ -27,35 +53,33 @@ pub enum ReservedIcon {
     CBUrl,
     CBPath,
     CBMultiPath,
+    CBFavorite,
 }
 
 impl ReservedIcon {
-    const ALL: [ReservedIcon; 6] = [
+    const ALL: [ReservedIcon; 7] = [
         ReservedIcon::CBMode,
         ReservedIcon::CBSmallText,
         ReservedIcon::CBLargeText,
         ReservedIcon::CBUrl,
         ReservedIcon::CBPath,
         ReservedIcon::CBMultiPath,
+        ReservedIcon::CBFavorite,
     ];
 
-    fn get_name(self) -> &'static str {
-        match self {
-            ReservedIcon::CBMode => cfg::MODE_ICON_CLIPBOARD_NAME,
-            ReservedIcon::CBSmallText => cfg::KIND_ICON_SMALL_TEXT_NAME,
-            ReservedIcon::CBLargeText => cfg::KIND_ICON_LARGE_TEXT_NAME,
-            ReservedIcon::CBUrl => cfg::KIND_ICON_URL_NAME,
-            ReservedIcon::CBPath => cfg::KIND_ICON_PATH_NAME,
-            ReservedIcon::CBMultiPath => cfg::KIND_ICON_MULTI_PATH_NAME,
-        }
-    }
-
-    /// Size (in pixels) to draw the icon at. If smaller than the slot, the icon is centered in it.
-    fn get_draw_size(self) -> i32 {
-        match self {
-            ReservedIcon::CBMode => cfg::MODE_ICON_SIZE,
-            _ => cfg::KIND_ICON_SIZE,
-        }
+    /// Where to get the icon from and how big to draw it
+    fn get_spec(self) -> IconSpec {
+        let named = |name: &str| IconSource::Named(name.to_string());
+        let (source, draw_size_px) = match self {
+            ReservedIcon::CBMode => (named(cfg::MODE_ICON_CLIPBOARD_NAME), cfg::MODE_ICON_SIZE),
+            ReservedIcon::CBSmallText => (named(cfg::KIND_ICON_SMALL_TEXT_NAME), cfg::KIND_ICON_SIZE),
+            ReservedIcon::CBLargeText => (named(cfg::KIND_ICON_LARGE_TEXT_NAME), cfg::KIND_ICON_SIZE),
+            ReservedIcon::CBUrl => (named(cfg::KIND_ICON_URL_NAME), cfg::KIND_ICON_SIZE),
+            ReservedIcon::CBPath => (named(cfg::KIND_ICON_PATH_NAME), cfg::KIND_ICON_SIZE),
+            ReservedIcon::CBMultiPath => (named(cfg::KIND_ICON_MULTI_PATH_NAME), cfg::KIND_ICON_SIZE),
+            ReservedIcon::CBFavorite => (IconSource::Embedded(cfg::FAVICON_BYTES), cfg::FAVORITE_ICON_SIZE),
+        };
+        IconSpec { source, draw_size_px }
     }
 
     pub fn get_slot(self) -> usize {
@@ -63,41 +87,42 @@ impl ReservedIcon {
     }
 }
 
-/// Everything needed to draw icons: the names to load, the loader that reads
+/// Everything needed to draw icons: the specs to load, the loader that reads
 /// them, and the atlas that caches the result. Icons are loaded on first use.
 /// An icon is identified by its slot: the reserved icons come first (see `ReservedIcon`),
 /// then each app's icon in app list order (see `append_app_names`).
 pub struct IconData {
     atlas: IconAtlas,
     loader: IconLoader,
-    names: Vec<Option<String>>, // Theme name or path of each slot's icon, or `None` if it has no icon
+    specs: Vec<Option<IconSpec>>, // How to load each slot's icon, or `None` if it has no icon
 }
 
 impl IconData {
     /// Starts with only the reserved icons' slots. Slots for apps are added later (see `append_app_names`)
     pub fn new(size_px: i32) -> Self {
-        let names: Vec<Option<String>> = ReservedIcon::ALL
-            .iter()
-            .map(|icon| Some(icon.get_name().to_string()))
-            .collect();
+        let specs: Vec<Option<IconSpec>> = ReservedIcon::ALL.iter().map(|icon| Some(icon.get_spec())).collect();
         Self {
-            atlas: IconAtlas::new(size_px, names.len()),
+            atlas: IconAtlas::new(size_px, specs.len()),
             loader: IconLoader::new(size_px),
-            names,
+            specs,
         }
     }
 
     /// Adds a slot for each app. Apps without a name draw the placeholder.
     /// Returns: the slot of the first app. App `i` is at `returned_slot + i`.
     pub fn append_app_names(&mut self, app_names: Vec<Option<String>>) -> usize {
-        let first_slot = self.names.len();
+        let first_slot = self.specs.len();
         self.atlas.add_slots(app_names.len());
         for (app_index, name) in app_names.iter().enumerate() {
             if name.is_none() {
                 self.atlas.mark_missing(first_slot + app_index);
             }
         }
-        self.names.extend(app_names);
+        let slot_size_px = self.atlas.size_px;
+        let app_specs = app_names
+            .into_iter()
+            .map(|name| name.map(|name| IconSpec::new_named(name, slot_size_px)));
+        self.specs.extend(app_specs);
         first_slot
     }
 
@@ -111,16 +136,12 @@ impl IconData {
     pub fn get_pixels(&mut self, slot: usize) -> &[u8] {
         // Apps without an `Icon=` were marked missing up front, so they never need a load.
         if self.atlas.needs_load(slot)
-            && let Some(name) = self.names[slot].as_deref()
+            && let Some(spec) = self.specs[slot].as_ref()
         {
             let t1 = Instant::now();
-            // Note: Only reserved icons can have a custom size. App icons fill their slot.
-            let draw_size_px = ReservedIcon::ALL
-                .get(slot)
-                .map_or(self.atlas.size_px, |icon| icon.get_draw_size());
-            self.atlas.load(slot, &mut self.loader, name, draw_size_px);
+            self.atlas.load_icon(spec, slot, &mut self.loader);
             if cfg::SHOW_LOAD_TIME {
-                println!("Loaded {} in {} us", name, t1.elapsed().as_micros());
+                println!("Loaded {} in {} us", spec.get_label(), t1.elapsed().as_micros());
             }
         }
         self.atlas.get_pixels(slot)
@@ -128,9 +149,16 @@ impl IconData {
 
     /// Debugging aid: prints the icon's name and the file it resolves to.
     pub fn print_info(&mut self, slot: usize) {
-        let Some(name) = self.names[slot].as_deref() else {
-            println!("Icon: none (no `Icon=` entry, drawing placeholder)");
-            return;
+        let name = match self.specs[slot].as_ref().map(|spec| &spec.source) {
+            None => {
+                println!("No icon info (missing)");
+                return;
+            }
+            Some(IconSource::Embedded(_)) => {
+                println!("No icon info (embedded)");
+                return;
+            }
+            Some(IconSource::Named(name)) => name,
         };
         match self.loader.resolve_path(name) {
             Some(path) => println!("Using icon: {}", path.display()),
@@ -182,27 +210,28 @@ impl IconAtlas {
         self.state[icon_index] == IconState::NotLoaded
     }
 
-    /// Loads the icon named `name` into the given index, drawn at `draw_size_px` (at most the slot size).
-    /// A smaller icon is centered in the slot, with the rest left transparent.
-    /// If loading fails then it's marked as missing
-    fn load(&mut self, icon_index: usize, loader: &mut IconLoader, name: &str, draw_size_px: i32) {
+    /// Loads the icon described by `spec` into the given index. An icon drawn smaller than the slot is centered in it,
+    /// with the rest left transparent. If loading fails then it's marked as missing
+    fn load_icon(&mut self, spec: &IconSpec, store_index: usize, loader: &mut IconLoader) {
         let slot_size_px = self.size_px;
-        let draw_size_px = draw_size_px.min(slot_size_px);
+        let draw_size_px = spec.draw_size_px.min(slot_size_px);
         let loaded = if draw_size_px == slot_size_px {
             loader
-                .load_icon_image(name, slot_size_px, self.get_pixels_mut(icon_index))
+                .load_from_source(&spec.source, slot_size_px, self.get_pixels_mut(store_index))
                 .is_some()
         } else {
             // Note: This allocates, but it's only used for the few reserved icons that are drawn smaller
             let mut small_pixels = vec![0; draw_size_px as usize * draw_size_px as usize * BYTES_PER_PIXEL];
-            let is_loaded = loader.load_icon_image(name, draw_size_px, &mut small_pixels).is_some();
+            let is_loaded = loader
+                .load_from_source(&spec.source, draw_size_px, &mut small_pixels)
+                .is_some();
             if is_loaded {
-                let slot_pixels = self.get_pixels_mut(icon_index);
+                let slot_pixels = self.get_pixels_mut(store_index);
                 copy_centered(&small_pixels, draw_size_px as usize, slot_pixels, slot_size_px as usize);
             }
             is_loaded
         };
-        self.state[icon_index] = if loaded { IconState::Loaded } else { IconState::Missing };
+        self.state[store_index] = if loaded { IconState::Loaded } else { IconState::Missing };
     }
 
     /// The pixels to draw for the icon or the placeholder if it's missing.
@@ -258,12 +287,20 @@ impl IconLoader {
         })
     }
 
+    /// Load an icon from the given source into the given buffer
+    fn load_from_source(&mut self, source: &IconSource, size_px: i32, into_buf: &mut [u8]) -> Option<()> {
+        match source {
+            IconSource::Named(name) => self.load_named_icon(name, size_px, into_buf),
+            IconSource::Embedded(svg_bytes) => render_svg_data(svg_bytes, size_px, into_buf),
+        }
+    }
+
     /// Loads the icon named by a `.desktop` `Icon=` value as `size_px` x `size_px`
     /// premultiplied-BGRA pixels, written into `dst`, which must be exactly
     /// `size_px` x `size_px` x 4 bytes. Returns `None` if no icon is found
     /// or it can't be used (e.g. an unsupported format like xpm), in which case
     /// `dst` may be left partly written.
-    fn load_icon_image(&mut self, name: &str, size_px: i32, dst: &mut [u8]) -> Option<()> {
+    fn load_named_icon(&mut self, name: &str, size_px: i32, dst: &mut [u8]) -> Option<()> {
         let path = self.resolve_path(name)?;
         match path.extension()?.to_str()? {
             "png" => {

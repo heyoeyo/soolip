@@ -23,11 +23,13 @@ pub const INDICATE_APP_TYPES: bool = true;
 pub const SPELLCHECK_LOCALE: &str = "en_US";
 
 pub const FONT_BYTES: &[u8] = include_bytes!("../resources/SourceCodePro-Regular.ttf");
+pub const FAVICON_BYTES: &[u8] = include_bytes!("../resources/favorites_icon.svg");
 
 // Icon theme names of the icons used by the clipboard UI. (The launcher modes show their trigger glyph instead.)
 pub const MODE_ICON_CLIPBOARD_NAME: &str = "edit-copy"; // Shown next to the input
 pub const MODE_ICON_SIZE: i32 = 32; // Drawn size of the mode icon, centered in its (ICON_SIZE) slot
 pub const KIND_ICON_SIZE: i32 = 24; // Drawn size of the kind icons, centered in their (ICON_SIZE) slots
+pub const FAVORITE_ICON_SIZE: i32 = 20; // Drawn size of the (bundled) favorites tab icon, centered in its slot
 pub const KIND_ICON_SMALL_TEXT_NAME: &str = "format-text-plaintext-symbolic";
 pub const KIND_ICON_LARGE_TEXT_NAME: &str = "format-justify-left-symbolic";
 pub const KIND_ICON_URL_NAME: &str = "link-symbolic";

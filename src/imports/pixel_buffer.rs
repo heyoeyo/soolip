@@ -192,6 +192,47 @@ impl PixelBuffer {
         }
     }
 
+    /// Draws an icon in a single (tint) color. Used to ensure consistent icon coloring (e.g. matched with text)
+    pub fn draw_icon_tinted(&mut self, icon_pixel_data: &[u8], size: i32, (x, y): (i32, i32), color_bgr: [u8; 3]) {
+        assert_eq!(
+            icon_pixel_data.len(),
+            (size * size * BPP_I32) as usize,
+            "icon isn't size x size pixels"
+        );
+        let x1 = x.max(0);
+        let x2 = (x + size).min(self.width);
+        let y1 = y.max(0);
+        let y2 = (y + size).min(self.height);
+        if x1 >= x2 || y1 >= y2 {
+            return;
+        }
+
+        // Blit icon pixel data into buffer
+        let num_bytes_per_row = (x2 - x1) as usize * BYTES_PER_PIXEL;
+        for out_y in y1..y2 {
+            let inp_row_start_idx = (((out_y - y) * size + (x1 - x)) * BPP_I32) as usize;
+            let out_row_start_idx = ((out_y * self.width + x1) * BPP_I32) as usize;
+            let src_row_bytes = &icon_pixel_data[inp_row_start_idx..inp_row_start_idx + num_bytes_per_row];
+            let out_row_bytes = &mut self.pixels[out_row_start_idx..out_row_start_idx + num_bytes_per_row];
+
+            // Copy pixels column-by-column, with alpha blending
+            for (out, inp) in out_row_bytes
+                .chunks_exact_mut(BYTES_PER_PIXEL)
+                .zip(src_row_bytes.chunks_exact(BYTES_PER_PIXEL))
+            {
+                let alpha = inp[3] as u32;
+                if alpha == 0 {
+                    continue;
+                }
+                // Rounded divide by 255 of the blend: dst = tint * alpha + dst * (1 - alpha)
+                for (d, tint) in out.iter_mut().zip(color_bgr) {
+                    *d = ((tint as u32 * alpha + *d as u32 * (255 - alpha) + 127) / 255) as u8;
+                }
+                out[3] = 0xFF;
+            }
+        }
+    }
+
     pub fn get_wh(&self) -> (i32, i32) {
         return (self.width, self.height);
     }
@@ -222,6 +263,26 @@ mod tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[test]
+    fn tinted_icons_use_only_the_alpha_of_the_icon() {
+        // Pixels: transparent, half alpha, opaque (the icon's own colors are all black here, but they're ignored)
+        let icon = [0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 255];
+        let mut buffer = new_buffer(3, 1);
+        buffer.fill_rect(Rect::new((0, 0), (3, 1)), [100, 100, 100, 255]);
+        buffer.draw_icon_tinted(&icon[..4], 1, (0, 0), [200, 200, 200]);
+        buffer.draw_icon_tinted(&icon[4..8], 1, (1, 0), [200, 200, 200]);
+        buffer.draw_icon_tinted(&icon[8..12], 1, (2, 0), [1, 2, 3]);
+        assert_eq!(
+            buffer.pixels[..12],
+            [100, 100, 100, 255, 150, 150, 150, 255, 1, 2, 3, 255]
+        );
+
+        // Fully off the buffer
+        buffer.draw_icon_tinted(&icon[8..12], 1, (-1, 0), [9, 9, 9]);
+        buffer.draw_icon_tinted(&icon[8..12], 1, (3, 0), [9, 9, 9]);
+        assert_eq!(buffer.pixels[..4], [100, 100, 100, 255]);
     }
 
     #[test]
