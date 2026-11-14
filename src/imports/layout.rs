@@ -87,17 +87,18 @@ pub struct Layout {
 
 impl Layout {
     pub fn new() -> Self {
-        let x = cfg::BORDER_WIDTH;
-        let w = cfg::DISPLAY_WIDTH - 2 * cfg::BORDER_WIDTH;
+        let border_width = get_total_border_width();
+        let x = border_width;
+        let w = cfg::DISPLAY_WIDTH - 2 * border_width;
         let list_row_h = cfg::NUM_ROWS as i32 * cfg::LIST_ROW_HEIGHT + 2 * cfg::LIST_INSET_Y;
-        let input = Rect::new((x, cfg::BORDER_WIDTH), (w, cfg::INPUT_HEIGHT));
+        let input = Rect::new((x, border_width), (w, cfg::INPUT_HEIGHT));
         let top_divider = Rect::new((x, input.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset_xy(cfg::DIVIDER_INSET_X, 0);
         let content = Rect::new((x, top_divider.bottom()), (w, list_row_h));
         let bot_divider = Rect::new((x, content.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset_xy(cfg::DIVIDER_INSET_X, 0);
         let footer = Rect::new((x, bot_divider.bottom()), (w, cfg::FOOTER_HEIGHT));
 
         Self {
-            size: (cfg::DISPLAY_WIDTH, footer.bottom() + cfg::BORDER_WIDTH),
+            size: (cfg::DISPLAY_WIDTH, footer.bottom() + border_width),
             input,
             top_divider,
             content,
@@ -116,4 +117,12 @@ impl Layout {
         let num_list_rows = ((list_rect.h + cfg::LIST_ROW_HEIGHT / 2) / cfg::LIST_ROW_HEIGHT).max(0) as usize;
         ContentRegions { header_rect, list_rect, num_list_rows }
     }
+}
+
+/// Helper used to compute border width while accounting for double-bordering logic
+pub fn get_total_border_width() -> i32 {
+    if cfg::BORDER_FOCUS_WIDTH > 0 {
+        return (cfg::BORDER_FOCUS_WIDTH + 2 * cfg::BORDER_BG_THICKNESS) as i32;
+    }
+    cfg::BORDER_BG_THICKNESS as i32
 }

@@ -5,7 +5,7 @@ use std::time::Instant;
 use crate::imports;
 use imports::config as cfg;
 use imports::icons::{IconData, ReservedIcon};
-use imports::layout::{Layout, Rect};
+use imports::layout::{Layout, Rect, get_total_border_width};
 use imports::pixel_buffer::PixelBuffer;
 use imports::text_rendering::TextBoxDrawer;
 use imports::user_input::UserTextInput;
@@ -127,13 +127,27 @@ impl Renderer {
             );
         }
 
-        // Draw outer-most border
+        // Draw outer-mose (double) border
+        let border_width = get_total_border_width();
         let border_color = if is_focused {
-            cfg::BORDER_FOCUSED_COLOR_BGRA
+            cfg::BORDER_FG_FOCUSED_COLOR_BGRA
         } else {
-            cfg::BORDER_UNFOCUSED_COLOR_BGRA
+            cfg::BORDER_FG_UNFOCUSED_COLOR_BGRA
         };
-        self.display_buffer.draw_border(cfg::BORDER_WIDTH, border_color);
+        self.display_buffer.draw_border(border_width, cfg::BORDER_BG_COLOR_BGRA);
+        if cfg::BORDER_FOCUS_WIDTH > 0 {
+            let focus_width = cfg::BORDER_FOCUS_WIDTH as i32;
+            let (disp_w, disp_h) = self.display_buffer.get_wh();
+            let fg_inset = ((border_width - focus_width) / 2).max(0);
+            let border_inset_rect = Rect {
+                x: fg_inset,
+                y: fg_inset,
+                w: disp_w - 2 * fg_inset,
+                h: disp_h - 2 * fg_inset,
+            };
+            self.display_buffer
+                .draw_rect_outline(border_inset_rect, focus_width, border_color);
+        }
     }
 
     /// Helper used to draw the highlight that indicates a selected row

@@ -42,10 +42,12 @@ pub const LIST_FONT_SIZE: f32 = 20.0;
 pub const CLIPBOARD_LIST_FONT_SIZE: f32 = 14.0;
 pub const FOOTER_FONT_SIZE: f32 = 12.0;
 
-// Thin border around the whole window, inside the window's width.
-pub const BORDER_WIDTH: i32 = 2;
-pub const BORDER_FOCUSED_COLOR_BGRA: [u8; 4] = [0x63, 0xAA, 0xDF, 0xFF];
-pub const BORDER_UNFOCUSED_COLOR_BGRA: [u8; 4] = [0x00, 0x00, 0x00, 0xFF];
+// Double-border settings
+pub const BORDER_FOCUS_WIDTH: u8 = 1;
+pub const BORDER_BG_THICKNESS: u8 = 1;
+pub const BORDER_BG_COLOR_BGRA: [u8; 4] = [0x00, 0x00, 0x00, 0xFF];
+pub const BORDER_FG_FOCUSED_COLOR_BGRA: [u8; 4] = [0x63, 0xAA, 0xDF, 0xFF];
+pub const BORDER_FG_UNFOCUSED_COLOR_BGRA: [u8; 4] = [0x80, 0x80, 0x80, 0xFF];
 
 // Divider line between the text box and the list. Any space around it comes from the
 // neighbouring sections (the input's height and the list's padding).
