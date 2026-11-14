@@ -11,7 +11,7 @@ use imports::clipboard_daemon_ipc::{DaemonRequest, send_request};
 use imports::config as cfg;
 use imports::icons::ReservedIcon;
 use imports::instance_lock::check_is_daemon_running;
-use imports::layout::Rect;
+use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::{InputBadge, Renderer};
@@ -239,6 +239,7 @@ impl EntryList {
 /// Ctrl+S (save) copies the selected entry into the favorites, which are kept in their own list (and file) and shown
 /// under the Favorite tab. Unlike the history, favorites are written by this mode.
 pub struct ClipboardMode {
+    content_region: ContentRegions,
     history_list: EntryList,         // Shown under every tab except Favorite
     favorites_list: EntryList,       // Shown under the Favorite tab
     order: Vec<usize>,               // Indices into the active list's entries matching tab and query, newest first
@@ -256,11 +257,12 @@ pub struct ClipboardMode {
 impl ClipboardMode {
     /// Shows the history saved by the daemon (empty if there isn't any, e.g. the daemon isn't running) and the
     /// favorites saved by earlier sessions
-    pub fn new() -> Self {
+    pub fn new(layout: &Layout) -> Self {
         Self::from_stores(
             ClipboardStore::load_from_history_file(),
             ClipboardStore::load_from_favorites_file(),
             get_favorites_path(),
+            layout.get_content_regions(cfg::CLIPBOARD_HEADER_HEIGHT),
         )
     }
 
@@ -268,8 +270,10 @@ impl ClipboardMode {
         history_store: ClipboardStore,
         favorites_store: ClipboardStore,
         favorites_path: Option<PathBuf>,
+        content_region: ContentRegions,
     ) -> Self {
         let mut mode = Self {
+            content_region,
             history_list: EntryList::new(history_store),
             favorites_list: EntryList::new(favorites_store),
             favorites_path,
@@ -358,45 +362,33 @@ impl ClipboardMode {
 
     /// Draws the row of category tabs for filtering clipboard entries
     fn draw_tabs(&self, renderer: &mut Renderer) {
-        let slot_rect = renderer.layout.list_rows(0, cfg::CLIPBOARD_TAB_ROWS);
-        let band_rect = Rect { h: slot_rect.h - cfg::CLIPBOARD_TAB_GAP_Y, ..slot_rect };
-        let num_tabs = ClipboardTab::TABS.len() as i32;
-
         // Draw a background behind all the tabs (to set them apart from the entry list)
-        // Note: It fills the full list width, from the top divider down to the end of the tab slot (including the gap)
-        let full_content_area = renderer.layout.content_area;
-        let bar_rect = Rect {
-            h: slot_rect.bottom() - full_content_area.y,
-            ..full_content_area
-        };
+        let header_rect = self.content_region.header_rect;
         renderer
             .display_buffer
-            .fill_rect(bar_rect, cfg::CLIPBOARD_TAB_BAR_BG_COLOR_BGRA);
-        renderer
-            .display_buffer
-            .draw_hline(bar_rect.bottom() - 1, (bar_rect.x, bar_rect.right()), [0, 0, 0, 0xff]);
+            .fill_rect(header_rect, cfg::CLIPBOARD_TAB_BAR_BG_COLOR_BGRA);
+        renderer.display_buffer.draw_hline(
+            header_rect.bottom() - 1,
+            (header_rect.x, header_rect.right()),
+            cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_BGRA,
+        );
 
+        // Draw each tab inset inside of header (e.g. as columns along header row)
+        let num_tabs = ClipboardTab::TABS.len() as i32;
+        let inset_header_rect = header_rect.inset_xy(cfg::CLIPBOARD_TAB_INSET_X, cfg::CLIPBOARD_TAB_INSET_Y);
         for (tab_idx, tab) in ClipboardTab::TABS.into_iter().enumerate() {
-            let left_x = band_rect.x + band_rect.w * tab_idx as i32 / num_tabs;
-            let right_x = band_rect.x + band_rect.w * (tab_idx as i32 + 1) / num_tabs;
-            let inset_left = if tab_idx > 0 { cfg::CLIPBOARD_TAB_INSET_X } else { 0 };
-            let inset_right = if tab_idx + 1 < ClipboardTab::TABS.len() {
-                cfg::CLIPBOARD_TAB_INSET_X
-            } else {
-                0
-            };
-            let tab_rect = Rect {
-                x: left_x + inset_left,
-                w: right_x - inset_right - (left_x + inset_left),
-                ..band_rect
-            };
+            // Figure out tab location for drawing
+            let tab_idx_i32 = tab_idx as i32;
+            let tab_x1 = inset_header_rect.x + (inset_header_rect.w * tab_idx_i32) / num_tabs;
+            let tab_x2 = inset_header_rect.x + (inset_header_rect.w * (tab_idx_i32 + 1)) / num_tabs;
+            let tab_rect = Rect { x: tab_x1, w: tab_x2 - tab_x1, ..inset_header_rect };
 
             // Render indicators differently depending on tab vs. query focus state
             let is_tab_selected = tab == self.active_tab;
             if is_tab_selected && self.is_query_focused {
                 // Fill with hatching to indicate un-focused state (e.g. tabs can't be navigated)
                 renderer.display_buffer.fill_rect_hatched(
-                    tab_rect.inset(
+                    tab_rect.inset_xy(
                         cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_THICKNESS,
                         cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_THICKNESS,
                     ),
@@ -559,7 +551,8 @@ impl Mode for ClipboardMode {
 
         // Note: The selection stays on the same row, so the entry after the hidden one is now selected
         self.rebuild_order(query_str);
-        self.selection.clamp_to(self.order.len(), cfg::CLIPBOARD_LIST_ROWS);
+        self.selection
+            .clamp_to(self.order.len(), self.content_region.num_list_rows);
         true
     }
 
@@ -567,18 +560,17 @@ impl Mode for ClipboardMode {
         // Note: Navigating the list (up/down, page up/down, ctrl+home/end) also hands focus to the tabs, so left/right
         // can switch tabs while browsing. This needs a redraw even if the selection itself can't move (e.g. a single
         // row). An empty list leaves focus alone though, so the user can keep editing a query that has no matches
-        let num_rows = self.order.len();
-        let is_focus_changed = self.is_query_focused && num_rows > 0;
-        if num_rows > 0 {
+        let num_query_results = self.order.len();
+        let is_focus_changed = self.is_query_focused && num_query_results > 0;
+        if num_query_results > 0 {
             self.is_query_focused = false;
         }
 
+        let num_list_rows = self.content_region.num_list_rows;
         let is_selection_changed = match request {
-            SelectionChangeRequest::JumpRows(delta) => {
-                self.selection.move_by(delta, num_rows, cfg::CLIPBOARD_LIST_ROWS)
-            }
-            SelectionChangeRequest::ToStart => self.selection.move_to_start(num_rows, cfg::CLIPBOARD_LIST_ROWS),
-            SelectionChangeRequest::ToEnd => self.selection.move_to_end(num_rows, cfg::CLIPBOARD_LIST_ROWS),
+            SelectionChangeRequest::JumpRows(delta) => self.selection.move_by(delta, num_query_results, num_list_rows),
+            SelectionChangeRequest::ToStart => self.selection.move_to_start(num_query_results, num_list_rows),
+            SelectionChangeRequest::ToEnd => self.selection.move_to_end(num_query_results, num_list_rows),
         };
         is_focus_changed || is_selection_changed
     }
@@ -598,8 +590,10 @@ impl Mode for ClipboardMode {
     }
 
     fn draw(&mut self, renderer: &mut Renderer) {
+        // Draw header & tab region
         self.draw_tabs(renderer);
 
+        // Get clipboard entries that are currently visible in list (based on tab and scrolling)
         let active_list = match self.active_tab {
             ClipboardTab::Favorite => &self.favorites_list,
             _ => &self.history_list,
@@ -610,59 +604,29 @@ impl Mode for ClipboardMode {
             .iter()
             .enumerate()
             .skip(self.selection.get_scroll())
-            .take(cfg::CLIPBOARD_LIST_ROWS);
+            .take(self.content_region.num_list_rows);
 
+        // Draw clipboard entries
         for (row_idx, &entry_idx) in visible_iter {
+            // Draw the entry divider line or selection highlight
             let entry = &entries[entry_idx];
-            // Note: Entry rows start below the tab row
-            let row_rect = renderer
-                .layout
-                .list_row(row_idx - self.selection.get_scroll() + cfg::CLIPBOARD_TAB_ROWS);
-            let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
+            let row_rect = self
+                .content_region
+                .get_list_row_rect(row_idx - self.selection.get_scroll());
+            renderer.draw_list_row_background(row_rect, self.selection.is_selected(row_idx));
 
-            // Draw a partial divider line under each entry
-            let line_rect = Rect::new(
-                (
-                    row_rect.x + cfg::CLIPBOARD_ROW_LINE_INSET_X,
-                    row_rect.bottom() - cfg::CLIPBOARD_ROW_LINE_HEIGHT,
-                ),
-                (
-                    row_rect.w - 2 * cfg::CLIPBOARD_ROW_LINE_INSET_X,
-                    cfg::CLIPBOARD_ROW_LINE_HEIGHT,
-                ),
-            );
-            renderer
-                .display_buffer
-                .fill_rect(line_rect, cfg::CLIPBOARD_ROW_LINE_COLOR_BGRA);
-
-            // Draw highlight if the entry is selected (drawn to cover its own divider line and the one above it)
-            // Note: The first row has no line above (the tab bar sits there), so it isn't extended upward into the bar
-            if self.selection.is_selected(row_idx) {
-                let highlight_rect = row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y);
-                let is_first_row = row_idx == self.selection.get_scroll();
-                let line_above_h = if is_first_row {
-                    0
-                } else {
-                    cfg::CLIPBOARD_ROW_LINE_HEIGHT
-                };
-                renderer.draw_selected_region(Rect {
-                    y: highlight_rect.y - line_above_h,
-                    h: highlight_rect.h + line_above_h,
-                    ..highlight_rect
-                });
-            }
-
-            // The kind icon is vertically centered at the left, like the app icons in the app list
-            let icon_y = content_rect.y + (content_rect.h - cfg::ICON_SIZE) / 2;
+            // Draw the entry kind icon on far left
+            let entry_draw_rect = row_rect.inset_xy(cfg::LIST_ROW_PADDING_X, 0);
+            let icon_y = entry_draw_rect.y + (entry_draw_rect.h - cfg::ICON_SIZE) / 2;
             renderer.display_buffer.draw_icon(
                 renderer.icons.get_reserved_pixels(entry.kind.get_icon()),
                 cfg::ICON_SIZE,
-                (content_rect.x, icon_y),
+                (entry_draw_rect.x, icon_y),
             );
 
             // The preview is a single line, so it only needs fitting to the row's width
             // Note: Paths lose their start instead of their end, so the file name stays visible
-            let text_rect = content_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
+            let text_rect = entry_draw_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
             let preview_str = &active_list.preview_strs[entry_idx];
             let fitted_str = match entry.kind {
                 EntryKind::Path => self.list_text.truncate_to_width_from_left(preview_str, text_rect.w),
@@ -678,7 +642,7 @@ impl Mode for ClipboardMode {
             let age_secs = get_unix_seconds_now().saturating_sub(entry.timestamp);
             (age_secs, entry.text_str.len())
         });
-        let footer_text_rect = renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+        let footer_text_rect = renderer.layout.footer.inset_xy(cfg::FOOTER_PADDING_X, 0);
         if let Some((age_secs, num_bytes)) = selected_info {
             self.footer_buf.clear();
             write_age_and_size(&mut self.footer_buf, age_secs, num_bytes);
@@ -703,8 +667,9 @@ impl Mode for ClipboardMode {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClipboardMode, ClipboardStore, Mode, StoreKind, cfg, write_age_and_size, write_lowercase,
-        write_multi_path_preview_str, write_path_preview_str, write_plain_text_preview_str, write_url_preview_str,
+        ClipboardMode, ClipboardStore, ContentRegions, Layout, Mode, StoreKind, cfg, write_age_and_size,
+        write_lowercase, write_multi_path_preview_str, write_path_preview_str, write_plain_text_preview_str,
+        write_url_preview_str,
     };
 
     #[test]
@@ -849,12 +814,17 @@ mod tests {
         store
     }
 
+    fn make_test_regions() -> ContentRegions {
+        Layout::new().get_content_regions(cfg::CLIPBOARD_HEADER_HEIGHT)
+    }
+
     /// A mode with no favorites, which (having no path to save to) never touches the file system
     fn mode_with_entries(text_strs: &[&str]) -> ClipboardMode {
         ClipboardMode::from_stores(
             store_with_entries(StoreKind::History, text_strs),
             ClipboardStore::new(StoreKind::Favorites),
             None,
+            make_test_regions(),
         )
     }
 
@@ -866,6 +836,7 @@ mod tests {
             store_with_entries(StoreKind::History, &["https://b.example", "plain a"]),
             ClipboardStore::new(StoreKind::Favorites),
             Some(favorites_path.clone()),
+            make_test_regions(),
         );
 
         // Select the second history entry and favorite it
@@ -914,6 +885,7 @@ mod tests {
             store_with_entries(StoreKind::History, &["history a"]),
             store_with_entries(StoreKind::Favorites, &["fav b", "fav a"]),
             Some(favorites_path.clone()),
+            make_test_regions(),
         );
         // Note: Without this the test could send requests to a real daemon (this machine's clipboard history!)
         mode.is_daemon_running = false;
@@ -943,6 +915,7 @@ mod tests {
             ClipboardStore::new(StoreKind::History),
             store_with_entries(StoreKind::Favorites, &["fav a", "fav b", "fav c"]),
             None,
+            make_test_regions(),
         );
         mode.is_daemon_running = false; // See the test above
         mode.on_horizontal_arrow(-1, ""); // -> Favorite
@@ -988,6 +961,7 @@ mod tests {
             store_with_entries(StoreKind::History, &["history a"]),
             store_with_entries(StoreKind::Favorites, &["https://fav.example", "fav b"]),
             None,
+            make_test_regions(),
         );
         assert_eq!(mode.order, [0]);
         mode.on_horizontal_arrow(-1, ""); // -> Favorite

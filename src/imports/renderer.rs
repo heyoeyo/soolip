@@ -78,11 +78,12 @@ impl Renderer {
         } else {
             (user_input.as_str(), None)
         };
-        let input_content_rect = self.layout.input.inset(cfg::INPUT_PADDING_X, 0);
-        // Note: Both kinds of indicator sit in a square slot (the icon size) at the left of the input row
+
+        // Draw indicator icon for current mode (next to query input)
+        let full_query_rect = self.layout.input.inset_xy(cfg::INPUT_PADDING_X, 0);
         match mode_indicator {
             ModeIndicator::Glyph(glyph_str) => {
-                let glyph_rect = Rect { w: cfg::ICON_SIZE, ..input_content_rect };
+                let glyph_rect = Rect { w: cfg::ICON_SIZE, ..full_query_rect };
                 self.input_text.draw_text_center(
                     &mut self.display_buffer,
                     glyph_str,
@@ -91,20 +92,21 @@ impl Renderer {
                 );
             }
             ModeIndicator::Icon(icon) => {
-                let icon_y = input_content_rect.y + (input_content_rect.h - cfg::ICON_SIZE) / 2;
+                let icon_y = full_query_rect.y + (full_query_rect.h - cfg::ICON_SIZE) / 2;
                 self.display_buffer.draw_icon(
                     self.icons.get_reserved_pixels(icon),
                     cfg::ICON_SIZE,
-                    (input_content_rect.x, icon_y),
+                    (full_query_rect.x, icon_y),
                 );
             }
         }
-        let input_text_rect = input_content_rect.skip_left(cfg::ICON_SIZE + cfg::MODE_ICON_GAP);
-        self.input_text
-            .draw_text(&mut self.display_buffer, text, input_text_rect, txt_color);
 
-        let caret_x = self.input_text.caret_x(input_text_rect, user_input.before_cursor());
-        let caret_y = self.input_text.caret_y_range(input_text_rect);
+        // Draw input query text
+        let query_txt_rect = full_query_rect.skip_left(cfg::ICON_SIZE + cfg::MODE_ICON_GAP);
+        self.input_text
+            .draw_text(&mut self.display_buffer, text, query_txt_rect, txt_color);
+        let caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
+        let caret_y = self.input_text.caret_y_range(query_txt_rect);
         self.display_buffer.draw_vline(caret_x, caret_y, cfg::CARET_COLOR_BGRA);
 
         // Badge box hugs its text, and is right-aligned & vertically centered in the input row
@@ -112,8 +114,8 @@ impl Renderer {
         if let Some(badge) = input_badge {
             let badge_w = self.footer_text.text_width(badge.text_str).round() as i32 + 2 * cfg::INPUT_BADGE_PADDING_X;
             let badge_xy = (
-                input_content_rect.right() - badge_w,
-                input_content_rect.y + (input_content_rect.h - cfg::INPUT_BADGE_HEIGHT) / 2,
+                full_query_rect.right() - badge_w,
+                full_query_rect.y + (full_query_rect.h - cfg::INPUT_BADGE_HEIGHT) / 2,
             );
             let badge_rect = Rect::new(badge_xy, (badge_w, cfg::INPUT_BADGE_HEIGHT));
             self.display_buffer.fill_rect(badge_rect, badge.bg_color_bgra);
@@ -139,10 +141,40 @@ impl Renderer {
         self.display_buffer.fill_rect(region, cfg::LIST_SELECTED_BG_COLOR_BGRA);
     }
 
+    /// Draws the background of a single list entry
+    /// This is either a selection highlight (for the selected row) or a divider line
+    pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
+        let line_rect = Rect::new(
+            (
+                row_rect.x + cfg::LIST_DIVIDER_INSET_X,
+                row_rect.bottom() - cfg::LIST_DIVIDER_THICKNESS,
+            ),
+            (row_rect.w - 2 * cfg::LIST_DIVIDER_INSET_X, cfg::LIST_DIVIDER_THICKNESS),
+        );
+        self.display_buffer.fill_rect(line_rect, cfg::LIST_DIVIDER_COLOR_BGRA);
+        if is_selected {
+            let highlight_rect = row_rect.inset_xy(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y);
+            let line_above_h = cfg::LIST_DIVIDER_THICKNESS;
+            self.draw_selected_region(Rect {
+                y: highlight_rect.y - line_above_h,
+                h: highlight_rect.h + line_above_h,
+                ..highlight_rect
+            });
+        } else {
+            // Draw entry divider line
+            let in_x = cfg::LIST_DIVIDER_INSET_X;
+            let thickness = cfg::LIST_DIVIDER_THICKNESS;
+            let div_xy = (row_rect.x + in_x, row_rect.bottom() - thickness);
+            let div_wh = (row_rect.w - 2 * in_x, thickness);
+            let line_rect = Rect::new(div_xy, div_wh);
+            self.display_buffer.fill_rect(line_rect, cfg::LIST_DIVIDER_COLOR_BGRA);
+        }
+    }
+
     /// Draws how long the frame took (since `redraw_start`) at the right of the footer, if enabled in the config.
     pub fn draw_render_time(&mut self, redraw_start: Instant) {
         if cfg::SHOW_RENDER_TIME {
-            let footer_text_rect = self.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+            let footer_text_rect = self.layout.footer.inset_xy(cfg::FOOTER_PADDING_X, 0);
             self.scratch_string.clear();
             let _ = write!(&mut self.scratch_string, "{}us", redraw_start.elapsed().as_micros());
             self.footer_text.draw_text_right(

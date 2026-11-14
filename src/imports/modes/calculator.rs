@@ -3,29 +3,33 @@ mod parser;
 mod preview;
 
 use crate::imports;
-use crate::imports::system_access::copy_to_clipboard;
 use history::CalcHistory;
 use imports::config as cfg;
-use imports::layout::{Layout, Rect};
+use imports::layout::{ContentRegions, Layout, Rect};
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
+use imports::system_access::copy_to_clipboard;
 use parser::evaluate;
 use preview::CalcPreviewState;
 
-/// Where the calculator's own parts go within the list area of the shared `Layout`.
+/// Where the calculator's own parts go within the content area of the shared `Layout`.
 /// Built once, so drawing doesn't repeat this arithmetic on every frame.
 struct CalcLayout {
-    pub preview_band: Rect, // The pinned result preview, at the top of the list (without the gap below it)
+    pub content_region: ContentRegions,
+    pub preview_rect: Rect, // The pinned result preview, inset within the header
     pub equals_x: i32,      // Screen x the history rows' '=' is centered on
 }
 
 impl CalcLayout {
     pub fn new(layout: &Layout) -> Self {
-        let preview_slot = layout.list_rows(0, cfg::CALC_PREVIEW_ROWS);
+        let content_region = layout.get_content_regions(cfg::CALC_HEADER_HEIGHT);
+        let (in_x, in_y) = (cfg::LIST_INSET_X, cfg::LIST_INSET_Y);
+        let preview_rect = content_region.header_rect.inset_tblr(in_y, 0, in_x, in_x);
         Self {
-            preview_band: Rect { h: preview_slot.h - cfg::CALC_PREVIEW_GAP_Y, ..preview_slot },
-            equals_x: layout.inset_content_area.x
-                + (layout.inset_content_area.w as f32 * cfg::CALC_EQUALS_X_NORM).round() as i32,
+            content_region,
+            preview_rect,
+            equals_x: content_region.list_rect.x
+                + (content_region.list_rect.w as f32 * cfg::CALC_EQUALS_X_NORM).round() as i32,
         }
     }
 }
@@ -50,6 +54,65 @@ impl CalculatorMode {
     pub fn is_valid_expression(query_str: &str) -> bool {
         evaluate(query_str.trim()).is_ok()
     }
+
+    /// Logic for drawing calculation preview at the top of the UI
+    fn draw_preview(&self, renderer: &mut Renderer) {
+        // Fill in background
+        renderer
+            .display_buffer
+            .fill_rect(self.layout.preview_rect, cfg::CALC_PREVIEW_BG_COLOR_BGRA);
+
+        // Draw text
+        let text_rect = self.layout.preview_rect.inset_xy(cfg::LIST_ROW_PADDING_X, 0);
+        let text_color = self.preview_state.is_invalid().then_some(cfg::DIM_TXT_COLOR_BGR);
+        renderer.list_text.draw_text_center(
+            &mut renderer.display_buffer,
+            self.preview_state.get_preview_text(),
+            text_rect,
+            text_color,
+        );
+    }
+
+    /// Logic for drawing previous (selectable) calculation results
+    fn draw_history_entries(&self, renderer: &mut Renderer) {
+        for (row_idx, (expr_str, result_str, is_selected)) in self
+            .history
+            .get_visible_rows(self.layout.content_region.num_list_rows)
+            .enumerate()
+        {
+            // Draw the row's divider line and selection highlight
+            let row_rect = self.layout.content_region.get_list_row_rect(row_idx);
+            renderer.draw_list_row_background(row_rect, is_selected);
+            let content_rect = row_rect.inset_xy(cfg::LIST_ROW_PADDING_X, 0);
+
+            // Draw equals sign to indicate separation between expression & results
+            let equals_rect = Rect {
+                x: self.layout.equals_x - cfg::CALC_EQUALS_W / 2,
+                w: cfg::CALC_EQUALS_W,
+                ..content_rect
+            };
+            renderer.list_text.draw_text_center(
+                &mut renderer.display_buffer,
+                "=",
+                equals_rect,
+                Some(cfg::DIM_TXT_COLOR_BGR),
+            );
+
+            // Draw expression on far left (truncate if too long)
+            let expr_w = equals_rect.x - content_rect.x;
+            let expr_trunc = renderer.list_text.truncate_to_width_from_right(expr_str, expr_w);
+            renderer
+                .list_text
+                .draw_text(&mut renderer.display_buffer, &expr_trunc, content_rect, None);
+
+            // Draw calculation result on far right
+            let result_w = content_rect.w - (equals_rect.x + equals_rect.w);
+            let result_trunc = renderer.list_text.truncate_to_width_from_right(result_str, result_w);
+            renderer
+                .list_text
+                .draw_text_right(&mut renderer.display_buffer, &result_trunc, content_rect, None);
+        }
+    }
 }
 
 impl Mode for CalculatorMode {
@@ -60,10 +123,11 @@ impl Mode for CalculatorMode {
     }
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
+        let num_rows = self.layout.content_region.num_list_rows;
         match request {
-            SelectionChangeRequest::JumpRows(delta) => self.history.move_selection(delta, cfg::CALC_HISTORY_ROWS),
-            SelectionChangeRequest::ToStart => self.history.move_selection_to_start(cfg::CALC_HISTORY_ROWS),
-            SelectionChangeRequest::ToEnd => self.history.move_selection_to_end(cfg::CALC_HISTORY_ROWS),
+            SelectionChangeRequest::JumpRows(delta) => self.history.move_selection(delta, num_rows),
+            SelectionChangeRequest::ToStart => self.history.move_selection_to_start(num_rows),
+            SelectionChangeRequest::ToEnd => self.history.move_selection_to_end(num_rows),
         }
     }
 
@@ -88,65 +152,9 @@ impl Mode for CalculatorMode {
     }
 
     fn draw(&mut self, renderer: &mut Renderer) {
-        // Draw calculator result preview
-        let band_rect = self.layout.preview_band;
-        renderer.display_buffer.fill_rect(
-            band_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, 0),
-            cfg::CALC_PREVIEW_BG_COLOR_BGRA,
-        );
-        let content_rect = band_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
-        let txt_color = self.preview_state.is_invalid().then_some(cfg::DIM_TXT_COLOR_BGR);
-        renderer.list_text.draw_text_center(
-            &mut renderer.display_buffer,
-            self.preview_state.get_preview_text(),
-            content_rect,
-            txt_color,
-        );
-
-        // Draw history entries
-        for (row, (expr_str, result_str, is_selected)) in
-            self.history.get_visible_rows(cfg::CALC_HISTORY_ROWS).enumerate()
-        {
-            // Draw partial divider lines under each calculation history entry
-            let row_rect = renderer.layout.list_row(row + cfg::CALC_PREVIEW_ROWS);
-            let line_rect = Rect::new(
-                (
-                    row_rect.x + cfg::CALC_ROW_LINE_INSET_X,
-                    row_rect.y + row_rect.h - cfg::CALC_ROW_LINE_HEIGHT,
-                ),
-                (row_rect.w - 2 * cfg::CALC_ROW_LINE_INSET_X, cfg::CALC_ROW_LINE_HEIGHT),
-            );
-            renderer
-                .display_buffer
-                .fill_rect(line_rect, cfg::CALC_ROW_LINE_COLOR_BGRA);
-
-            // Draw highlight if history entry is selected (drawn to cover divider lines)
-            let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
-            if is_selected {
-                renderer.draw_selected_region(row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, -cfg::CALC_ROW_LINE_HEIGHT));
-            }
-
-            let equals_rect = Rect {
-                x: self.layout.equals_x - cfg::CALC_EQUALS_W / 2,
-                w: cfg::CALC_EQUALS_W,
-                ..content_rect
-            };
-            // A long expression is shortened so it stops before the '='
-            let expr_rect = Rect { w: equals_rect.x - content_rect.x, ..content_rect };
-            let expr_text = renderer.list_text.truncate_to_width_from_right(expr_str, expr_rect.w);
-            renderer
-                .list_text
-                .draw_text(&mut renderer.display_buffer, &expr_text, expr_rect, None);
-            renderer.list_text.draw_text_center(
-                &mut renderer.display_buffer,
-                "=",
-                equals_rect,
-                Some(cfg::DIM_TXT_COLOR_BGR),
-            );
-            renderer
-                .list_text
-                .draw_text_right(&mut renderer.display_buffer, result_str, content_rect, None);
-        }
+        // Calculator UI is made of preview header + selectable history entries
+        self.draw_preview(renderer);
+        self.draw_history_entries(renderer);
     }
 }
 

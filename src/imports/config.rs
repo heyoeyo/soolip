@@ -87,21 +87,18 @@ pub const LIST_HIGHLIGHT_INSET_X: i32 = 0;
 pub const LIST_HIGHLIGHT_INSET_Y: i32 = 0;
 pub const LIST_ROW_PADDING_X: i32 = 12; // Space left and right of a row's icon and name
 pub const LIST_SELECTED_BG_COLOR_BGRA: [u8; 4] = [0x50, 0x55, 0x60, 0xFF];
-pub const CALC_PREVIEW_BG_COLOR_BGRA: [u8; 4] = [0x50, 0x50, 0x50, 0xFF]; // Pinned calculator row; never highlighted as selected
-pub const CALC_PREVIEW_ROWS: usize = 2; // How many list rows tall the preview's slot is
-pub const CALC_PREVIEW_GAP_Y: i32 = 8; // Gap trimmed off the slot's bottom, between the preview band and the history
-pub const CALC_HISTORY_ROWS: usize = NUM_ROWS - CALC_PREVIEW_ROWS; // Rows left for history below it
+pub const LIST_DIVIDER_COLOR_BGRA: [u8; 4] = [0x58, 0x58, 0x58, 0xFF];
+pub const LIST_DIVIDER_THICKNESS: i32 = 1;
+pub const LIST_DIVIDER_INSET_X: i32 = 10;
+pub const CALC_PREVIEW_BG_COLOR_BGRA: [u8; 4] = [0x50, 0x50, 0x50, 0xFF];
+pub const CALC_HEADER_HEIGHT: i32 = 2 * LIST_ROW_HEIGHT; // Pinned preview's header (it's inset by LIST_INSET)
 pub const CALC_EQUALS_X_NORM: f32 = 3.0 / 5.0; // Where a history row's '=' is centered
 pub const CALC_EQUALS_W: i32 = 24; // Width reserved around the '=' (also the gap kept after a long expression)
-pub const CALC_ROW_LINE_COLOR_BGRA: [u8; 4] = [0x58, 0x58, 0x58, 0xFF]; // Line along the top of each history row
-pub const CALC_ROW_LINE_HEIGHT: i32 = 1;
-pub const CALC_ROW_LINE_INSET_X: i32 = 12; // Stops the line short of the row's edges on both sides
 
-// Clipboard mode's category tabs, drawn in the top row(s) of the list area (like the calculator's preview)
-pub const CLIPBOARD_TAB_ROWS: usize = 1;
-pub const CLIPBOARD_TAB_GAP_Y: i32 = 8; // Gap trimmed off the slot's bottom, between the tabs and the entries
-pub const CLIPBOARD_TAB_INSET_X: i32 = 2; // Trimmed off each side of a tab's box, so neighbours don't touch
-pub const CLIPBOARD_LIST_ROWS: usize = NUM_ROWS - CLIPBOARD_TAB_ROWS;
+// Clipboard tab settings
+pub const CLIPBOARD_HEADER_HEIGHT: i32 = LIST_ROW_HEIGHT;
+pub const CLIPBOARD_TAB_INSET_X: i32 = LIST_INSET_X;
+pub const CLIPBOARD_TAB_INSET_Y: i32 = LIST_INSET_Y / 2;
 pub const CLIPBOARD_TAB_BAR_BG_COLOR_BGRA: [u8; 4] = [0x37, 0x37, 0x37, 0xFF];
 pub const CLIPBOARD_TAB_FOCUSED_BG_COLOR_BGRA: [u8; 4] = LIST_SELECTED_BG_COLOR_BGRA;
 pub const CLIPBOARD_TAB_FOCUSED_OUTLINE_THICKNESS: i32 = 1;
@@ -109,9 +106,6 @@ pub const CLIPBOARD_TAB_FOCUSED_OUTLINE_BGRA: [u8; 4] = [0x00, 0x00, 0x00, 0xFF]
 pub const CLIPBOARD_TAB_HATCH_SPACING: i32 = 16;
 pub const CLIPBOARD_TAB_HATCH_THICKNESS: i32 = 10;
 pub const CLIPBOARD_TAB_HATCH_COLOR_BGRA: [u8; 4] = LIST_SELECTED_BG_COLOR_BGRA;
-pub const CLIPBOARD_ROW_LINE_COLOR_BGRA: [u8; 4] = [0x58, 0x58, 0x58, 0xFF];
-pub const CLIPBOARD_ROW_LINE_HEIGHT: i32 = 1;
-pub const CLIPBOARD_ROW_LINE_INSET_X: i32 = 12; // Stops the line short of the row's edges on both sides
 
 // Footer below the list, reserved for diagnostics text.
 pub const FOOTER_HEIGHT: i32 = 36;

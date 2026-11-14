@@ -5,6 +5,7 @@ use crate::imports;
 use app_list::{AppList, print_desktop_entry_info};
 use imports::config as cfg;
 use imports::icons::IconData;
+use imports::layout::ContentRegions;
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
 use imports::system_access::show_notification;
@@ -14,6 +15,7 @@ use launch::launch;
 pub struct AppSearchMode {
     apps_list: AppList,          // Re-filtered whenever the query changes
     icon_atlas_start_idx: usize, // Index of the first icon data entry belonging to apps
+    content_region: ContentRegions,
 }
 
 impl AppSearchMode {
@@ -22,10 +24,14 @@ impl AppSearchMode {
         let icon_atlas_start_idx = renderer.icons.append_app_names(icon_names);
 
         // Comments are shortened to the footer's width once here, not on every draw.
-        let footer_text_w = renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0).w;
+        let footer_text_w = renderer.layout.footer.inset_xy(cfg::FOOTER_PADDING_X, 0).w;
         apps_list.map_comments(|c| renderer.footer_text.truncate_to_width_from_right(c, footer_text_w));
 
-        Self { apps_list, icon_atlas_start_idx }
+        Self {
+            apps_list,
+            icon_atlas_start_idx,
+            content_region: renderer.layout.get_content_regions(0),
+        }
     }
 
     /// Get total count of entries in the current (filtered) listing
@@ -64,10 +70,11 @@ impl Mode for AppSearchMode {
     }
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
+        let num_rows = self.content_region.num_list_rows;
         match request {
-            SelectionChangeRequest::JumpRows(delta) => self.apps_list.move_selection(delta, cfg::NUM_ROWS),
-            SelectionChangeRequest::ToStart => self.apps_list.move_selection_to_start(cfg::NUM_ROWS),
-            SelectionChangeRequest::ToEnd => self.apps_list.move_selection_to_end(cfg::NUM_ROWS),
+            SelectionChangeRequest::JumpRows(delta) => self.apps_list.move_selection(delta, num_rows),
+            SelectionChangeRequest::ToStart => self.apps_list.move_selection_to_start(num_rows),
+            SelectionChangeRequest::ToEnd => self.apps_list.move_selection_to_end(num_rows),
         }
     }
 
@@ -86,30 +93,28 @@ impl Mode for AppSearchMode {
     }
 
     fn draw(&mut self, renderer: &mut Renderer) {
-        for (row, (app_index, app, is_selected)) in self.apps_list.get_visible_entries(cfg::NUM_ROWS).enumerate() {
-            let row_rect = renderer.layout.list_row(row);
-            // Content is padded from the row itself, independent of the highlight's inset.
-            let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
-            if is_selected {
-                renderer.draw_selected_region(row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y));
-            }
+        let visible_entries = self.apps_list.get_visible_entries(self.content_region.num_list_rows);
+        for (row_idx, (app_index, app, is_selected)) in visible_entries.enumerate() {
+            // Get inset region for drawing icon & text (+ divider line)
+            let list_row_rect = self.content_region.get_list_row_rect(row_idx);
+            let entry_draw_rect = list_row_rect.inset_xy(cfg::LIST_ROW_PADDING_X, 0);
+            renderer.draw_list_row_background(list_row_rect, is_selected);
 
-            // Icons load on first sight (visible rows only) and are cached.
-            // Missing icons (including apps with no `Icon=`) draw the placeholder.
-            let icon_y = content_rect.y + (content_rect.h - cfg::ICON_SIZE) / 2;
+            // Draw app icon on far left
+            let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - cfg::ICON_SIZE) / 2;
             renderer.display_buffer.draw_icon(
                 renderer.icons.get_pixels(self.icon_atlas_start_idx + app_index),
                 cfg::ICON_SIZE,
-                (content_rect.x, icon_y),
+                (entry_draw_rect.x, icon_y_cen),
             );
 
-            // The text always leaves room for an icon so names line up
-            // whether or not an icon was found.
-            let name_rect = content_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
+            // Draw app name (to the right of the icon)
+            let name_rect = entry_draw_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
             renderer
                 .list_text
                 .draw_text(&mut renderer.display_buffer, &app.name, name_rect, None);
 
+            // Draw app type indicator (e.g. flatpak/terminal) if needed on far right
             if cfg::INDICATE_APP_TYPES {
                 if let Some(app_type) = &app.type_indicator {
                     renderer.list_text.draw_text_right(
@@ -122,10 +127,10 @@ impl Mode for AppSearchMode {
             }
         }
 
-        // Draw comment text
+        // Draw comment text into footer
         if let Some((_, _, details)) = self.apps_list.get_selection() {
             if let Some(comment) = &details.comment {
-                let footer_text_rect = renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+                let footer_text_rect = renderer.layout.footer.inset_xy(cfg::FOOTER_PADDING_X, 0);
                 renderer.footer_text.draw_text(
                     &mut renderer.display_buffer,
                     comment,

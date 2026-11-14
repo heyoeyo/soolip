@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::config as cfg;
+use imports::layout::{ContentRegions, Layout};
 use imports::list_selection::ListSelection;
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
@@ -12,11 +13,12 @@ use imports::system_access::{copy_to_clipboard, show_notification};
 /// Spell-check mode: suggestions for the last word typed, where Enter copies the selected one.
 pub struct SpellcheckMode {
     results: Option<SpellcheckResults>, // None until a word has been typed, which shows a blank list
+    content_region: ContentRegions,
 }
 
 impl SpellcheckMode {
-    pub fn new() -> Self {
-        Self { results: None }
+    pub fn new(layout: &Layout) -> Self {
+        Self { results: None, content_region: layout.get_content_regions(0) }
     }
 
     /// Reports the current number of spellcheck matches (e.g. total row count in UI)
@@ -37,10 +39,11 @@ impl Mode for SpellcheckMode {
         let Some(results) = &mut self.results else {
             return false;
         };
+        let num_rows = self.content_region.num_list_rows;
         match request {
-            SelectionChangeRequest::JumpRows(delta) => results.move_selection(delta, cfg::NUM_ROWS),
-            SelectionChangeRequest::ToStart => results.move_selection_to_start(cfg::NUM_ROWS),
-            SelectionChangeRequest::ToEnd => results.move_selection_to_end(cfg::NUM_ROWS),
+            SelectionChangeRequest::JumpRows(delta) => results.move_selection(delta, num_rows),
+            SelectionChangeRequest::ToStart => results.move_selection_to_start(num_rows),
+            SelectionChangeRequest::ToEnd => results.move_selection_to_end(num_rows),
         }
     }
 
@@ -66,22 +69,23 @@ impl Mode for SpellcheckMode {
             return;
         };
 
-        // Spell-check rows: plain text, no icons
-        for (row, (text_str, is_selected)) in results.get_visible_row_data(cfg::NUM_ROWS).enumerate() {
-            let row_rect = renderer.layout.list_row(row);
-            let content_rect = row_rect.inset(cfg::LIST_ROW_PADDING_X, 0);
-            if is_selected {
-                renderer.draw_selected_region(row_rect.inset(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y));
-            }
+        // Draw list of spellcheck results
+        for (row_idx, (text_str, is_selected)) in results
+            .get_visible_row_data(self.content_region.num_list_rows)
+            .enumerate()
+        {
+            let row_rect = self.content_region.get_list_row_rect(row_idx);
+            let text_rect = row_rect.inset_xy(cfg::LIST_ROW_PADDING_X, 0);
+            renderer.draw_list_row_background(row_rect, is_selected);
             renderer
                 .list_text
-                .draw_text_center(&mut renderer.display_buffer, text_str, content_rect, None);
+                .draw_text_center(&mut renderer.display_buffer, text_str, text_rect, None);
         }
 
         // Draw note text if needed
         let (is_note_ok, note_str) = results.get_note();
         if is_note_ok {
-            let footer_text_rect = renderer.layout.footer.inset(cfg::FOOTER_PADDING_X, 0);
+            let footer_text_rect = renderer.layout.footer.inset_xy(cfg::FOOTER_PADDING_X, 0);
             renderer.footer_text.draw_text(
                 &mut renderer.display_buffer,
                 note_str,

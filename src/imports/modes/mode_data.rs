@@ -94,11 +94,11 @@ impl ModeData {
         match ui_kind {
             UiKind::Launcher => ModeData::Launcher(LauncherModes {
                 appsearch: AppSearchMode::new(renderer),
-                spellcheck: SpellcheckMode::new(),
+                spellcheck: SpellcheckMode::new(&renderer.layout),
                 calculator: CalculatorMode::new(&renderer.layout),
                 active_mode: ActiveMode::AppSearch,
             }),
-            UiKind::Clipboard => ModeData::Clipboard { mode: ClipboardMode::new() },
+            UiKind::Clipboard => ModeData::Clipboard { mode: ClipboardMode::new(&renderer.layout) },
         }
     }
 

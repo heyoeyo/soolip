@@ -14,28 +14,61 @@ impl Rect {
     pub fn new(xy: (i32, i32), wh: (i32, i32)) -> Self {
         Self { x: xy.0, y: xy.1, w: wh.0, h: wh.1 }
     }
+
+    /// Get x-coord of the right edge of the rectangle
     pub fn right(&self) -> i32 {
         self.x + self.w
     }
 
+    /// Get y-coord of the bottom edge of the rectangle
     pub fn bottom(&self) -> i32 {
         self.y + self.h
     }
 
-    // // /// This rectangle with `pad` pixels trimmed off both the left and right sides.
-    // pub fn pad_x(&self, pad: i32) -> Rect {
-    //     Rect::new((self.x + pad, self.y), (self.w - 2 * pad, self.h))
-    // }
-
-    /// This rectangle with `x` pixels trimmed off the left and right sides and
-    /// `y` pixels off the top and bottom.
-    pub fn inset(&self, x: i32, y: i32) -> Rect {
+    /// Returns a new rectangle with pixels symmetrically trimmed off the left/right (x) and top/bottom (y) sides
+    pub fn inset_xy(&self, x: i32, y: i32) -> Rect {
         Rect::new((self.x + x, self.y + y), (self.w - 2 * x, self.h - 2 * y))
+    }
+
+    /// Returns a new rectangle with pixels trimmed off each side. Use inset_xy for symmetric trimming
+    pub fn inset_tblr(&self, top: i32, bottom: i32, left: i32, right: i32) -> Rect {
+        Rect::new(
+            (self.x + left, self.y + top),
+            (self.w - right - left, self.h - top - bottom),
+        )
     }
 
     /// This rectangle with `amount` pixels trimmed off the left side.
     pub fn skip_left(&self, amount: i32) -> Rect {
         Rect::new((self.x + amount, self.y), (self.w - amount, self.h))
+    }
+
+    /// Split the rectangle into 2 pieces, based on the given slice y-coord. Returns (top_rect, bot_rect)
+    pub fn split_vertical(&self, split_at_y: i32) -> (Rect, Rect) {
+        (
+            Rect::new((self.x, self.y), (self.w, split_at_y)),
+            Rect::new((self.x, self.y + split_at_y), (self.w, self.h - split_at_y)),
+        )
+    }
+}
+
+/// How a mode divides up the content area: an optional header across the top (unique to the mode), then the list.
+/// Built once by the mode from `Layout::get_list_regions`, so the row count is calculated once and then re-used.
+#[derive(Clone, Copy, Debug)]
+pub struct ContentRegions {
+    pub header_rect: Rect, // Header with no insets (0 area for modes with no header)
+    pub list_rect: Rect,   // Area for listed entries, with insets applied
+    pub num_list_rows: usize,
+}
+
+impl ContentRegions {
+    /// The rectangle at given row index (0 is the first visible row).
+    pub fn get_list_row_rect(&self, row_index: usize) -> Rect {
+        Rect {
+            y: self.list_rect.y + row_index as i32 * cfg::LIST_ROW_HEIGHT,
+            h: cfg::LIST_ROW_HEIGHT,
+            ..self.list_rect
+        }
     }
 }
 
@@ -47,8 +80,7 @@ pub struct Layout {
     pub size: (i32, i32),
     pub input: Rect,
     pub top_divider: Rect,
-    pub content_area: Rect,
-    pub inset_content_area: Rect,
+    pub content: Rect,
     pub bot_divider: Rect,
     pub footer: Rect,
 }
@@ -59,34 +91,29 @@ impl Layout {
         let w = cfg::DISPLAY_WIDTH - 2 * cfg::BORDER_WIDTH;
         let list_row_h = cfg::NUM_ROWS as i32 * cfg::LIST_ROW_HEIGHT + 2 * cfg::LIST_INSET_Y;
         let input = Rect::new((x, cfg::BORDER_WIDTH), (w, cfg::INPUT_HEIGHT));
-        let top_divider = Rect::new((x, input.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset(cfg::DIVIDER_INSET_X, 0);
+        let top_divider = Rect::new((x, input.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset_xy(cfg::DIVIDER_INSET_X, 0);
         let content = Rect::new((x, top_divider.bottom()), (w, list_row_h));
-        let bot_divider = Rect::new((x, content.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset(cfg::DIVIDER_INSET_X, 0);
+        let bot_divider = Rect::new((x, content.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset_xy(cfg::DIVIDER_INSET_X, 0);
         let footer = Rect::new((x, bot_divider.bottom()), (w, cfg::FOOTER_HEIGHT));
-        let inset_area = content.inset(cfg::LIST_INSET_X, cfg::LIST_INSET_Y);
 
         Self {
             size: (cfg::DISPLAY_WIDTH, footer.bottom() + cfg::BORDER_WIDTH),
             input,
             top_divider,
-            content_area: content,
-            inset_content_area: inset_area,
+            content,
             bot_divider,
             footer,
         }
     }
 
-    /// The rectangle of list row `row` (0 is the first visible row).
-    pub fn list_row(&self, row: usize) -> Rect {
-        self.list_rows(row, 1)
-    }
-
-    /// The rectangle covering `row_count` list rows, starting at `first_row`.
-    pub fn list_rows(&self, first_row: usize, row_count: usize) -> Rect {
-        Rect {
-            y: self.inset_content_area.y + first_row as i32 * cfg::LIST_ROW_HEIGHT,
-            h: row_count as i32 * cfg::LIST_ROW_HEIGHT,
-            ..self.inset_content_area
-        }
+    /// Divides the content area for a mode whose header is `header_h` pixels tall (0 for no header).
+    /// Note: The window size is fixed, so the row count is the number of rows that (roughly) fit below the header.
+    /// It's rounded rather than floored, so a header that's a bit over a row multiple lets the last row overflow
+    /// slightly into the list's bottom inset instead of losing a whole row
+    pub fn get_content_regions(&self, header_h: i32) -> ContentRegions {
+        let (header_rect, below_header) = self.content.split_vertical(header_h);
+        let list_rect = below_header.inset_xy(cfg::LIST_INSET_X, cfg::LIST_INSET_Y);
+        let num_list_rows = ((list_rect.h + cfg::LIST_ROW_HEIGHT / 2) / cfg::LIST_ROW_HEIGHT).max(0) as usize;
+        ContentRegions { header_rect, list_rect, num_list_rows }
     }
 }
