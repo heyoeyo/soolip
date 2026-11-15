@@ -20,6 +20,7 @@ use imports::text_rendering::TextBoxDrawer;
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 
 const EMPTY_FAVORITES_HINT_STR: &str = "No favorites yet. Press Ctrl+S on a history entry to add one";
+const PREVIEW_LEADING_SPACES_MARKER_STR: &str = "\\s ";
 
 /// The category filters shown as tabs above the entries. Declared in display order (left to right)
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -92,29 +93,68 @@ fn write_lowercase(out_buf: &mut String, text_str: &str) {
     out_buf.extend(text_str.chars().flat_map(char::to_lowercase));
 }
 
-/// Creates preview text (e.g. text shown in a single row on UI) for a clipboard entry
-/// -> Indicators replace newlines, tabs and leading spaces for readability (e.g. literal '\n')
-fn write_plain_text_preview_str(text_str: &str) -> String {
-    // Initialize storage for output
+/// Creates preview text (e.g. text shown in a single row on UI) for a small (single line) text entry
+/// -> Indicators replace tabs and leading spaces for readability (e.g. literal '\t')
+fn write_small_text_preview_str(text_str: &str) -> String {
     let capacity = text_str.len().min(cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
     let mut preview_str = String::with_capacity(capacity);
-    let mut num_charspace_remaining = capacity.max(20); // 'max' to account for short text that requires add '\\' chars
 
-    // First check: If text starts with leading spaces, we want the preview to instead show an indicator
+    // If text starts with leading spaces, we want the preview to instead show an indicator
     // For example: '          Some text' becomes '\s Some text'
     // -> As a special case, we don't do this for a single leading space!
-    const SPACES_MARKER_STR: &str = "\\s ";
     let after_spaces_str = text_str.trim_start_matches(' ');
-    let body_str = if text_str.len() - after_spaces_str.len() >= 2 {
-        preview_str.push_str(SPACES_MARKER_STR);
-        num_charspace_remaining -= SPACES_MARKER_STR.len();
-        after_spaces_str
-    } else {
-        text_str
-    };
+    let num_leading_spaces = text_str.len() - after_spaces_str.len();
+    if num_leading_spaces >= 2 {
+        preview_str.push_str(PREVIEW_LEADING_SPACES_MARKER_STR);
+    } else if num_leading_spaces == 1 {
+        // We don't replace a single leading space
+        preview_str.push(' ');
+    }
 
-    // Now copy remaining characters into output (until it's full), replacing newline/tabs etc. with indicators
-    for ch in body_str.chars() {
+    // Add character to preview string, until we run out of space
+    let mut num_charspace_remaining = capacity.max(20) - preview_str.len();
+    for ch in after_spaces_str.chars() {
+        if ch == '\t' {
+            if num_charspace_remaining >= 2 {
+                preview_str.push_str("\\t");
+                num_charspace_remaining -= 2;
+            } else {
+                break;
+            }
+        } else if num_charspace_remaining > 0 {
+            // Regular character case (and we have space for it), just add to preview
+            preview_str.push(ch);
+            num_charspace_remaining -= 1;
+        } else {
+            // Case where we have no space remaining, so stop
+            break;
+        }
+    }
+    preview_str
+}
+
+/// Creates preview text for a large (usually multi-line) text entry
+/// -> Like the small version, but the indentation after each newline is dropped and replaced with a single space,
+///    e.g. 'a\n      b' becomes 'a\n b'
+fn write_large_text_preview_str(text_str: &str) -> String {
+    let capacity = text_str.len().min(cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+    let mut preview_str = String::with_capacity(capacity);
+
+    // If text starts with leading spaces, we want the preview to instead show an indicator
+    // For example: '          Some text' becomes '\s Some text'
+    // -> As a special case, we don't do this for a single leading space!
+    let after_spaces_str = text_str.trim_start_matches(' ');
+    let num_leading_spaces = text_str.len() - after_spaces_str.len();
+    if num_leading_spaces >= 2 {
+        preview_str.push_str(PREVIEW_LEADING_SPACES_MARKER_STR);
+    } else if num_leading_spaces == 1 {
+        preview_str.push(' ');
+    }
+
+    // Add character to preview string, until we run out of space
+    let mut ignore_following_spaces = false;
+    let mut num_charspace_remaining = capacity.max(20) - preview_str.len();
+    for ch in after_spaces_str.chars() {
         let escaped_ch = match ch {
             '\t' => Some('t'),
             '\r' => Some('r'),
@@ -122,29 +162,44 @@ fn write_plain_text_preview_str(text_str: &str) -> String {
             _ => None,
         };
 
-        // Stop building preview if we run out of space
-        let num_chars_to_write = if escaped_ch.is_some() { 2 } else { 1 };
-        if num_chars_to_write > num_charspace_remaining {
-            break;
-        }
-
-        // Add characters to output
-        match escaped_ch {
-            Some(escaped_letter) => {
+        // Add character to preview string, until we run out of space
+        if let Some(escaped_letter) = escaped_ch {
+            if num_charspace_remaining >= 3 {
+                // Add (escaped) character
                 preview_str.push('\\');
                 preview_str.push(escaped_letter);
-            }
-            None => preview_str.push(ch),
-        }
-        num_charspace_remaining -= num_chars_to_write;
-    }
+                preview_str.push(' ');
+                num_charspace_remaining -= 3;
 
+                // After escaped characters, we ignore following spaces to help compact preview string
+                ignore_following_spaces = true;
+            } else {
+                // Here we don't have enough space for the escaped character, so stop
+                break;
+            }
+        } else if num_charspace_remaining > 0 {
+            // We don't take spaces following escaped characters!
+            if ignore_following_spaces && ch == ' ' {
+                continue;
+            }
+
+            // Regular character case
+            preview_str.push(ch);
+            num_charspace_remaining -= 1;
+
+            // Stop ignoring spaces once we get non-escaped character
+            ignore_following_spaces = false;
+        } else {
+            // We get here if there's no space remaining to write to, so just stop
+            break;
+        }
+    }
     preview_str
 }
 
-/// Creates preview text for a path entry. Unlike `write_plain_text_preview_str`, the end (file/folder name) of
-/// the path is the important part, so if it's too long it's the start that gets dropped. We also don't need to
-/// replace special characters (like \n or \t) for paths
+/// Creates preview text for a path entry. Unlike text previews, the end (file/folder name) of
+/// the path is the important part, so if it's too long it's the start that gets dropped.
+/// We also don't need to replace special characters (like \n or \t) for paths
 fn write_path_preview_str(text_str: &str) -> String {
     // Note: The nth-from-last char is where the final `CLIPBOARD_PREVIEW_MAX_CHARS` chars start (if there are that
     // many)
@@ -228,7 +283,8 @@ impl EntryList {
                 EntryKind::Path => write_path_preview_str(&entry.text_str),
                 EntryKind::MultiPath => write_multi_path_preview_str(&entry.text_str),
                 EntryKind::Url => write_url_preview_str(&entry.text_str),
-                _ => write_plain_text_preview_str(&entry.text_str),
+                EntryKind::SmallText => write_small_text_preview_str(&entry.text_str),
+                EntryKind::LargeText => write_large_text_preview_str(&entry.text_str),
             })
             .collect();
     }
@@ -668,8 +724,8 @@ impl Mode for ClipboardMode {
 mod tests {
     use super::{
         ClipboardMode, ClipboardStore, ContentRegions, Layout, Mode, StoreKind, cfg, write_age_and_size,
-        write_lowercase, write_multi_path_preview_str, write_path_preview_str, write_plain_text_preview_str,
-        write_url_preview_str,
+        write_large_text_preview_str, write_lowercase, write_multi_path_preview_str, write_path_preview_str,
+        write_small_text_preview_str, write_url_preview_str,
     };
 
     #[test]
@@ -738,32 +794,37 @@ mod tests {
         assert_eq!(mode.order, [1]);
     }
 
-    fn get_preview(text_str: &str) -> String {
-        write_plain_text_preview_str(text_str)
+    #[test]
+    fn large_preview_replaces_indentation_after_newlines() {
+        assert_eq!(write_large_text_preview_str("a\n      b"), "a\\n b");
+        assert_eq!(
+            write_large_text_preview_str("f {\n\tx;\r\n    y;"),
+            "f {\\n \\t x;\\r \\n y;"
+        );
+        // Note: Multiple newlines are kept, each followed by a single space
+        assert_eq!(write_large_text_preview_str("a\n\n   b"), "a\\n \\n b");
+        // Note: No trailing space at the end of the text
+        assert_eq!(write_large_text_preview_str("end\n   "), "end\\n ");
+        assert_eq!(write_large_text_preview_str("    a\n  b"), "\\s a\\n b");
     }
 
     #[test]
     fn preview_marks_leading_blank_space() {
-        assert_eq!(get_preview("plain"), "plain");
-        assert_eq!(get_preview(""), "");
+        assert_eq!(write_small_text_preview_str("plain"), "plain");
+        assert_eq!(write_small_text_preview_str(""), "");
         // Note: Only a run of 2+ spaces is replaced, a single one is left as is
-        assert_eq!(get_preview("    indented"), "\\s indented");
-        assert_eq!(get_preview("  two"), "\\s two");
-        assert_eq!(get_preview(" single"), " single");
-        assert_eq!(get_preview("   "), "\\s ");
+        assert_eq!(write_small_text_preview_str("    indented"), "\\s indented");
+        assert_eq!(write_small_text_preview_str("  two"), "\\s two");
+        assert_eq!(write_small_text_preview_str(" single"), " single");
+        assert_eq!(write_small_text_preview_str("   "), "\\s ");
         // Note: Leading tabs and newlines are kept (escaped), and spaces after them aren't replaced
-        assert_eq!(get_preview("\t\tindented"), "\\t\\tindented");
-        assert_eq!(get_preview("\t    foo"), "\\t    foo");
-        assert_eq!(get_preview("   \n\t"), "\\s \\n\\t");
-        assert_eq!(get_preview(" \t\n  mixed"), " \\t\\n  mixed");
+        assert_eq!(write_small_text_preview_str("\t\tindented"), "\\t\\tindented");
+        assert_eq!(write_small_text_preview_str("\t    foo"), "\\t    foo");
     }
 
     #[test]
     fn preview_escapes_special_chars() {
-        assert_eq!(get_preview("a\tb"), "a\\tb");
-        assert_eq!(get_preview("a\r\nb"), "a\\r\\nb");
-        // Note: The original text is untouched, only the preview is modified
-        assert_eq!(get_preview("end\n"), "end\\n");
+        assert_eq!(write_small_text_preview_str("a\tb"), "a\\tb");
     }
 
     #[test]
