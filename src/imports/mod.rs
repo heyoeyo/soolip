@@ -14,6 +14,5 @@ pub mod renderer;
 pub mod system_access;
 pub mod text_rendering;
 pub mod user_input;
-pub mod wayland_dispatch;
-pub mod wayland_window;
+pub mod wayland;
 pub mod xdg_pathing;

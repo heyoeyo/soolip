@@ -14,7 +14,7 @@ use imports::keyboard::{KeyAction, KeyData};
 use imports::launcher_state::LauncherState;
 use imports::layout::Layout;
 use imports::modes::UiKind;
-use imports::wayland_window::WaylandWindow;
+use imports::wayland::wl_window::WaylandWindow;
 
 /// Which part of the program this process runs, chosen by the command line argument
 #[derive(Clone, Copy, PartialEq)]
@@ -64,7 +64,9 @@ fn main() {
     };
 
     let conn = Connection::connect_to_env().expect("Failed to connect to Wayland server");
-    println!("Connected to Wayland server!");
+    if imports::config::debug::PRINT_WAYLAND_MSGS {
+        println!("Connected to Wayland server!");
+    }
 
     let (global_list, evt_queue) = registry_queue_init::<LauncherState>(&conn).expect("Error getting globals");
     let qh = evt_queue.handle();

@@ -110,7 +110,6 @@ impl KeyData {
         .expect("Failed to mmap keymap fd")
         .expect("Failed to compile keymap");
         self.xkb_state = Some(xkb::State::new(&keymap));
-        println!("Keymap loaded and compiled");
     }
 
     pub fn on_modifiers(&mut self, depressed: u32, latched: u32, locked: u32, group: u32) {
@@ -151,7 +150,9 @@ impl KeyData {
 
     pub fn on_repeat_info(&mut self, rate: i32, delay: i32) {
         self.repeater.set_rate(rate, delay);
-        println!("Repeat info: rate={rate}/s delay={delay}ms");
+        if imports::config::debug::PRINT_WAYLAND_MSGS {
+            println!("Repeat info: rate={rate}/s delay={delay}ms");
+        }
     }
 
     pub fn on_focus_lost(&mut self) {

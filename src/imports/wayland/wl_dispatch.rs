@@ -24,6 +24,7 @@ use xdg_wm_base::XdgWmBase;
 use zwlr_layer_shell_v1::ZwlrLayerShellV1;
 use zwlr_layer_surface_v1::{Event as LayerSurfaceEvent, ZwlrLayerSurfaceV1};
 
+use crate::imports;
 use crate::imports::launcher_state::LauncherState;
 
 // For clarity
@@ -102,7 +103,9 @@ impl Dispatch<WlSeat, ()> for LauncherState {
         if let SeatEvent::Capabilities { capabilities } = event {
             if let WEnum::Value(capabilities) = capabilities {
                 if capabilities.contains(SeatCapability::Keyboard) {
-                    println!("Seat has a keyboard, binding it");
+                    if imports::config::debug::PRINT_WAYLAND_MSGS {
+                        println!("Seat has a keyboard, binding it");
+                    }
                     seat.get_keyboard(qh, ());
                 }
             }
@@ -133,7 +136,9 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for LauncherState {
     ) {
         match event {
             LayerSurfaceEvent::Configure { serial, width, height } => {
-                println!("layer_surface configure received ({width}x{height}), acking");
+                if imports::config::debug::PRINT_WAYLAND_MSGS {
+                    println!("layer_surface configure received ({width}x{height}), acking");
+                }
                 layer_surface.ack_configure(serial);
                 state.on_configure();
             }
@@ -171,7 +176,9 @@ impl Dispatch<XdgSurface, ()> for LauncherState {
         _: &QueueHandle<Self>,
     ) {
         if let xdg_surface::Event::Configure { serial } = event {
-            println!("xdg_surface configure received, acking");
+            if imports::config::debug::PRINT_WAYLAND_MSGS {
+                println!("xdg_surface configure received, acking");
+            }
             xdg_surface.ack_configure(serial);
             state.on_configure();
         }

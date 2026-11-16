@@ -8,7 +8,7 @@ use imports::modes::{ActiveMode, EnterAction, ModeData, SelectionChangeRequest, 
 use imports::renderer::Renderer;
 use imports::system_access::{paste_from_clipboard, spawn_self};
 use imports::user_input::UserTextInput;
-use imports::wayland_window::WaylandWindow;
+use imports::wayland::wl_window::WaylandWindow;
 
 pub struct LauncherState {
     window: WaylandWindow,
@@ -106,7 +106,6 @@ impl LauncherState {
         let user_input = &mut self.user_input;
         match action {
             KeyAction::Quit => {
-                println!("Escape pressed, exiting");
                 std::process::exit(0);
             }
             KeyAction::Enter => match self.mode_data.on_enter(user_input.as_str()) {
