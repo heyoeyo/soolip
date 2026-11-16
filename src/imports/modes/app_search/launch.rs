@@ -3,7 +3,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use crate::imports;
-use imports::config as cfg;
+use imports::config as conf;
 
 use super::app_list::AppDetails;
 
@@ -90,7 +90,7 @@ pub fn launch(app: &AppDetails) -> io::Result<()> {
     let mut argv = systemd_prefix(app);
     if app.needs_terminal {
         // Note: terminal apps are only loaded when a terminal is configured, so this is normally `Some`
-        let terminal_exec = cfg::TERMINAL_EXEC
+        let terminal_exec = conf::app_search::TERMINAL_EXEC
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no terminal command configured"))?;
         argv.extend(split_exec(terminal_exec));
     }

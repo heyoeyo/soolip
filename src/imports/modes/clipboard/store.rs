@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::imports;
-use imports::config as cfg;
+use imports::config::{clipboard as cbconf, shared as sconf};
 use imports::icons::ReservedIcon;
 use imports::xdg_pathing::{cache_home, runtime_dir};
 
@@ -41,8 +41,8 @@ impl StoreKind {
 
     fn get_max_entries(self) -> usize {
         match self {
-            StoreKind::History => cfg::CLIPBOARD_MAX_ENTRIES,
-            StoreKind::Favorites => cfg::CLIPBOARD_MAX_FAVORITES,
+            StoreKind::History => cbconf::MAX_ENTRIES,
+            StoreKind::Favorites => cbconf::MAX_FAVORITES,
         }
     }
 }
@@ -140,7 +140,7 @@ fn is_url_scheme(scheme_str: &str) -> bool {
 
 /// Helper used to (quickly) check for large vs small text entries
 fn check_text_type(s: &str) -> EntryKind {
-    if s.len() > cfg::CLIPBOARD_LARGE_TEXT_THRESHOLD || s.as_bytes().contains(&b'\n') {
+    if s.len() > cbconf::LARGE_TEXT_THRESHOLD || s.as_bytes().contains(&b'\n') {
         return EntryKind::LargeText;
     }
     EntryKind::SmallText
@@ -171,16 +171,12 @@ impl ClipboardEntry {
 
 /// Where the daemon saves the history. None if there's no runtime dir (`XDG_RUNTIME_DIR` unset)
 pub fn get_history_path() -> Option<PathBuf> {
-    runtime_dir().map(|dir_path| dir_path.join(cfg::DIR_SAVE_NAME).join(cfg::CLIPBOARD_HISTORY_FILE_NAME))
+    runtime_dir().map(|dir_path| dir_path.join(sconf::DIR_SAVE_NAME).join(cbconf::HISTORY_FILE_NAME))
 }
 
 /// Where the clipboard UI saves favorites. None if there's no cache dir (neither `XDG_CACHE_HOME` nor `HOME` set)
 pub fn get_favorites_path() -> Option<PathBuf> {
-    cache_home().map(|dir_path| {
-        dir_path
-            .join(cfg::DIR_SAVE_NAME)
-            .join(cfg::CLIPBOARD_FAVORITES_FILE_NAME)
-    })
+    cache_home().map(|dir_path| dir_path.join(sconf::DIR_SAVE_NAME).join(cbconf::FAVORITES_FILE_NAME))
 }
 
 /// A list of entries, newest first (either the history of copies, or the user's favorites)
@@ -309,8 +305,7 @@ fn parse_entry(bytes: &[u8]) -> Option<(ClipboardEntry, &[u8])> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipboardStore, EntryKind, HISTORY_FILE_MAGIC, StoreKind};
-    use crate::imports::config as cfg;
+    use super::{ClipboardStore, EntryKind, HISTORY_FILE_MAGIC, StoreKind, cbconf};
 
     #[test]
     fn classifies_urls() {
@@ -415,18 +410,18 @@ mod tests {
     #[test]
     fn add_entry_respects_cap() {
         let mut store = ClipboardStore::new(StoreKind::History);
-        for copy_idx in 0..cfg::CLIPBOARD_MAX_ENTRIES + 5 {
+        for copy_idx in 0..cbconf::MAX_ENTRIES + 5 {
             store.add_entry(&format!("entry {copy_idx}"));
         }
-        assert_eq!(store.get_entries().len(), cfg::CLIPBOARD_MAX_ENTRIES);
+        assert_eq!(store.get_entries().len(), cbconf::MAX_ENTRIES);
         assert_eq!(store.get_entries().back().unwrap().text_str, "entry 5");
 
         // Note: Favorites have their own (separate) cap
         let mut favorites_store = ClipboardStore::new(StoreKind::Favorites);
-        for copy_idx in 0..cfg::CLIPBOARD_MAX_FAVORITES + 5 {
+        for copy_idx in 0..cbconf::MAX_FAVORITES + 5 {
             favorites_store.add_entry(&format!("entry {copy_idx}"));
         }
-        assert_eq!(favorites_store.get_entries().len(), cfg::CLIPBOARD_MAX_FAVORITES);
+        assert_eq!(favorites_store.get_entries().len(), cbconf::MAX_FAVORITES);
     }
 
     #[test]

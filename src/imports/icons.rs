@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::imports;
-use imports::config as cfg;
+use imports::config::clipboard as cbconf;
+use imports::config::shared as sconf;
 use imports::icon_theming::IconThemeIndex;
 
 pub const BYTES_PER_PIXEL: usize = 4;
@@ -71,13 +72,13 @@ impl ReservedIcon {
     fn get_spec(self) -> IconSpec {
         let named = |name: &str| IconSource::Named(name.to_string());
         let (source, draw_size_px) = match self {
-            ReservedIcon::CBMode => (named(cfg::MODE_ICON_CLIPBOARD_NAME), cfg::MODE_ICON_SIZE),
-            ReservedIcon::CBSmallText => (named(cfg::KIND_ICON_SMALL_TEXT_NAME), cfg::KIND_ICON_SIZE),
-            ReservedIcon::CBLargeText => (named(cfg::KIND_ICON_LARGE_TEXT_NAME), cfg::KIND_ICON_SIZE),
-            ReservedIcon::CBUrl => (named(cfg::KIND_ICON_URL_NAME), cfg::KIND_ICON_SIZE),
-            ReservedIcon::CBPath => (named(cfg::KIND_ICON_PATH_NAME), cfg::KIND_ICON_SIZE),
-            ReservedIcon::CBMultiPath => (named(cfg::KIND_ICON_MULTI_PATH_NAME), cfg::KIND_ICON_SIZE),
-            ReservedIcon::CBFavorite => (IconSource::Embedded(cfg::FAVICON_BYTES), cfg::FAVORITE_ICON_SIZE),
+            ReservedIcon::CBMode => (named(cbconf::MODE_ICON_NAME), sconf::MODE_ICON_SIZE),
+            ReservedIcon::CBSmallText => (named(cbconf::KIND_ICON_SMALL_TEXT_NAME), cbconf::KIND_ICON_SIZE),
+            ReservedIcon::CBLargeText => (named(cbconf::KIND_ICON_LARGE_TEXT_NAME), cbconf::KIND_ICON_SIZE),
+            ReservedIcon::CBUrl => (named(cbconf::KIND_ICON_URL_NAME), cbconf::KIND_ICON_SIZE),
+            ReservedIcon::CBPath => (named(cbconf::KIND_ICON_PATH_NAME), cbconf::KIND_ICON_SIZE),
+            ReservedIcon::CBMultiPath => (named(cbconf::KIND_ICON_MULTI_PATH_NAME), cbconf::KIND_ICON_SIZE),
+            ReservedIcon::CBFavorite => (IconSource::Embedded(cbconf::FAVICON_BYTES), cbconf::FAVORITE_ICON_SIZE),
         };
         IconSpec { source, draw_size_px }
     }
@@ -140,7 +141,7 @@ impl IconData {
         {
             let t1 = Instant::now();
             self.atlas.load_icon(spec, slot, &mut self.loader);
-            if cfg::SHOW_LOAD_TIME {
+            if imports::config::debug::SHOW_LOAD_TIME {
                 println!("Loaded {} in {} us", spec.get_label(), t1.elapsed().as_micros());
             }
         }
@@ -162,7 +163,7 @@ impl IconData {
         };
         match self.loader.resolve_path(name) {
             Some(path) => println!("Using icon: {}", path.display()),
-            None => println!("Icon path: not found in theme '{}'", cfg::ICON_THEME),
+            None => println!("Icon path: not found in theme '{}'", sconf::ICON_THEME),
         }
     }
 }
@@ -278,8 +279,8 @@ impl IconLoader {
     fn get_theming(&mut self) -> &IconThemeIndex {
         self.theming.get_or_insert_with(|| {
             let timer = Instant::now();
-            let theme_index = IconThemeIndex::load_preferred_theme(cfg::ICON_THEME, self.size_px as u16);
-            if cfg::SHOW_LOAD_TIME {
+            let theme_index = IconThemeIndex::load_preferred_theme(sconf::ICON_THEME, self.size_px as u16);
+            if imports::config::debug::SHOW_LOAD_TIME {
                 println!("Loaded icon themes in {} us", timer.elapsed().as_micros());
                 println!("{}", theme_index.debug_summary());
             }

@@ -1,5 +1,5 @@
 use crate::imports;
-use imports::config as cfg;
+use imports::config as conf;
 use imports::list_selection::ListSelection;
 
 use super::parser::{evaluate, format_result};
@@ -12,7 +12,7 @@ struct HistoryEntry {
 
 /// Past results plus the selection over them
 pub struct CalcHistory {
-    entries: Vec<HistoryEntry>, // Newest first, at most `cfg::CALC_HISTORY_SIZE`
+    entries: Vec<HistoryEntry>, // Newest first, at most `conf::calc::NUM_HISTORY`
     selection: ListSelection,   // Rows are entries, scrolled once there are more entries than fit
 }
 
@@ -43,7 +43,7 @@ impl CalcHistory {
                     result_str: result_str.clone(),
                 },
             );
-            self.entries.truncate(cfg::CALC_NUM_HISTORY);
+            self.entries.truncate(conf::calculator::NUM_HISTORY);
         }
         Some(result_str)
     }

@@ -227,11 +227,11 @@ impl TextBoxDrawer {
 #[cfg(test)]
 mod tests {
     use super::TextBoxDrawer;
-    use crate::imports::config as cfg;
+    use crate::imports::config::shared as sconf;
 
     #[test]
     fn truncating_the_start_keeps_the_end() {
-        let mut drawer = TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE);
+        let mut drawer = TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::LIST_FONT_SIZE_REGULAR);
         let path_str = "/some/path/to/folder/filename.txt";
         let full_w = drawer.text_width(path_str).ceil() as i32;
 

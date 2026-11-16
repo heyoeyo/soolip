@@ -9,7 +9,7 @@ use wayland_client::protocol::wl_keyboard::KeymapFormat;
 use xkbcommon::xkb;
 
 use crate::imports;
-use imports::config as cfg;
+use imports::config::shared as sconf;
 use imports::launcher_state::LauncherState;
 
 /// Key repeat settings plus the currently repeating key (if any). Note that there is no
@@ -24,8 +24,8 @@ struct KeyRepeater {
 impl KeyRepeater {
     fn new(loop_handle: LoopHandle<'static, LauncherState>, action_sender: Sender<KeyAction>) -> Self {
         return KeyRepeater {
-            delay: cfg::DEFAULT_REPEAT_DELAY,
-            interval: Some(cfg::DEFAULT_REPEAT_INTERVAL),
+            delay: sconf::DEFAULT_REPEAT_DELAY,
+            interval: Some(sconf::DEFAULT_REPEAT_INTERVAL),
             active: None,
             loop_handle: loop_handle,
             action_sender: action_sender,
@@ -212,8 +212,8 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool, alt: bool) -> 
         (k::KEY_Tab | k::KEY_ISO_Left_Tab, _) => Some(KeyAction::Tab),
         (k::KEY_Up, _) => Some(KeyAction::ScrollRows(-1)),
         (k::KEY_Down, _) => Some(KeyAction::ScrollRows(1)),
-        (k::KEY_Page_Up, _) => Some(KeyAction::ScrollRows(-(cfg::NUM_ROWS as isize))),
-        (k::KEY_Page_Down, _) => Some(KeyAction::ScrollRows(cfg::NUM_ROWS as isize)),
+        (k::KEY_Page_Up, _) => Some(KeyAction::ScrollRows(-(sconf::NUM_ROWS as isize))),
+        (k::KEY_Page_Down, _) => Some(KeyAction::ScrollRows(sconf::NUM_ROWS as isize)),
         (k::KEY_BackSpace, false) => Some(KeyAction::DeleteCharLeft),
         (k::KEY_Delete, false) => Some(KeyAction::DeleteCharRight),
         (k::KEY_BackSpace, true) => Some(KeyAction::DeleteWordLeft),

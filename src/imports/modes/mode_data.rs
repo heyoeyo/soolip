@@ -1,5 +1,5 @@
 use crate::imports;
-use imports::config as cfg;
+use imports::config as conf;
 use imports::icons::ReservedIcon;
 use imports::modes::app_search::AppSearchMode;
 use imports::modes::calculator::CalculatorMode;
@@ -27,7 +27,7 @@ impl UiKind {
     pub fn get_cli_arg(self) -> Option<&'static str> {
         match self {
             UiKind::Launcher => None,
-            UiKind::Clipboard => Some(cfg::CLIPBOARD_UI_ARG),
+            UiKind::Clipboard => Some(conf::clipboard::UI_ARG),
         }
     }
 }
@@ -61,9 +61,9 @@ impl ActiveMode {
     /// Text shown in the empty input box
     pub fn get_placeholder(self) -> &'static str {
         match self {
-            ActiveMode::AppSearch => cfg::PLACEHOLDER_APPS_TEXT,
-            ActiveMode::Spellcheck => cfg::PLACEHOLDER_SPELL_TEXT,
-            ActiveMode::Calculator => cfg::PLACEHOLDER_CALC_TEXT,
+            ActiveMode::AppSearch => conf::app_search::PLACEHOLDER_TEXT,
+            ActiveMode::Spellcheck => conf::spellcheck::PLACEHOLDER_TEXT,
+            ActiveMode::Calculator => conf::calculator::PLACEHOLDER_TEXT,
         }
     }
 
@@ -109,7 +109,10 @@ impl ModeData {
                 ModeIndicator::Glyph(modes.active_mode.get_trigger()),
                 modes.active_mode.get_placeholder(),
             ),
-            ModeData::Clipboard { .. } => (ModeIndicator::Icon(ReservedIcon::CBMode), cfg::PLACEHOLDER_CLIP_TEXT),
+            ModeData::Clipboard { .. } => (
+                ModeIndicator::Icon(ReservedIcon::CBMode),
+                conf::clipboard::PLACEHOLDER_TEXT,
+            ),
         }
     }
 

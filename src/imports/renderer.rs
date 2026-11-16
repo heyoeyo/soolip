@@ -3,7 +3,7 @@ use std::fmt::Write;
 use std::time::Instant;
 
 use crate::imports;
-use imports::config as cfg;
+use imports::config::shared as sconf;
 use imports::icons::{IconData, ReservedIcon};
 use imports::layout::{Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::PixelBuffer;
@@ -43,12 +43,12 @@ impl Renderer {
     pub fn new(pixels: MmapMut, layout: Layout) -> Self {
         Self {
             display_buffer: PixelBuffer::new(pixels, layout.size),
-            input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
-            footer_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::FOOTER_FONT_SIZE),
-            list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE_REGULAR),
-            list_text_small: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE_SMALL),
+            input_text: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::INPUT_FONT_SIZE),
+            footer_text: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::FOOTER_FONT_SIZE),
+            list_text: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::LIST_FONT_SIZE_REGULAR),
+            list_text_small: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::LIST_FONT_SIZE_SMALL),
             layout,
-            icons: IconData::new(cfg::ICON_SIZE),
+            icons: IconData::new(sconf::ICON_SIZE),
             scratch_string: String::with_capacity(64),
         }
     }
@@ -63,63 +63,64 @@ impl Renderer {
         input_badge: Option<InputBadge>,
         is_focused: bool,
     ) {
-        self.display_buffer.fill(cfg::SEARCH_WINDOW_BG_COLOR_BGRA);
+        self.display_buffer.fill(sconf::WINDOW_BG_COLOR_BGRA);
 
         // Text box background: a full-width band of rows near the top.
         self.display_buffer
-            .fill_rect(self.layout.input, cfg::INPUT_BG_COLOR_BGRA);
+            .fill_rect(self.layout.input, sconf::INPUT_BG_COLOR_BGRA);
         self.display_buffer
-            .fill_rect(self.layout.top_divider, cfg::DIVIDER_COLOR_BGRA);
+            .fill_rect(self.layout.top_divider, sconf::DIVIDER_COLOR_BGRA);
         self.display_buffer
-            .fill_rect(self.layout.bot_divider, cfg::DIVIDER_COLOR_BGRA);
+            .fill_rect(self.layout.bot_divider, sconf::DIVIDER_COLOR_BGRA);
         self.display_buffer
-            .fill_rect(self.layout.footer, cfg::FOOTER_BG_COLOR_BGRA);
+            .fill_rect(self.layout.footer, sconf::FOOTER_BG_COLOR_BGRA);
 
         let (text, txt_color) = if user_input.is_empty() {
-            (placeholder_str, Some(cfg::DIM_TXT_COLOR_BGR))
+            (placeholder_str, Some(sconf::DIM_TXT_COLOR_BGR))
         } else {
             (user_input.as_str(), None)
         };
 
         // Draw indicator icon for current mode (next to query input)
-        let full_query_rect = self.layout.input.inset_xy(cfg::INPUT_PADDING_X, 0);
+        let full_query_rect = self.layout.input.inset_xy(sconf::INPUT_PADDING_X, 0);
         match mode_indicator {
             ModeIndicator::Glyph(glyph_str) => {
-                let glyph_rect = Rect { w: cfg::ICON_SIZE, ..full_query_rect };
+                let glyph_rect = Rect { w: sconf::ICON_SIZE, ..full_query_rect };
                 self.input_text.draw_text_center(
                     &mut self.display_buffer,
                     glyph_str,
                     glyph_rect,
-                    Some(cfg::DIM_TXT_COLOR_BGR),
+                    Some(sconf::DIM_TXT_COLOR_BGR),
                 );
             }
             ModeIndicator::Icon(icon) => {
-                let icon_y = full_query_rect.y + (full_query_rect.h - cfg::ICON_SIZE) / 2;
+                let icon_y = full_query_rect.y + (full_query_rect.h - sconf::ICON_SIZE) / 2;
                 self.display_buffer.draw_icon(
                     self.icons.get_reserved_pixels(icon),
-                    cfg::ICON_SIZE,
+                    sconf::ICON_SIZE,
                     (full_query_rect.x, icon_y),
                 );
             }
         }
 
         // Draw input query text
-        let query_txt_rect = full_query_rect.skip_left(cfg::ICON_SIZE + cfg::MODE_ICON_GAP);
+        let query_txt_rect = full_query_rect.skip_left(sconf::ICON_SIZE + sconf::MODE_ICON_GAP);
         self.input_text
             .draw_text(&mut self.display_buffer, text, query_txt_rect, txt_color);
         let caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
         let caret_y = self.input_text.caret_y_range(query_txt_rect);
-        self.display_buffer.draw_vline(caret_x, caret_y, cfg::CARET_COLOR_BGRA);
+        self.display_buffer
+            .draw_vline(caret_x, caret_y, sconf::CARET_COLOR_BGRA);
 
         // Badge box hugs its text, and is right-aligned & vertically centered in the input row
         // Note: This is drawn over the input text (which isn't clipped), so very long input will run underneath it
         if let Some(badge) = input_badge {
-            let badge_w = self.footer_text.text_width(badge.text_str).round() as i32 + 2 * cfg::INPUT_BADGE_PADDING_X;
+            let badge_w = self.footer_text.text_width(badge.text_str).round() as i32 + 2 * sconf::INPUT_BADGE_PADDING_X;
             let badge_xy = (
                 full_query_rect.right() - badge_w,
-                full_query_rect.y + (full_query_rect.h - cfg::INPUT_BADGE_HEIGHT) / 2,
+                full_query_rect.y + (full_query_rect.h - sconf::INPUT_BADGE_HEIGHT) / 2,
             );
-            let badge_rect = Rect::new(badge_xy, (badge_w, cfg::INPUT_BADGE_HEIGHT));
+            let badge_rect = Rect::new(badge_xy, (badge_w, sconf::INPUT_BADGE_HEIGHT));
             self.display_buffer.fill_rect(badge_rect, badge.bg_color_bgra);
             self.footer_text.draw_text_center(
                 &mut self.display_buffer,
@@ -132,14 +133,14 @@ impl Renderer {
         // Draw outer-mose (double) border
         let border_thickness = get_total_border_thickness();
         let border_color = if is_focused {
-            cfg::BORDER_FG_FOCUSED_COLOR_BGRA
+            sconf::BORDER_FG_FOCUSED_COLOR_BGRA
         } else {
-            cfg::BORDER_FG_UNFOCUSED_COLOR_BGRA
+            sconf::BORDER_FG_UNFOCUSED_COLOR_BGRA
         };
         self.display_buffer
-            .draw_border(border_thickness, cfg::BORDER_BG_COLOR_BGRA);
-        if cfg::BORDER_FOCUS_WIDTH > 0 {
-            let focus_width = cfg::BORDER_FOCUS_WIDTH as i32;
+            .draw_border(border_thickness, sconf::BORDER_BG_COLOR_BGRA);
+        if sconf::BORDER_FOCUS_WIDTH > 0 {
+            let focus_width = sconf::BORDER_FOCUS_WIDTH as i32;
             let (disp_w, disp_h) = self.display_buffer.get_wh();
             let fg_inset = ((border_thickness - focus_width) / 2).max(0);
             let border_inset_rect = Rect {
@@ -155,13 +156,14 @@ impl Renderer {
 
     /// Helper used to draw the highlight that indicates a selected row
     pub fn draw_selected_region(&mut self, region: Rect) {
-        self.display_buffer.fill_rect(region, cfg::LIST_SELECTED_BG_COLOR_BGRA);
+        self.display_buffer
+            .fill_rect(region, sconf::LIST_SELECTED_BG_COLOR_BGRA);
     }
 
     /// Draws the background of a single list entry
     /// This is either a selection highlight (for the selected row) or a divider line
     pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
-        let div_thickness = cfg::LIST_DIVIDER_THICKNESS;
+        let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
         if is_selected {
             self.draw_selected_region(Rect {
                 y: row_rect.y - div_thickness,
@@ -170,27 +172,27 @@ impl Renderer {
             });
         } else {
             // Only draw a divider if there's space (e.g. we're not on the last entry)
-            let draw_region_bot_y = self.layout.content.bottom() - cfg::LIST_INSET_Y - div_thickness;
+            let draw_region_bot_y = self.layout.content.bottom() - sconf::LIST_INSET_Y - div_thickness;
             if row_rect.bottom() < draw_region_bot_y {
                 let div_rect = Rect::new((row_rect.x, row_rect.bottom()), (row_rect.w, div_thickness))
-                    .inset_xy(cfg::LIST_DIVIDER_INSET_X, 0);
+                    .inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
                 self.display_buffer
-                    .fill_rect_hatched(div_rect, 5, 3, cfg::LIST_DIVIDER_COLOR_BGRA);
+                    .fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_COLOR_BGRA);
             }
         }
     }
 
     /// Draws how long the frame took (since `redraw_start`) at the right of the footer, if enabled in the config.
     pub fn draw_render_time(&mut self, redraw_start: Instant) {
-        if cfg::SHOW_RENDER_TIME {
-            let footer_text_rect = self.layout.footer.inset_xy(cfg::FOOTER_PADDING_X, 0);
+        if imports::config::debug::SHOW_RENDER_TIME {
+            let footer_text_rect = self.layout.footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
             self.scratch_string.clear();
             let _ = write!(&mut self.scratch_string, "{}us", redraw_start.elapsed().as_micros());
             self.footer_text.draw_text_right(
                 &mut self.display_buffer,
                 &self.scratch_string,
                 footer_text_rect,
-                Some(cfg::DIM_TXT_COLOR_BGR),
+                Some(sconf::DIM_TXT_COLOR_BGR),
             );
         }
     }

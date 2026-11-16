@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use crate::imports;
 use imports::clipboard_daemon_ipc::{DaemonRequest, send_request};
-use imports::config as cfg;
+use imports::config::{clipboard as cbconf, shared as sconf};
 use imports::icons::ReservedIcon;
 use imports::instance_lock::check_is_daemon_running;
 use imports::layout::{ContentRegions, Layout, Rect};
@@ -95,7 +95,7 @@ fn write_lowercase(out_buf: &mut String, text_str: &str) {
 /// Creates preview text (e.g. text shown in a single row on UI) for a small (single line) text entry
 /// -> Indicators replace tabs and leading spaces for readability (e.g. literal '\t')
 fn write_small_text_preview_str(text_str: &str) -> String {
-    let capacity = text_str.len().min(cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+    let capacity = text_str.len().min(cbconf::PREVIEW_MAX_CHARS);
     let mut preview_str = String::with_capacity(capacity);
 
     // If text starts with leading spaces, we want the preview to instead show an indicator
@@ -136,7 +136,7 @@ fn write_small_text_preview_str(text_str: &str) -> String {
 /// -> Like the small version, but the indentation after each newline is dropped and replaced with a single space,
 ///    e.g. 'a\n      b' becomes 'a\n b'
 fn write_large_text_preview_str(text_str: &str) -> String {
-    let capacity = text_str.len().min(cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+    let capacity = text_str.len().min(cbconf::PREVIEW_MAX_CHARS);
     let mut preview_str = String::with_capacity(capacity);
 
     // If text starts with leading spaces, we want the preview to instead show an indicator
@@ -206,14 +206,14 @@ fn write_path_preview_str(text_str: &str) -> String {
     let keep_from_byte = trimmed_str
         .char_indices()
         .rev()
-        .nth(cfg::CLIPBOARD_PREVIEW_MAX_CHARS - 1)
+        .nth(cbconf::PREVIEW_MAX_CHARS - 1)
         .map_or(0, |(char_idx, _)| char_idx);
     trimmed_str[keep_from_byte..].to_string()
 }
 
 /// Creates preview multiple-paths entries. Formatted as comma separated names (e.g. 'file1.txt, file2.jpg')
 fn write_multi_path_preview_str(text_str: &str) -> String {
-    let mut preview_str = String::with_capacity(cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+    let mut preview_str = String::with_capacity(cbconf::PREVIEW_MAX_CHARS);
     let mut num_chars = 0;
     for line_str in text_str.lines().map(str::trim).filter(|line_str| !line_str.is_empty()) {
         // Note: The name is the last part of the path (ignoring a trailing slash on folders). The root has no name
@@ -226,7 +226,7 @@ fn write_multi_path_preview_str(text_str: &str) -> String {
 
         let separator_str = if preview_str.is_empty() { "" } else { ", " };
         for ch in separator_str.chars().chain(name_str.chars()) {
-            if num_chars >= cfg::CLIPBOARD_PREVIEW_MAX_CHARS {
+            if num_chars >= cbconf::PREVIEW_MAX_CHARS {
                 return preview_str;
             }
             preview_str.push(ch);
@@ -242,7 +242,7 @@ fn write_url_preview_str(text_str: &str) -> String {
     let trimmed_str = text_str.trim();
     let keep_until_byte = trimmed_str
         .char_indices()
-        .nth(cfg::CLIPBOARD_PREVIEW_MAX_CHARS)
+        .nth(cbconf::PREVIEW_MAX_CHARS)
         .map_or(trimmed_str.len(), |(char_idx, _)| char_idx);
     trimmed_str[..keep_until_byte].to_string()
 }
@@ -316,7 +316,7 @@ impl ClipboardMode {
             ClipboardStore::load_from_history_file(),
             ClipboardStore::load_from_favorites_file(),
             get_favorites_path(),
-            layout.get_content_regions(cfg::CLIPBOARD_HEADER_HEIGHT_NROWS),
+            layout.get_content_regions(cbconf::HEADER_HEIGHT_NROWS),
         )
     }
 
@@ -334,7 +334,7 @@ impl ClipboardMode {
             is_daemon_running: check_is_daemon_running(),
             active_tab: ClipboardTab::All,
             is_query_focused: false,
-            order: Vec::with_capacity(cfg::CLIPBOARD_MAX_ENTRIES + 1),
+            order: Vec::with_capacity(cbconf::MAX_ENTRIES + 1),
             selection: ListSelection::new(),
             footer_buf: String::with_capacity(32),
             query_lower_buf: String::with_capacity(64),
@@ -419,16 +419,16 @@ impl ClipboardMode {
         let header_rect = self.content_region.header_rect;
         renderer
             .display_buffer
-            .fill_rect(header_rect, cfg::CLIPBOARD_TAB_BAR_BG_COLOR_BGRA);
+            .fill_rect(header_rect, cbconf::TAB_BAR_BG_COLOR_BGRA);
         renderer.display_buffer.draw_hline(
             header_rect.bottom() - 1,
             (header_rect.x, header_rect.right()),
-            cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_BGRA,
+            cbconf::TAB_FOCUSED_OUTLINE_BGRA,
         );
 
         // Draw each tab inset inside of header (e.g. as columns along header row)
         let num_tabs = ClipboardTab::TABS.len() as i32;
-        let inset_header_rect = header_rect.inset_xy(cfg::CLIPBOARD_TAB_INSET_X, cfg::CLIPBOARD_TAB_INSET_Y);
+        let inset_header_rect = header_rect.inset_xy(cbconf::TAB_INSET_X, cbconf::TAB_INSET_Y);
         for (tab_idx, tab) in ClipboardTab::TABS.into_iter().enumerate() {
             // Figure out tab location for drawing
             let tab_idx_i32 = tab_idx as i32;
@@ -442,36 +442,36 @@ impl ClipboardMode {
                 // Fill with hatching to indicate un-focused state (e.g. tabs can't be navigated)
                 renderer.display_buffer.fill_rect_hatched(
                     tab_rect.inset_xy(
-                        cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_THICKNESS,
-                        cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_THICKNESS,
+                        cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
+                        cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
                     ),
-                    cfg::CLIPBOARD_TAB_HATCH_SPACING,
-                    cfg::CLIPBOARD_TAB_HATCH_THICKNESS,
-                    cfg::CLIPBOARD_TAB_HATCH_COLOR_BGRA,
+                    cbconf::TAB_HATCH_SPACING,
+                    cbconf::TAB_HATCH_THICKNESS,
+                    cbconf::TAB_HATCH_COLOR_BGRA,
                 );
             } else if is_tab_selected {
                 renderer
                     .display_buffer
-                    .fill_rect(tab_rect, cfg::CLIPBOARD_TAB_FOCUSED_BG_COLOR_BGRA);
+                    .fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_COLOR_BGRA);
                 renderer.display_buffer.draw_rect_outline(
                     tab_rect,
-                    cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_THICKNESS,
-                    cfg::CLIPBOARD_TAB_FOCUSED_OUTLINE_BGRA,
+                    cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
+                    cbconf::TAB_FOCUSED_OUTLINE_BGRA,
                 );
             }
 
             // Draw tab text label or icon (tinted to match text)
-            let txt_color_bgr = (!is_tab_selected).then_some(cfg::DIM_TXT_COLOR_BGR);
+            let txt_color_bgr = (!is_tab_selected).then_some(sconf::DIM_TXT_COLOR_BGR);
             match tab.get_icon() {
                 Some(icon) => {
                     let tint_bgr = txt_color_bgr.unwrap_or_else(|| renderer.list_text.get_color_bgr());
                     let icon_pos = (
-                        tab_rect.x + (tab_rect.w - cfg::ICON_SIZE) / 2,
-                        tab_rect.y + (tab_rect.h - cfg::ICON_SIZE) / 2,
+                        tab_rect.x + (tab_rect.w - sconf::ICON_SIZE) / 2,
+                        tab_rect.y + (tab_rect.h - sconf::ICON_SIZE) / 2,
                     );
                     renderer.display_buffer.draw_icon_tinted(
                         renderer.icons.get_reserved_pixels(icon),
-                        cfg::ICON_SIZE,
+                        sconf::ICON_SIZE,
                         icon_pos,
                         tint_bgr,
                     );
@@ -529,8 +529,8 @@ impl Mode for ClipboardMode {
     fn get_input_badge(&self) -> Option<InputBadge> {
         (!self.is_daemon_running).then_some(InputBadge {
             text_str: "OFF",
-            bg_color_bgra: cfg::INPUT_BADGE_OFF_BG_COLOR_BGRA,
-            txt_color_bgr: cfg::INPUT_BADGE_TXT_COLOR_BGR,
+            bg_color_bgra: sconf::INPUT_BADGE_OFF_BG_COLOR_BGRA,
+            txt_color_bgr: sconf::INPUT_BADGE_TXT_COLOR_BGR,
         })
     }
 
@@ -669,17 +669,17 @@ impl Mode for ClipboardMode {
             renderer.draw_list_row_background(row_rect, self.selection.is_selected(row_idx));
 
             // Draw the entry kind icon on far left
-            let entry_draw_rect = row_rect.inset_xy(cfg::LIST_ROW_PADDING_X, 0);
-            let icon_y = entry_draw_rect.y + (entry_draw_rect.h - cfg::ICON_SIZE) / 2;
+            let entry_draw_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
+            let icon_y = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
             renderer.display_buffer.draw_icon(
                 renderer.icons.get_reserved_pixels(entry.kind.get_icon()),
-                cfg::ICON_SIZE,
+                sconf::ICON_SIZE,
                 (entry_draw_rect.x, icon_y),
             );
 
             // The preview is a single line, so it only needs fitting to the row's width
             // Note: Paths lose their start instead of their end, so the file name stays visible
-            let text_rect = entry_draw_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
+            let text_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
             let preview_str = &active_list.preview_strs[entry_idx];
             let fitted_str = match entry.kind {
                 EntryKind::Path => renderer
@@ -700,7 +700,7 @@ impl Mode for ClipboardMode {
             let age_secs = get_unix_seconds_now().saturating_sub(entry.timestamp);
             (age_secs, entry.text_str.len())
         });
-        let footer_text_rect = renderer.layout.footer.inset_xy(cfg::FOOTER_PADDING_X, 0);
+        let footer_text_rect = renderer.layout.footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
         if let Some((age_secs, num_bytes)) = selected_info {
             self.footer_buf.clear();
             write_age_and_size(&mut self.footer_buf, age_secs, num_bytes);
@@ -708,7 +708,7 @@ impl Mode for ClipboardMode {
                 &mut renderer.display_buffer,
                 &self.footer_buf,
                 footer_text_rect,
-                Some(cfg::DIM_TXT_COLOR_BGR),
+                Some(sconf::DIM_TXT_COLOR_BGR),
             );
         } else if self.active_tab == ClipboardTab::Favorite && self.favorites_list.store.get_entries().is_empty() {
             // Note: With no favorites yet, the (otherwise empty) footer says how to add one
@@ -716,7 +716,7 @@ impl Mode for ClipboardMode {
                 &mut renderer.display_buffer,
                 EMPTY_FAVORITES_HINT_STR,
                 footer_text_rect,
-                Some(cfg::DIM_TXT_COLOR_BGR),
+                Some(sconf::DIM_TXT_COLOR_BGR),
             );
         }
     }
@@ -725,7 +725,7 @@ impl Mode for ClipboardMode {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClipboardMode, ClipboardStore, ContentRegions, Layout, Mode, StoreKind, cfg, write_age_and_size,
+        ClipboardMode, ClipboardStore, ContentRegions, Layout, Mode, StoreKind, cbconf, write_age_and_size,
         write_large_text_preview_str, write_lowercase, write_multi_path_preview_str, write_path_preview_str,
         write_small_text_preview_str, write_url_preview_str,
     };
@@ -736,16 +736,13 @@ mod tests {
         assert_eq!(write_url_preview_str("https://example.com\n"), "https://example.com");
 
         // Too long: the end is dropped (on a char boundary), so the domain survives
-        let long_url_str = format!(
-            "https://example.com/{}é",
-            "a".repeat(cfg::CLIPBOARD_PREVIEW_MAX_CHARS * 2)
-        );
+        let long_url_str = format!("https://example.com/{}é", "a".repeat(cbconf::PREVIEW_MAX_CHARS * 2));
         let preview_str = write_url_preview_str(&long_url_str);
-        assert_eq!(preview_str.chars().count(), cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+        assert_eq!(preview_str.chars().count(), cbconf::PREVIEW_MAX_CHARS);
         assert!(preview_str.starts_with("https://example.com/a"));
 
         // Note: Exactly at the cap isn't cut
-        let exact_url_str = format!("https://{}", "é".repeat(cfg::CLIPBOARD_PREVIEW_MAX_CHARS - 8));
+        let exact_url_str = format!("https://{}", "é".repeat(cbconf::PREVIEW_MAX_CHARS - 8));
         assert_eq!(write_url_preview_str(&exact_url_str), exact_url_str);
     }
 
@@ -754,13 +751,13 @@ mod tests {
         assert_eq!(write_path_preview_str("/some/path/file.txt"), "/some/path/file.txt");
 
         // Too long: the start is dropped (on a char boundary), so the file name survives
-        let long_path_str = format!("/{}/é/file.txt", "a".repeat(cfg::CLIPBOARD_PREVIEW_MAX_CHARS * 2));
+        let long_path_str = format!("/{}/é/file.txt", "a".repeat(cbconf::PREVIEW_MAX_CHARS * 2));
         let preview_str = write_path_preview_str(&long_path_str);
-        assert_eq!(preview_str.chars().count(), cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+        assert_eq!(preview_str.chars().count(), cbconf::PREVIEW_MAX_CHARS);
         assert!(preview_str.ends_with("/é/file.txt"));
 
         // Note: Exactly at the cap isn't cut
-        let exact_path_str = format!("/{}", "é".repeat(cfg::CLIPBOARD_PREVIEW_MAX_CHARS - 1));
+        let exact_path_str = format!("/{}", "é".repeat(cbconf::PREVIEW_MAX_CHARS - 1));
         assert_eq!(write_path_preview_str(&exact_path_str), exact_path_str);
     }
 
@@ -774,12 +771,9 @@ mod tests {
         assert_eq!(write_multi_path_preview_str("/a/dir/\n/b/\r\n/\n"), "dir, b, /");
 
         // Too long: the end is dropped (on a char boundary), so the first names survive
-        let long_paths_str = format!(
-            "/a/first\n/a/{}é\n/a/last",
-            "é".repeat(cfg::CLIPBOARD_PREVIEW_MAX_CHARS)
-        );
+        let long_paths_str = format!("/a/first\n/a/{}é\n/a/last", "é".repeat(cbconf::PREVIEW_MAX_CHARS));
         let preview_str = write_multi_path_preview_str(&long_paths_str);
-        assert_eq!(preview_str.chars().count(), cfg::CLIPBOARD_PREVIEW_MAX_CHARS);
+        assert_eq!(preview_str.chars().count(), cbconf::PREVIEW_MAX_CHARS);
         assert!(preview_str.starts_with("first, éé"));
     }
 
@@ -878,7 +872,7 @@ mod tests {
     }
 
     fn make_test_regions() -> ContentRegions {
-        Layout::new().get_content_regions(cfg::CLIPBOARD_HEADER_HEIGHT_NROWS)
+        Layout::new().get_content_regions(cbconf::HEADER_HEIGHT_NROWS)
     }
 
     /// A mode with no favorites, which (having no path to save to) never touches the file system

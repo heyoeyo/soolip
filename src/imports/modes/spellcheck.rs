@@ -3,7 +3,8 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use crate::imports;
-use imports::config as cfg;
+use imports::config as conf;
+use imports::config::shared as sconf;
 use imports::layout::{ContentRegions, Layout};
 use imports::list_selection::ListSelection;
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
@@ -75,7 +76,7 @@ impl Mode for SpellcheckMode {
             .enumerate()
         {
             let row_rect = self.content_region.get_list_row_rect(row_idx);
-            let text_rect = row_rect.inset_xy(cfg::LIST_ROW_PADDING_X, 0);
+            let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
             renderer.draw_list_row_background(row_rect, is_selected);
             renderer
                 .list_text
@@ -85,12 +86,12 @@ impl Mode for SpellcheckMode {
         // Draw note text if needed
         let (is_note_ok, note_str) = results.get_note();
         if is_note_ok {
-            let footer_text_rect = renderer.layout.footer.inset_xy(cfg::FOOTER_PADDING_X, 0);
+            let footer_text_rect = renderer.layout.footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
             renderer.footer_text.draw_text(
                 &mut renderer.display_buffer,
                 note_str,
                 footer_text_rect,
-                Some(cfg::DIM_TXT_COLOR_BGR),
+                Some(sconf::DIM_TXT_COLOR_BGR),
             );
         }
     }
@@ -132,7 +133,7 @@ fn parse_hunspell_output(output: &str) -> Option<SpellcheckResponse> {
 /// Asks a fresh `hunspell` process about `word`. Blocks until it answers.
 fn check_word(word: &str) -> SpellcheckResponse {
     let spawned = Command::new("hunspell")
-        .args(["-a", "-d", cfg::SPELLCHECK_LOCALE])
+        .args(["-a", "-d", conf::spellcheck::LOCALE])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -155,7 +156,7 @@ fn check_word(word: &str) -> SpellcheckResponse {
     parse_hunspell_output(&String::from_utf8_lossy(&output.stdout)).unwrap_or_else(|| {
         SpellcheckResponse::Unavailable(format!(
             "No answer from hunspell (is the {} dictionary installed?)",
-            cfg::SPELLCHECK_LOCALE
+            conf::spellcheck::LOCALE
         ))
     })
 }
@@ -173,7 +174,7 @@ impl SpellcheckResults {
     fn for_word(word: &str) -> Self {
         let start = Instant::now();
         let check = check_word(word);
-        if cfg::SHOW_LOAD_TIME {
+        if conf::debug::SHOW_LOAD_TIME {
             println!("Spell-checked '{word}' in {} us", start.elapsed().as_micros());
         }
         Self::from_check(word, check)

@@ -8,7 +8,7 @@ use wl_seat::WlSeat;
 // Custom library imports
 mod imports;
 use imports::clipboard_daemon::run_clipboard_daemon;
-use imports::config as cfg;
+use imports::config as conf;
 use imports::instance_lock::{acquire_daemon_lock, acquire_window_lock, insert_quit_source};
 use imports::keyboard::{KeyAction, KeyData};
 use imports::launcher_state::LauncherState;
@@ -28,7 +28,7 @@ impl RunMode {
         let mut arg_iter = std::env::args().skip(1);
         let run_mode = match arg_iter.next().as_deref() {
             None => RunMode::Window(UiKind::Launcher),
-            Some(cfg::CLIPBOARD_UI_ARG) => RunMode::Window(UiKind::Clipboard),
+            Some(conf::clipboard::UI_ARG) => RunMode::Window(UiKind::Clipboard),
             Some("--clipboard-daemon") => RunMode::ClipboardDaemon,
             Some(unknown_arg) => return Err(format!("Unknown argument '{unknown_arg}'")),
         };

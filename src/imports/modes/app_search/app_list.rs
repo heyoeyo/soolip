@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::imports;
-use imports::config as cfg;
+use imports::config as conf;
 use imports::list_selection::ListSelection;
 use imports::xdg_pathing as xdg;
 
@@ -180,8 +180,8 @@ fn parse_comment(value: &str) -> Option<String> {
         return None;
     }
     // Note: the capacity is in bytes, so it's only exact for ASCII, but it never over-allocates past the cap
-    let mut comment = String::with_capacity(value.len().min(cfg::MAX_COMMENT_CHARS));
-    comment.extend(value.chars().take(cfg::MAX_COMMENT_CHARS));
+    let mut comment = String::with_capacity(value.len().min(conf::app_search::MAX_COMMENT_CHARS));
+    comment.extend(value.chars().take(conf::app_search::MAX_COMMENT_CHARS));
     Some(comment)
 }
 
@@ -238,7 +238,7 @@ fn load_from_app_directories(has_terminal: bool) -> Vec<ParsedEntry> {
     }
 
     apps.sort_by(|a, b| a.entry.name_lower.cmp(&b.entry.name_lower));
-    if cfg::SHOW_LOAD_TIME {
+    if conf::debug::SHOW_LOAD_TIME {
         println!("Parsed app entries in {} us", t1.elapsed().as_micros());
     }
     apps

@@ -3,7 +3,7 @@ mod launch;
 
 use crate::imports;
 use app_list::{AppList, print_desktop_entry_info};
-use imports::config as cfg;
+use imports::config::{app_search as appconf, shared as sconf};
 use imports::icons::IconData;
 use imports::layout::ContentRegions;
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
@@ -20,7 +20,7 @@ pub struct AppSearchMode {
 
 impl AppSearchMode {
     pub fn new(renderer: &mut Renderer) -> Self {
-        let (apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL_EXEC.is_some());
+        let (apps_list, icon_names) = AppList::read_system_entries(appconf::TERMINAL_EXEC.is_some());
         let icon_atlas_start_idx = renderer.icons.append_app_names(icon_names);
 
         Self {
@@ -93,31 +93,31 @@ impl Mode for AppSearchMode {
         for (row_idx, (app_index, app, is_selected)) in visible_entries.enumerate() {
             // Get inset region for drawing icon & text (+ divider line)
             let list_row_rect = self.content_region.get_list_row_rect(row_idx);
-            let entry_draw_rect = list_row_rect.inset_xy(cfg::LIST_ROW_PADDING_X, 0);
+            let entry_draw_rect = list_row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
             renderer.draw_list_row_background(list_row_rect, is_selected);
 
             // Draw app icon on far left
-            let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - cfg::ICON_SIZE) / 2;
+            let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
             renderer.display_buffer.draw_icon(
                 renderer.icons.get_pixels(self.icon_atlas_start_idx + app_index),
-                cfg::ICON_SIZE,
+                sconf::ICON_SIZE,
                 (entry_draw_rect.x, icon_y_cen),
             );
 
             // Draw app name (to the right of the icon)
-            let name_rect = entry_draw_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
+            let name_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
             renderer
                 .list_text
                 .draw_text(&mut renderer.display_buffer, &app.name, name_rect, None);
 
             // Draw app type indicator (e.g. flatpak/terminal) if needed on far right
-            if cfg::INDICATE_APP_TYPES {
+            if appconf::INDICATE_APP_TYPES {
                 if let Some(app_type) = &app.type_indicator {
                     renderer.list_text.draw_text_right(
                         &mut renderer.display_buffer,
                         app_type,
                         name_rect,
-                        Some(cfg::DIM_TXT_COLOR_BGR),
+                        Some(sconf::DIM_TXT_COLOR_BGR),
                     );
                 }
             }
@@ -126,7 +126,7 @@ impl Mode for AppSearchMode {
         // Draw comment text into footer
         if let Some((_, _, details)) = self.apps_list.get_selection() {
             if let Some(comment) = &details.comment {
-                let footer_text_rect = renderer.layout.footer.inset_xy(cfg::FOOTER_PADDING_X, 0);
+                let footer_text_rect = renderer.layout.footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
                 // Shorten the comment to fit the footer (only the selected one, so it's cheap)
                 let comment_trunc = renderer
                     .footer_text
@@ -135,7 +135,7 @@ impl Mode for AppSearchMode {
                     &mut renderer.display_buffer,
                     &comment_trunc,
                     footer_text_rect,
-                    Some(cfg::DIM_TXT_COLOR_BGR),
+                    Some(sconf::DIM_TXT_COLOR_BGR),
                 );
             }
         }

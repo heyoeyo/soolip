@@ -1,8 +1,8 @@
 use crate::imports;
-use imports::config as cfg;
+use imports::config::shared as sconf;
 
 // For clarity
-const LIST_ROW_PITCH: i32 = cfg::LIST_ROW_HEIGHT + cfg::LIST_DIVIDER_THICKNESS;
+const LIST_ROW_PITCH: i32 = sconf::LIST_ROW_HEIGHT + sconf::LIST_DIVIDER_THICKNESS;
 
 /// An axis-aligned rectangle in buffer pixels; `(x, y)` is the top-left corner.
 #[derive(Clone, Copy, Debug)]
@@ -69,7 +69,7 @@ impl ContentRegions {
     pub fn get_list_row_rect(&self, row_index: usize) -> Rect {
         Rect {
             y: self.list_rect.y + (row_index as i32) * LIST_ROW_PITCH,
-            h: cfg::LIST_ROW_HEIGHT,
+            h: sconf::LIST_ROW_HEIGHT,
             ..self.list_rect
         }
     }
@@ -93,26 +93,26 @@ impl Layout {
         // Get shared sizing values
         let border_thick = get_total_border_thickness();
         let shared_x = border_thick;
-        let shared_w = cfg::DISPLAY_WIDTH - 2 * border_thick;
+        let shared_w = sconf::DISPLAY_WIDTH - 2 * border_thick;
 
         // Compute total content area (includes 'ghost' divider at the top, for symmetry)
-        let num_rows = cfg::NUM_ROWS as i32;
-        let total_row_h = num_rows * cfg::LIST_ROW_HEIGHT;
-        let total_inset_h = 2 * cfg::LIST_INSET_Y;
-        let total_div_h = (num_rows + 1) * cfg::LIST_DIVIDER_THICKNESS;
+        let num_rows = sconf::NUM_ROWS as i32;
+        let total_row_h = num_rows * sconf::LIST_ROW_HEIGHT;
+        let total_inset_h = 2 * sconf::LIST_INSET_Y;
+        let total_div_h = (num_rows + 1) * sconf::LIST_DIVIDER_THICKNESS;
         let content_h = total_row_h + total_inset_h + total_div_h;
 
         // Set up sizing of each major render region
-        let input = Rect::new((shared_x, border_thick), (shared_w, cfg::INPUT_HEIGHT));
-        let top_divider =
-            Rect::new((shared_x, input.bottom()), (shared_w, cfg::DIVIDER_HEIGHT)).inset_xy(cfg::DIVIDER_INSET_X, 0);
+        let input = Rect::new((shared_x, border_thick), (shared_w, sconf::INPUT_HEIGHT));
+        let top_divider = Rect::new((shared_x, input.bottom()), (shared_w, sconf::DIVIDER_HEIGHT))
+            .inset_xy(sconf::DIVIDER_INSET_X, 0);
         let content = Rect::new((shared_x, top_divider.bottom()), (shared_w, content_h));
-        let bot_divider =
-            Rect::new((shared_x, content.bottom()), (shared_w, cfg::DIVIDER_HEIGHT)).inset_xy(cfg::DIVIDER_INSET_X, 0);
-        let footer = Rect::new((shared_x, bot_divider.bottom()), (shared_w, cfg::FOOTER_HEIGHT));
+        let bot_divider = Rect::new((shared_x, content.bottom()), (shared_w, sconf::DIVIDER_HEIGHT))
+            .inset_xy(sconf::DIVIDER_INSET_X, 0);
+        let footer = Rect::new((shared_x, bot_divider.bottom()), (shared_w, sconf::FOOTER_HEIGHT));
 
         Self {
-            size: (cfg::DISPLAY_WIDTH, footer.bottom() + border_thick),
+            size: (sconf::DISPLAY_WIDTH, footer.bottom() + border_thick),
             input,
             top_divider,
             content,
@@ -128,10 +128,10 @@ impl Layout {
     pub fn get_content_regions(&self, header_num_rows: i32) -> ContentRegions {
         let (header_rect, below_header) = self.content.split_vertical(header_num_rows * LIST_ROW_PITCH);
         let list_rect = below_header.inset_tblr(
-            cfg::LIST_INSET_Y + cfg::LIST_DIVIDER_THICKNESS, // Add extra ghost divider at top for symmetry
-            cfg::LIST_INSET_Y,
-            cfg::LIST_INSET_X,
-            cfg::LIST_INSET_X,
+            sconf::LIST_INSET_Y + sconf::LIST_DIVIDER_THICKNESS, // Add extra ghost divider at top for symmetry
+            sconf::LIST_INSET_Y,
+            sconf::LIST_INSET_X,
+            sconf::LIST_INSET_X,
         );
         let num_list_rows = ((list_rect.h as f32) / (LIST_ROW_PITCH as f32)).round().max(0.0) as usize;
         ContentRegions { header_rect, list_rect, num_list_rows }
@@ -140,8 +140,8 @@ impl Layout {
 
 /// Helper used to compute border width while accounting for double-bordering logic
 pub fn get_total_border_thickness() -> i32 {
-    if cfg::BORDER_FOCUS_WIDTH > 0 {
-        return (cfg::BORDER_FOCUS_WIDTH + 2 * cfg::BORDER_BG_THICKNESS) as i32;
+    if sconf::BORDER_FOCUS_WIDTH > 0 {
+        return (sconf::BORDER_FOCUS_WIDTH + 2 * sconf::BORDER_BG_THICKNESS) as i32;
     }
-    cfg::BORDER_BG_THICKNESS as i32
+    sconf::BORDER_BG_THICKNESS as i32
 }

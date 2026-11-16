@@ -19,7 +19,7 @@ use wl_compositor::WlCompositor;
 use wl_shm::WlShm;
 use wl_surface::WlSurface;
 
-use crate::imports::config as cfg;
+use crate::imports::config::shared as sconf;
 use crate::imports::launcher_state::LauncherState;
 
 /// The protocol objects that give the surface its role. Held so they live as long as the app.
@@ -49,7 +49,7 @@ pub struct WaylandWindow {
 }
 
 impl WaylandWindow {
-    /// Creates the surface, gives it its role (`cfg::WINDOWED` picks which) and
+    /// Creates the surface, gives it its role (`sconf::WINDOWED` picks which) and
     /// allocates its buffer. Also returns the buffer's pixel memory to draw into.
     pub fn new(global_list: &GlobalList, size: (i32, i32), qh: &QueueHandle<LauncherState>) -> (Self, MmapMut) {
         let compositor: WlCompositor = global_list
@@ -106,7 +106,7 @@ impl WaylandWindow {
 }
 
 /// Gives `surface` its role: a layer-shell overlay, or a regular xdg window
-/// (chosen by `cfg::WINDOWED`). Only the needed global is bound, since binding
+/// (chosen by `sconf::WINDOWED`). Only the needed global is bound, since binding
 /// a missing one is an error (e.g. GNOME has no layer-shell).
 fn create_shell_role(
     global_list: &GlobalList,
@@ -115,7 +115,7 @@ fn create_shell_role(
     qh: &QueueHandle<LauncherState>,
 ) -> ShellRole {
     let (width, height) = size;
-    if cfg::WINDOWED {
+    if sconf::WINDOWED {
         let wm_base: XdgWmBase = global_list
             .bind(qh, 1..=XdgWmBase::interface().version, ())
             .expect("Error getting xdg_wm_base");

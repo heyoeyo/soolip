@@ -4,7 +4,7 @@ mod preview;
 
 use crate::imports;
 use history::CalcHistory;
-use imports::config as cfg;
+use imports::config::{calculator as calcconf, shared as sconf};
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
@@ -21,8 +21,8 @@ struct CalcLayout {
 
 impl CalcLayout {
     pub fn new(layout: &Layout) -> Self {
-        let content_region = layout.get_content_regions(cfg::CALC_HEADER_HEIGHT_NROWS);
-        let (in_x, in_y) = (cfg::LIST_INSET_X, cfg::LIST_INSET_Y);
+        let content_region = layout.get_content_regions(calcconf::HEADER_HEIGHT_NROWS);
+        let (in_x, in_y) = (sconf::LIST_INSET_X, sconf::LIST_INSET_Y);
         let preview_rect = content_region.header_rect.inset_tblr(in_y, 0, in_x, in_x);
         Self { content_region, preview_rect }
     }
@@ -54,11 +54,11 @@ impl CalculatorMode {
         // Fill in background
         renderer
             .display_buffer
-            .fill_rect(self.layout.preview_rect, cfg::CALC_PREVIEW_BG_COLOR_BGRA);
+            .fill_rect(self.layout.preview_rect, calcconf::PREVIEW_BG_COLOR_BGRA);
 
         // Draw text
-        let text_rect = self.layout.preview_rect.inset_xy(cfg::LIST_ROW_PADDING_X, 0);
-        let text_color = self.preview_state.is_invalid().then_some(cfg::DIM_TXT_COLOR_BGR);
+        let text_rect = self.layout.preview_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
+        let text_color = self.preview_state.is_invalid().then_some(sconf::DIM_TXT_COLOR_BGR);
         renderer.list_text.draw_text_center(
             &mut renderer.display_buffer,
             self.preview_state.get_preview_text(),
@@ -77,11 +77,11 @@ impl CalculatorMode {
             // Draw the row's divider line and selection highlight
             let row_rect = self.layout.content_region.get_list_row_rect(row_idx);
             renderer.draw_list_row_background(row_rect, is_selected);
-            let content_rect = row_rect.inset_xy(cfg::LIST_ROW_PADDING_X, 0);
+            let content_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
 
             // Split the row into expression (left half), equals sign (center) and result (right half)
             // Note: any odd leftover pixel goes to the center spacer
-            let side_w = (content_rect.w - cfg::CALC_EQUALS_SPACER) / 2;
+            let side_w = (content_rect.w - calcconf::EQUALS_SPACER) / 2;
             let expr_rect = Rect { w: side_w, ..content_rect };
             let equals_rect = Rect {
                 x: content_rect.x + side_w,
@@ -95,7 +95,7 @@ impl CalculatorMode {
                 &mut renderer.display_buffer,
                 "=",
                 equals_rect,
-                Some(cfg::DIM_TXT_COLOR_BGR),
+                Some(sconf::DIM_TXT_COLOR_BGR),
             );
 
             // Draw expression on the left (truncate if too long)
