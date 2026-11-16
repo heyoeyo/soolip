@@ -92,8 +92,7 @@ pub const LIST_DIVIDER_THICKNESS: i32 = 1;
 pub const LIST_DIVIDER_INSET_X: i32 = 10;
 pub const CALC_PREVIEW_BG_COLOR_BGRA: [u8; 4] = [0x50, 0x50, 0x50, 0xFF];
 pub const CALC_HEADER_HEIGHT_NROWS: i32 = 2;
-pub const CALC_EQUALS_X_NORM: f32 = 3.0 / 5.0; // Where a history row's '=' is centered
-pub const CALC_EQUALS_W: i32 = 24; // Width reserved around the '=' (also the gap kept after a long expression)
+pub const CALC_EQUALS_SPACER: i32 = 24;
 
 // Clipboard tab settings
 pub const CLIPBOARD_HEADER_HEIGHT_NROWS: i32 = 1;

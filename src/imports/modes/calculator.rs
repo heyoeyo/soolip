@@ -17,7 +17,6 @@ use preview::CalcPreviewState;
 struct CalcLayout {
     pub content_region: ContentRegions,
     pub preview_rect: Rect, // The pinned result preview, inset within the header
-    pub equals_x: i32,      // Screen x the history rows' '=' is centered on
 }
 
 impl CalcLayout {
@@ -25,12 +24,7 @@ impl CalcLayout {
         let content_region = layout.get_content_regions(cfg::CALC_HEADER_HEIGHT_NROWS);
         let (in_x, in_y) = (cfg::LIST_INSET_X, cfg::LIST_INSET_Y);
         let preview_rect = content_region.header_rect.inset_tblr(in_y, 0, in_x, in_x);
-        Self {
-            content_region,
-            preview_rect,
-            equals_x: content_region.list_rect.x
-                + (content_region.list_rect.w as f32 * cfg::CALC_EQUALS_X_NORM).round() as i32,
-        }
+        Self { content_region, preview_rect }
     }
 }
 
@@ -85,12 +79,18 @@ impl CalculatorMode {
             renderer.draw_list_row_background(row_rect, is_selected);
             let content_rect = row_rect.inset_xy(cfg::LIST_ROW_PADDING_X, 0);
 
-            // Draw equals sign to indicate separation between expression & results
+            // Split the row into expression (left half), equals sign (center) and result (right half)
+            // Note: any odd leftover pixel goes to the center spacer
+            let side_w = (content_rect.w - cfg::CALC_EQUALS_SPACER) / 2;
+            let expr_rect = Rect { w: side_w, ..content_rect };
             let equals_rect = Rect {
-                x: self.layout.equals_x - cfg::CALC_EQUALS_W / 2,
-                w: cfg::CALC_EQUALS_W,
+                x: content_rect.x + side_w,
+                w: content_rect.w - 2 * side_w,
                 ..content_rect
             };
+            let result_rect = Rect { x: content_rect.right() - side_w, w: side_w, ..content_rect };
+
+            // Draw equals sign to indicate separation between expression & results
             renderer.list_text.draw_text_center(
                 &mut renderer.display_buffer,
                 "=",
@@ -98,19 +98,19 @@ impl CalculatorMode {
                 Some(cfg::DIM_TXT_COLOR_BGR),
             );
 
-            // Draw expression on far left (truncate if too long)
-            let expr_w = equals_rect.x - content_rect.x;
-            let expr_trunc = renderer.list_text.truncate_to_width_from_right(expr_str, expr_w);
+            // Draw expression on the left (truncate if too long)
+            let expr_trunc = renderer.list_text.truncate_to_width_from_right(expr_str, expr_rect.w);
             renderer
                 .list_text
-                .draw_text(&mut renderer.display_buffer, &expr_trunc, content_rect, None);
+                .draw_text(&mut renderer.display_buffer, &expr_trunc, expr_rect, None);
 
-            // Draw calculation result on far right
-            let result_w = content_rect.w - (equals_rect.x + equals_rect.w);
-            let result_trunc = renderer.list_text.truncate_to_width_from_right(result_str, result_w);
+            // Draw calculation result on the right
+            let result_trunc = renderer
+                .list_text
+                .truncate_to_width_from_right(result_str, result_rect.w);
             renderer
                 .list_text
-                .draw_text_right(&mut renderer.display_buffer, &result_trunc, content_rect, None);
+                .draw_text_right(&mut renderer.display_buffer, &result_trunc, result_rect, None);
         }
     }
 }
