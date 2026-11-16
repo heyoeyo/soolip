@@ -5,7 +5,7 @@ use std::time::Instant;
 use crate::imports;
 use imports::config as cfg;
 use imports::icons::{IconData, ReservedIcon};
-use imports::layout::{Layout, Rect, get_total_border_width};
+use imports::layout::{Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::PixelBuffer;
 use imports::text_rendering::TextBoxDrawer;
 use imports::user_input::UserTextInput;
@@ -128,17 +128,18 @@ impl Renderer {
         }
 
         // Draw outer-mose (double) border
-        let border_width = get_total_border_width();
+        let border_thickness = get_total_border_thickness();
         let border_color = if is_focused {
             cfg::BORDER_FG_FOCUSED_COLOR_BGRA
         } else {
             cfg::BORDER_FG_UNFOCUSED_COLOR_BGRA
         };
-        self.display_buffer.draw_border(border_width, cfg::BORDER_BG_COLOR_BGRA);
+        self.display_buffer
+            .draw_border(border_thickness, cfg::BORDER_BG_COLOR_BGRA);
         if cfg::BORDER_FOCUS_WIDTH > 0 {
             let focus_width = cfg::BORDER_FOCUS_WIDTH as i32;
             let (disp_w, disp_h) = self.display_buffer.get_wh();
-            let fg_inset = ((border_width - focus_width) / 2).max(0);
+            let fg_inset = ((border_thickness - focus_width) / 2).max(0);
             let border_inset_rect = Rect {
                 x: fg_inset,
                 y: fg_inset,
@@ -158,30 +159,22 @@ impl Renderer {
     /// Draws the background of a single list entry
     /// This is either a selection highlight (for the selected row) or a divider line
     pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
-        let line_rect = Rect::new(
-            (
-                row_rect.x + cfg::LIST_DIVIDER_INSET_X,
-                row_rect.bottom() - cfg::LIST_DIVIDER_THICKNESS,
-            ),
-            (row_rect.w - 2 * cfg::LIST_DIVIDER_INSET_X, cfg::LIST_DIVIDER_THICKNESS),
-        );
-        self.display_buffer.fill_rect(line_rect, cfg::LIST_DIVIDER_COLOR_BGRA);
+        let div_thickness = cfg::LIST_DIVIDER_THICKNESS;
         if is_selected {
-            let highlight_rect = row_rect.inset_xy(cfg::LIST_HIGHLIGHT_INSET_X, cfg::LIST_HIGHLIGHT_INSET_Y);
-            let line_above_h = cfg::LIST_DIVIDER_THICKNESS;
             self.draw_selected_region(Rect {
-                y: highlight_rect.y - line_above_h,
-                h: highlight_rect.h + line_above_h,
-                ..highlight_rect
+                y: row_rect.y - div_thickness,
+                h: row_rect.h + 2 * div_thickness,
+                ..row_rect
             });
         } else {
-            // Draw entry divider line
-            let in_x = cfg::LIST_DIVIDER_INSET_X;
-            let thickness = cfg::LIST_DIVIDER_THICKNESS;
-            let div_xy = (row_rect.x + in_x, row_rect.bottom() - thickness);
-            let div_wh = (row_rect.w - 2 * in_x, thickness);
-            let line_rect = Rect::new(div_xy, div_wh);
-            self.display_buffer.fill_rect(line_rect, cfg::LIST_DIVIDER_COLOR_BGRA);
+            // Only draw a divider if there's space (e.g. we're not on the last entry)
+            let draw_region_bot_y = self.layout.content.bottom() - cfg::LIST_INSET_Y - div_thickness;
+            if row_rect.bottom() < draw_region_bot_y {
+                let div_rect = Rect::new((row_rect.x, row_rect.bottom()), (row_rect.w, div_thickness))
+                    .inset_xy(cfg::LIST_DIVIDER_INSET_X, 0);
+                self.display_buffer
+                    .fill_rect_hatched(div_rect, 5, 3, cfg::LIST_DIVIDER_COLOR_BGRA);
+            }
         }
     }
 

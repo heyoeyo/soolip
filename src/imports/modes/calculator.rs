@@ -22,7 +22,7 @@ struct CalcLayout {
 
 impl CalcLayout {
     pub fn new(layout: &Layout) -> Self {
-        let content_region = layout.get_content_regions(cfg::CALC_HEADER_HEIGHT);
+        let content_region = layout.get_content_regions(cfg::CALC_HEADER_HEIGHT_NROWS);
         let (in_x, in_y) = (cfg::LIST_INSET_X, cfg::LIST_INSET_Y);
         let preview_rect = content_region.header_rect.inset_tblr(in_y, 0, in_x, in_x);
         Self {

@@ -1,6 +1,9 @@
 use crate::imports;
 use imports::config as cfg;
 
+// For clarity
+const LIST_ROW_PITCH: i32 = cfg::LIST_ROW_HEIGHT + cfg::LIST_DIVIDER_THICKNESS;
+
 /// An axis-aligned rectangle in buffer pixels; `(x, y)` is the top-left corner.
 #[derive(Clone, Copy, Debug)]
 pub struct Rect {
@@ -65,7 +68,7 @@ impl ContentRegions {
     /// The rectangle at given row index (0 is the first visible row).
     pub fn get_list_row_rect(&self, row_index: usize) -> Rect {
         Rect {
-            y: self.list_rect.y + row_index as i32 * cfg::LIST_ROW_HEIGHT,
+            y: self.list_rect.y + (row_index as i32) * LIST_ROW_PITCH,
             h: cfg::LIST_ROW_HEIGHT,
             ..self.list_rect
         }
@@ -87,18 +90,29 @@ pub struct Layout {
 
 impl Layout {
     pub fn new() -> Self {
-        let border_width = get_total_border_width();
-        let x = border_width;
-        let w = cfg::DISPLAY_WIDTH - 2 * border_width;
-        let list_row_h = cfg::NUM_ROWS as i32 * cfg::LIST_ROW_HEIGHT + 2 * cfg::LIST_INSET_Y;
-        let input = Rect::new((x, border_width), (w, cfg::INPUT_HEIGHT));
-        let top_divider = Rect::new((x, input.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset_xy(cfg::DIVIDER_INSET_X, 0);
-        let content = Rect::new((x, top_divider.bottom()), (w, list_row_h));
-        let bot_divider = Rect::new((x, content.bottom()), (w, cfg::DIVIDER_HEIGHT)).inset_xy(cfg::DIVIDER_INSET_X, 0);
-        let footer = Rect::new((x, bot_divider.bottom()), (w, cfg::FOOTER_HEIGHT));
+        // Get shared sizing values
+        let border_thick = get_total_border_thickness();
+        let shared_x = border_thick;
+        let shared_w = cfg::DISPLAY_WIDTH - 2 * border_thick;
+
+        // Compute total content area (includes 'ghost' divider at the top, for symmetry)
+        let num_rows = cfg::NUM_ROWS as i32;
+        let total_row_h = num_rows * cfg::LIST_ROW_HEIGHT;
+        let total_inset_h = 2 * cfg::LIST_INSET_Y;
+        let total_div_h = (num_rows + 1) * cfg::LIST_DIVIDER_THICKNESS;
+        let content_h = total_row_h + total_inset_h + total_div_h;
+
+        // Set up sizing of each major render region
+        let input = Rect::new((shared_x, border_thick), (shared_w, cfg::INPUT_HEIGHT));
+        let top_divider =
+            Rect::new((shared_x, input.bottom()), (shared_w, cfg::DIVIDER_HEIGHT)).inset_xy(cfg::DIVIDER_INSET_X, 0);
+        let content = Rect::new((shared_x, top_divider.bottom()), (shared_w, content_h));
+        let bot_divider =
+            Rect::new((shared_x, content.bottom()), (shared_w, cfg::DIVIDER_HEIGHT)).inset_xy(cfg::DIVIDER_INSET_X, 0);
+        let footer = Rect::new((shared_x, bot_divider.bottom()), (shared_w, cfg::FOOTER_HEIGHT));
 
         Self {
-            size: (cfg::DISPLAY_WIDTH, footer.bottom() + border_width),
+            size: (cfg::DISPLAY_WIDTH, footer.bottom() + border_thick),
             input,
             top_divider,
             content,
@@ -111,16 +125,21 @@ impl Layout {
     /// Note: The window size is fixed, so the row count is the number of rows that (roughly) fit below the header.
     /// It's rounded rather than floored, so a header that's a bit over a row multiple lets the last row overflow
     /// slightly into the list's bottom inset instead of losing a whole row
-    pub fn get_content_regions(&self, header_h: i32) -> ContentRegions {
-        let (header_rect, below_header) = self.content.split_vertical(header_h);
-        let list_rect = below_header.inset_xy(cfg::LIST_INSET_X, cfg::LIST_INSET_Y);
-        let num_list_rows = ((list_rect.h + cfg::LIST_ROW_HEIGHT / 2) / cfg::LIST_ROW_HEIGHT).max(0) as usize;
+    pub fn get_content_regions(&self, header_num_rows: i32) -> ContentRegions {
+        let (header_rect, below_header) = self.content.split_vertical(header_num_rows * LIST_ROW_PITCH);
+        let list_rect = below_header.inset_tblr(
+            cfg::LIST_INSET_Y + cfg::LIST_DIVIDER_THICKNESS, // Add extra ghost divider at top for symmetry
+            cfg::LIST_INSET_Y,
+            cfg::LIST_INSET_X,
+            cfg::LIST_INSET_X,
+        );
+        let num_list_rows = ((list_rect.h as f32) / (LIST_ROW_PITCH as f32)).round().max(0.0) as usize;
         ContentRegions { header_rect, list_rect, num_list_rows }
     }
 }
 
 /// Helper used to compute border width while accounting for double-bordering logic
-pub fn get_total_border_width() -> i32 {
+pub fn get_total_border_thickness() -> i32 {
     if cfg::BORDER_FOCUS_WIDTH > 0 {
         return (cfg::BORDER_FOCUS_WIDTH + 2 * cfg::BORDER_BG_THICKNESS) as i32;
     }

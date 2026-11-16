@@ -85,20 +85,18 @@ pub const INPUT_BADGE_OFF_BG_COLOR_BGRA: [u8; 4] = [0x4A, 0x2A, 0xA0, 0xFF];
 pub const LIST_ROW_HEIGHT: i32 = 48;
 pub const LIST_INSET_X: i32 = 8;
 pub const LIST_INSET_Y: i32 = 8;
-pub const LIST_HIGHLIGHT_INSET_X: i32 = 0;
-pub const LIST_HIGHLIGHT_INSET_Y: i32 = 0;
 pub const LIST_ROW_PADDING_X: i32 = 12; // Space left and right of a row's icon and name
 pub const LIST_SELECTED_BG_COLOR_BGRA: [u8; 4] = [0x50, 0x55, 0x60, 0xFF];
-pub const LIST_DIVIDER_COLOR_BGRA: [u8; 4] = [0x58, 0x58, 0x58, 0xFF];
+pub const LIST_DIVIDER_COLOR_BGRA: [u8; 4] = [0x5A, 0x5A, 0x5A, 0xFF];
 pub const LIST_DIVIDER_THICKNESS: i32 = 1;
 pub const LIST_DIVIDER_INSET_X: i32 = 10;
 pub const CALC_PREVIEW_BG_COLOR_BGRA: [u8; 4] = [0x50, 0x50, 0x50, 0xFF];
-pub const CALC_HEADER_HEIGHT: i32 = 2 * LIST_ROW_HEIGHT; // Pinned preview's header (it's inset by LIST_INSET)
+pub const CALC_HEADER_HEIGHT_NROWS: i32 = 2;
 pub const CALC_EQUALS_X_NORM: f32 = 3.0 / 5.0; // Where a history row's '=' is centered
 pub const CALC_EQUALS_W: i32 = 24; // Width reserved around the '=' (also the gap kept after a long expression)
 
 // Clipboard tab settings
-pub const CLIPBOARD_HEADER_HEIGHT: i32 = LIST_ROW_HEIGHT;
+pub const CLIPBOARD_HEADER_HEIGHT_NROWS: i32 = 1;
 pub const CLIPBOARD_TAB_INSET_X: i32 = LIST_INSET_X;
 pub const CLIPBOARD_TAB_INSET_Y: i32 = LIST_INSET_Y / 2;
 pub const CLIPBOARD_TAB_BAR_BG_COLOR_BGRA: [u8; 4] = [0x37, 0x37, 0x37, 0xFF];

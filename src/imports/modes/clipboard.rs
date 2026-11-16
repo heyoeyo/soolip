@@ -318,7 +318,7 @@ impl ClipboardMode {
             ClipboardStore::load_from_history_file(),
             ClipboardStore::load_from_favorites_file(),
             get_favorites_path(),
-            layout.get_content_regions(cfg::CLIPBOARD_HEADER_HEIGHT),
+            layout.get_content_regions(cfg::CLIPBOARD_HEADER_HEIGHT_NROWS),
         )
     }
 
