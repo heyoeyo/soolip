@@ -23,7 +23,8 @@ pub struct AppEntry {
 #[derive(Debug, Clone)]
 pub struct AppDetails {
     pub id: String,
-    pub exec: String,            // Execution command
+    pub exec: String,            // Execution command (as written in the desktop file, minus field codes)
+    pub needs_terminal: bool,    // Whether launching should wrap `exec` in the terminal command
     pub comment: Option<String>, // One-line description
 }
 
@@ -89,10 +90,10 @@ pub fn print_desktop_entry_info(id: &str) -> Option<PathBuf> {
 
 /// Parses the `[Desktop Entry]` group of a `.desktop` file. Returns `None` for
 /// entries that shouldn't be shown (not an application, hidden, missing
-/// `Name`/`Exec`, or needing a terminal when `terminal` is `None`). Apps that
-/// need a terminal get `terminal` prepended to their `exec` and "(terminal)"
-/// appended to their name, so nothing after loading has to treat them specially.
-fn parse_desktop_entry(id: &str, contents: &str, terminal: Option<&str>) -> Option<ParsedEntry> {
+/// `Name`/`Exec`, or needing a terminal when `has_terminal` is false). Apps that
+/// need a terminal are flagged with `needs_terminal` (the terminal command itself is
+/// added at launch time) and get " terminal" appended to their searchable name.
+fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<ParsedEntry> {
     let mut in_main_group = false;
     let mut name = None;
     let mut exec = None;
@@ -139,14 +140,17 @@ fn parse_desktop_entry(id: &str, contents: &str, terminal: Option<&str>) -> Opti
 
     let name = name?;
     let mut lowered_name = name.to_lowercase();
-    let mut exec = exec?;
+    let exec = exec?;
 
     // Flag applications by launch type
     let type_indicator;
     if needs_terminal {
+        // Note: without a terminal to run it in, the app can't be launched, so it's left out
+        if !has_terminal {
+            return None;
+        }
         type_indicator = Some("T".to_string());
         lowered_name.push_str(" terminal");
-        exec = format!("{} {exec}", terminal?);
     } else if exec.contains("flatpak") {
         type_indicator = Some("F".to_string());
         lowered_name.push_str(" flatpak");
@@ -164,7 +168,7 @@ fn parse_desktop_entry(id: &str, contents: &str, terminal: Option<&str>) -> Opti
         generic_name_lower: generic_name_lower,
         type_indicator: type_indicator,
     };
-    let app_details = AppDetails { id: id.to_string(), exec, comment };
+    let app_details = AppDetails { id: id.to_string(), exec, needs_terminal, comment };
     Some(ParsedEntry { entry: app_data, details: app_details, icon_name: icon_str })
 }
 
@@ -200,8 +204,8 @@ fn strip_field_codes(exec: &str) -> String {
 
 /// Scans the XDG application directories and returns all displayable apps,
 /// sorted by name. When the same file ID appears in several directories, the
-/// earliest (highest-priority) one wins. `terminal_exec` is passed on to the parser.
-fn load_from_app_directories(terminal_exec: Option<&str>) -> Vec<ParsedEntry> {
+/// earliest (highest-priority) one wins. `has_terminal` is passed on to the parser.
+fn load_from_app_directories(has_terminal: bool) -> Vec<ParsedEntry> {
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut apps = Vec::new();
 
@@ -227,7 +231,7 @@ fn load_from_app_directories(terminal_exec: Option<&str>) -> Vec<ParsedEntry> {
                 continue;
             };
             let id = id.strip_suffix(".desktop").unwrap_or(&id);
-            if let Some(app) = parse_desktop_entry(id, &contents, terminal_exec) {
+            if let Some(app) = parse_desktop_entry(id, &contents, has_terminal) {
                 apps.push(app);
             }
         }
@@ -253,11 +257,11 @@ pub struct AppList {
 
 impl AppList {
     /// Scans the system for app entries; the initial order shows all of them.
-    /// `terminal_exec` is the command that runs terminal apps; without one they are left out.
+    /// `has_terminal` says whether a terminal command is configured; without one, terminal apps are left out.
     /// Also returns the `Icon=` values (theme names or paths) of each app, in the
     /// same order as the list's entries. The list itself doesn't keep them.
-    pub fn read_system_entries(terminal_exec: Option<&str>) -> (Self, Vec<Option<String>>) {
-        Self::from_parsed(load_from_app_directories(terminal_exec))
+    pub fn read_system_entries(has_terminal: bool) -> (Self, Vec<Option<String>>) {
+        Self::from_parsed(load_from_app_directories(has_terminal))
     }
 
     /// Splits the parsed apps into the parallel vecs, keeping their order.
@@ -372,7 +376,7 @@ mod tests {
     fn app_with_icon(name: &str, icon: Option<&str>) -> ParsedEntry {
         let icon_line = icon.map(|i| format!("Icon={i}\n")).unwrap_or_default();
         let contents = format!("[Desktop Entry]\nType=Application\nName={name}\nExec=app\n{icon_line}");
-        parse_desktop_entry(name, &contents, None).unwrap()
+        parse_desktop_entry(name, &contents, false).unwrap()
     }
 
     #[test]
@@ -389,31 +393,34 @@ mod tests {
     const TERMINAL_APP: &str = "[Desktop Entry]\nType=Application\nName=Htop\nExec=htop -d 5\nTerminal=true\n";
 
     #[test]
-    fn terminal_apps_get_the_terminal_and_lower_label() {
-        let app = parse_desktop_entry("htop", TERMINAL_APP, Some("footclient")).unwrap();
-        assert_eq!(app.details.exec, "footclient htop -d 5");
+    fn terminal_apps_are_flagged_and_get_lower_label() {
+        let app = parse_desktop_entry("htop", TERMINAL_APP, true).unwrap();
+        assert_eq!(app.details.exec, "htop -d 5");
+        assert!(app.details.needs_terminal);
         assert_eq!(app.entry.name, "Htop");
         assert_eq!(app.entry.name_lower, "htop terminal");
     }
 
     #[test]
     fn terminal_apps_are_hidden_without_a_terminal() {
-        assert!(parse_desktop_entry("htop", TERMINAL_APP, None).is_none());
+        assert!(parse_desktop_entry("htop", TERMINAL_APP, false).is_none());
     }
 
     #[test]
     fn terminal_key_before_exec_still_works() {
         let contents = "[Desktop Entry]\nType=Application\nTerminal=true\nName=Htop\nExec=htop\n";
-        let app = parse_desktop_entry("htop", contents, Some("footclient")).unwrap();
-        assert_eq!(app.details.exec, "footclient htop");
+        let app = parse_desktop_entry("htop", contents, true).unwrap();
+        assert_eq!(app.details.exec, "htop");
+        assert!(app.details.needs_terminal);
     }
 
     #[test]
     fn normal_apps_are_unchanged() {
         let contents = "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox %u\n";
-        for terminal in [Some("footclient"), None] {
-            let app = parse_desktop_entry("firefox", contents, terminal).unwrap();
+        for has_terminal in [true, false] {
+            let app = parse_desktop_entry("firefox", contents, has_terminal).unwrap();
             assert_eq!(app.details.exec, "firefox");
+            assert!(!app.details.needs_terminal);
             assert_eq!(app.entry.name, "Firefox");
         }
     }
@@ -421,7 +428,7 @@ mod tests {
     fn app_named(name: &str, generic: Option<&str>) -> ParsedEntry {
         let generic_line = generic.map(|g| format!("GenericName={g}\n")).unwrap_or_default();
         let contents = format!("[Desktop Entry]\nType=Application\nName={name}\nExec=app\n{generic_line}");
-        parse_desktop_entry(name, &contents, None).unwrap()
+        parse_desktop_entry(name, &contents, false).unwrap()
     }
 
     fn matches(list: &mut AppList, query: &str) -> Vec<String> {
@@ -449,9 +456,13 @@ mod tests {
         let with = "[Desktop Entry]\nType=Application\nName=A\nExec=a\nComment=Does things\n";
         let empty = "[Desktop Entry]\nType=Application\nName=A\nExec=a\nComment=\n";
         assert_eq!(
-            parse_desktop_entry("a", with, None).unwrap().details.comment.as_deref(),
+            parse_desktop_entry("a", with, false)
+                .unwrap()
+                .details
+                .comment
+                .as_deref(),
             Some("Does things")
         );
-        assert_eq!(parse_desktop_entry("a", empty, None).unwrap().details.comment, None);
+        assert_eq!(parse_desktop_entry("a", empty, false).unwrap().details.comment, None);
     }
 }

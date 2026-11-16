@@ -2,6 +2,9 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
+use crate::imports;
+use imports::config as cfg;
+
 use super::app_list::AppDetails;
 
 /// Splits an `Exec` string into arguments using the Desktop Entry quoting
@@ -85,6 +88,12 @@ fn systemd_prefix(app: &AppDetails) -> Vec<String> {
 /// won't see it. (Spawning is where a missing `systemd-run`/binary shows up.)
 pub fn launch(app: &AppDetails) -> io::Result<()> {
     let mut argv = systemd_prefix(app);
+    if app.needs_terminal {
+        // Note: terminal apps are only loaded when a terminal is configured, so this is normally `Some`
+        let terminal_exec = cfg::TERMINAL_EXEC
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no terminal command configured"))?;
+        argv.extend(split_exec(terminal_exec));
+    }
     argv.extend(split_exec(&app.exec));
 
     let (program, args) = argv

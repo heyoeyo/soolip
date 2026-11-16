@@ -20,7 +20,7 @@ pub struct AppSearchMode {
 
 impl AppSearchMode {
     pub fn new(renderer: &mut Renderer) -> Self {
-        let (apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL_EXEC);
+        let (apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL_EXEC.is_some());
         let icon_atlas_start_idx = renderer.icons.append_app_names(icon_names);
 
         Self {
