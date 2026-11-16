@@ -31,8 +31,9 @@ pub struct InputBadge {
 pub struct Renderer {
     pub display_buffer: PixelBuffer,
     pub input_text: TextBoxDrawer,
-    pub list_text: TextBoxDrawer,
     pub footer_text: TextBoxDrawer,
+    pub list_text: TextBoxDrawer,
+    pub list_text_small: TextBoxDrawer,
     pub layout: Layout,
     pub icons: IconData, // Every icon in the UI (mode icons, app icons). Modes add their own slots when created
     scratch_string: String, // Re-used for text built on every draw, to avoid re-allocating
@@ -43,8 +44,9 @@ impl Renderer {
         Self {
             display_buffer: PixelBuffer::new(pixels, layout.size),
             input_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::INPUT_FONT_SIZE),
-            list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE),
             footer_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::FOOTER_FONT_SIZE),
+            list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE_REGULAR),
+            list_text_small: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::LIST_FONT_SIZE_SMALL),
             layout,
             icons: IconData::new(cfg::ICON_SIZE),
             scratch_string: String::with_capacity(64),

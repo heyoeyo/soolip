@@ -39,8 +39,8 @@ pub const KIND_ICON_MULTI_PATH_NAME: &str = "view-list-ordered-symbolic";
 
 // Each section (input, list, footer) has its own text drawer, so its own font size.
 pub const INPUT_FONT_SIZE: f32 = 28.0;
-pub const LIST_FONT_SIZE: f32 = 20.0;
-pub const CLIPBOARD_LIST_FONT_SIZE: f32 = 14.0;
+pub const LIST_FONT_SIZE_REGULAR: f32 = 20.0;
+pub const LIST_FONT_SIZE_SMALL: f32 = 14.0;
 pub const FOOTER_FONT_SIZE: f32 = 12.0;
 
 // Double-border settings

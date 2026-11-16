@@ -91,7 +91,7 @@ impl CalculatorMode {
             let result_rect = Rect { x: content_rect.right() - side_w, w: side_w, ..content_rect };
 
             // Draw equals sign to indicate separation between expression & results
-            renderer.list_text.draw_text_center(
+            renderer.list_text_small.draw_text_center(
                 &mut renderer.display_buffer,
                 "=",
                 equals_rect,
@@ -99,17 +99,19 @@ impl CalculatorMode {
             );
 
             // Draw expression on the left (truncate if too long)
-            let expr_trunc = renderer.list_text.truncate_to_width_from_right(expr_str, expr_rect.w);
+            let expr_trunc = renderer
+                .list_text_small
+                .truncate_to_width_from_right(expr_str, expr_rect.w);
             renderer
-                .list_text
+                .list_text_small
                 .draw_text(&mut renderer.display_buffer, &expr_trunc, expr_rect, None);
 
             // Draw calculation result on the right
             let result_trunc = renderer
-                .list_text
+                .list_text_small
                 .truncate_to_width_from_right(result_str, result_rect.w);
             renderer
-                .list_text
+                .list_text_small
                 .draw_text_right(&mut renderer.display_buffer, &result_trunc, result_rect, None);
         }
     }

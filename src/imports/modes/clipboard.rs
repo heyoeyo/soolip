@@ -16,7 +16,6 @@ use imports::list_selection::ListSelection;
 use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::{InputBadge, Renderer};
 use imports::system_access::copy_to_clipboard;
-use imports::text_rendering::TextBoxDrawer;
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 
 const EMPTY_FAVORITES_HINT_STR: &str = "No favorites yet. Press Ctrl+S on a history entry to add one";
@@ -301,7 +300,6 @@ pub struct ClipboardMode {
     order: Vec<usize>,               // Indices into the active list's entries matching tab and query, newest first
     active_tab: ClipboardTab,        // The category filter currently applied
     selection: ListSelection,        // Rows are positions in `order` (not indices into the entries)
-    list_text: TextBoxDrawer,        // Draws entry rows (smaller than the other modes' list text)
     is_daemon_running: bool,         // Checked once at start-up, indicates if clipboard history is active
     is_query_focused: bool,          // Used to toggle text input vs tab control
     favorites_path: Option<PathBuf>, // Where favorites are saved (None if there's nowhere to save them)
@@ -338,7 +336,6 @@ impl ClipboardMode {
             is_query_focused: false,
             order: Vec::with_capacity(cfg::CLIPBOARD_MAX_ENTRIES + 1),
             selection: ListSelection::new(),
-            list_text: TextBoxDrawer::new_from_font_bytes(cfg::FONT_BYTES, cfg::CLIPBOARD_LIST_FONT_SIZE),
             footer_buf: String::with_capacity(32),
             query_lower_buf: String::with_capacity(64),
             entry_lower_buf: String::with_capacity(256),
@@ -685,10 +682,15 @@ impl Mode for ClipboardMode {
             let text_rect = entry_draw_rect.skip_left(cfg::ICON_SIZE + cfg::ICON_TEXT_GAP);
             let preview_str = &active_list.preview_strs[entry_idx];
             let fitted_str = match entry.kind {
-                EntryKind::Path => self.list_text.truncate_to_width_from_left(preview_str, text_rect.w),
-                _ => self.list_text.truncate_to_width_from_right(preview_str, text_rect.w),
+                EntryKind::Path => renderer
+                    .list_text_small
+                    .truncate_to_width_from_left(preview_str, text_rect.w),
+                _ => renderer
+                    .list_text_small
+                    .truncate_to_width_from_right(preview_str, text_rect.w),
             };
-            self.list_text
+            renderer
+                .list_text_small
                 .draw_text(&mut renderer.display_buffer, &fitted_str, text_rect, None);
         }
 
