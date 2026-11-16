@@ -18,6 +18,7 @@ pub const SHOW_LOAD_TIME: bool = true;
 // Terminal used to run `Terminal=true` apps. `None` hides those apps instead.
 pub const TERMINAL_EXEC: Option<&str> = Some("footclient");
 pub const INDICATE_APP_TYPES: bool = true;
+pub const MAX_COMMENT_CHARS: usize = 200; // Longer app comments are cut off when loaded
 
 // Dictionary hunspell uses when the query starts or ends with '?' (see `/usr/share/hunspell`).
 pub const SPELLCHECK_LOCALE: &str = "en_US";

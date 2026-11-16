@@ -20,12 +20,8 @@ pub struct AppSearchMode {
 
 impl AppSearchMode {
     pub fn new(renderer: &mut Renderer) -> Self {
-        let (mut apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL_EXEC);
+        let (apps_list, icon_names) = AppList::read_system_entries(cfg::TERMINAL_EXEC);
         let icon_atlas_start_idx = renderer.icons.append_app_names(icon_names);
-
-        // Comments are shortened to the footer's width once here, not on every draw.
-        let footer_text_w = renderer.layout.footer.inset_xy(cfg::FOOTER_PADDING_X, 0).w;
-        apps_list.map_comments(|c| renderer.footer_text.truncate_to_width_from_right(c, footer_text_w));
 
         Self {
             apps_list,
@@ -131,9 +127,13 @@ impl Mode for AppSearchMode {
         if let Some((_, _, details)) = self.apps_list.get_selection() {
             if let Some(comment) = &details.comment {
                 let footer_text_rect = renderer.layout.footer.inset_xy(cfg::FOOTER_PADDING_X, 0);
+                // Shorten the comment to fit the footer (only the selected one, so it's cheap)
+                let comment_trunc = renderer
+                    .footer_text
+                    .truncate_to_width_from_right(comment, footer_text_rect.w);
                 renderer.footer_text.draw_text(
                     &mut renderer.display_buffer,
-                    comment,
+                    &comment_trunc,
                     footer_text_rect,
                     Some(cfg::DIM_TXT_COLOR_BGR),
                 );

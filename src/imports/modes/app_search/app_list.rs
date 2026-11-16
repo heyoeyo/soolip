@@ -125,7 +125,7 @@ fn parse_desktop_entry(id: &str, contents: &str, terminal: Option<&str>) -> Opti
             "Name" => name = Some(value.trim().to_string()),
             "Exec" => exec = Some(strip_field_codes(value.trim())),
             "GenericName" => generic_name_lower = value.trim().to_lowercase(),
-            "Comment" => comment = Some(value.trim().trim_end_matches('.').to_string()).filter(|v| !v.is_empty()),
+            "Comment" => comment = parse_comment(value),
             "Icon" => icon_str = Some(value.trim().to_string()).filter(|v| !v.is_empty()),
             "NoDisplay" | "Hidden" if value.trim() == "true" => return None,
             "Terminal" => needs_terminal = value.trim() == "true",
@@ -166,6 +166,19 @@ fn parse_desktop_entry(id: &str, contents: &str, terminal: Option<&str>) -> Opti
     };
     let app_details = AppDetails { id: id.to_string(), exec, comment };
     Some(ParsedEntry { entry: app_data, details: app_details, icon_name: icon_str })
+}
+
+/// Cleans up a `Comment=` value (trimmed, no trailing '.') and caps it at `MAX_COMMENT_CHARS`.
+/// Returns `None` if nothing is left.
+fn parse_comment(value: &str) -> Option<String> {
+    let value = value.trim().trim_end_matches('.');
+    if value.is_empty() {
+        return None;
+    }
+    // Note: the capacity is in bytes, so it's only exact for ASCII, but it never over-allocates past the cap
+    let mut comment = String::with_capacity(value.len().min(cfg::MAX_COMMENT_CHARS));
+    comment.extend(value.chars().take(cfg::MAX_COMMENT_CHARS));
+    Some(comment)
 }
 
 /// Removes field codes such as `%u` / `%F` from an `Exec` line (they stand in
@@ -272,14 +285,6 @@ impl AppList {
     /// Number of ordered entries after filtering by query
     pub fn get_num_queried(&self) -> usize {
         return self.order.len();
-    }
-
-    /// Replaces every comment with `f(comment)`, e.g. to shorten them once up
-    /// front instead of on every draw.
-    pub fn map_comments(&mut self, mut f: impl FnMut(&str) -> String) {
-        for comment in self.details.iter_mut().filter_map(|d| d.comment.as_mut()) {
-            *comment = f(comment);
-        }
     }
 
     /// Recomputes which apps match `query` (case-insensitive substring) and
