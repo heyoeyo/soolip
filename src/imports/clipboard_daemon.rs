@@ -18,7 +18,7 @@ use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1:
 
 use crate::imports;
 use imports::clipboard_daemon_ipc::{DaemonRequest, insert_request_source};
-use imports::modes::clipboard::{ClipboardListener, ClipboardStore, StoreKind, get_history_path};
+use imports::display_modes::clipboard::{ClipboardListener, ClipboardStore, StoreKind, get_history_path};
 
 pub struct ClipboardDaemonState {
     listener: ClipboardListener,

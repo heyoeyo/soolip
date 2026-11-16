@@ -9,11 +9,11 @@ use wl_seat::WlSeat;
 mod imports;
 use imports::clipboard_daemon::run_clipboard_daemon;
 use imports::config as conf;
+use imports::display_modes::UiKind;
 use imports::instance_lock::{acquire_daemon_lock, acquire_window_lock, insert_quit_source};
 use imports::keyboard::{KeyAction, KeyData};
 use imports::launcher_state::LauncherState;
 use imports::layout::Layout;
-use imports::modes::UiKind;
 use imports::wayland::wl_window::WaylandWindow;
 
 /// Which part of the program this process runs, chosen by the command line argument

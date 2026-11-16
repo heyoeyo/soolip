@@ -7,7 +7,7 @@ use imports::config as conf;
 use imports::config::shared as sconf;
 use imports::layout::{ContentRegions, Layout};
 use imports::list_selection::ListSelection;
-use imports::modes::{EnterAction, Mode, SelectionChangeRequest};
+use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::renderer::Renderer;
 use imports::system_access::{copy_to_clipboard, show_notification};
 

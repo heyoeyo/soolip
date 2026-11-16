@@ -16,7 +16,7 @@ use calloop::generic::Generic;
 use calloop::{Interest, LoopHandle, Mode, PostAction};
 
 use crate::imports;
-use imports::modes::UiKind;
+use imports::display_modes::UiKind;
 
 const LAUNCHER_LOCK_NAME: &[u8] = b"com.heyoeyo.applauncher.lock";
 const CLIPBOARD_LOCK_NAME: &[u8] = b"com.heyoeyo.applauncher.clipboard.lock";

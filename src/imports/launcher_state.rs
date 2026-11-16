@@ -2,9 +2,9 @@ use memmap2::MmapMut;
 use std::time::Instant;
 
 use crate::imports;
+use imports::display_modes::{ActiveMode, DisplayModeData, EnterAction, SelectionChangeRequest, UiKind};
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
-use imports::modes::{ActiveMode, EnterAction, ModeData, SelectionChangeRequest, UiKind};
 use imports::renderer::Renderer;
 use imports::system_access::{paste_from_clipboard, spawn_self};
 use imports::user_input::UserTextInput;
@@ -14,7 +14,7 @@ pub struct LauncherState {
     window: WaylandWindow,
     pub(crate) key_data: KeyData,
     user_input: UserTextInput,
-    mode_data: ModeData,
+    mode_data: DisplayModeData,
     ui_kind: UiKind,
     renderer: Renderer,
     needs_redraw: bool,
@@ -25,7 +25,7 @@ pub struct LauncherState {
 impl LauncherState {
     pub fn new(window: WaylandWindow, pixels: MmapMut, key_data: KeyData, layout: Layout, ui_kind: UiKind) -> Self {
         let mut renderer = Renderer::new(pixels, layout);
-        let mode_data = ModeData::new(ui_kind, &mut renderer);
+        let mode_data = DisplayModeData::new(ui_kind, &mut renderer);
 
         Self {
             window,

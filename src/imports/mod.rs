@@ -1,6 +1,7 @@
 pub mod clipboard_daemon;
 pub mod clipboard_daemon_ipc;
 pub mod config;
+pub mod display_modes;
 pub mod icon_theming;
 pub mod icons;
 pub mod instance_lock;
@@ -8,7 +9,6 @@ pub mod keyboard;
 pub mod launcher_state;
 pub mod layout;
 pub mod list_selection;
-pub mod modes;
 pub mod pixel_buffer;
 pub mod renderer;
 pub mod system_access;

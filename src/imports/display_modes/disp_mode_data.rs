@@ -1,11 +1,11 @@
 use crate::imports;
 use imports::config as conf;
+use imports::display_modes::app_search::AppSearchMode;
+use imports::display_modes::calculator::CalculatorMode;
+use imports::display_modes::clipboard::ClipboardMode;
+use imports::display_modes::spellcheck::SpellcheckMode;
+use imports::display_modes::{EnterAction, Mode};
 use imports::icons::ReservedIcon;
-use imports::modes::app_search::AppSearchMode;
-use imports::modes::calculator::CalculatorMode;
-use imports::modes::clipboard::ClipboardMode;
-use imports::modes::spellcheck::SpellcheckMode;
-use imports::modes::{EnterAction, Mode};
 use imports::renderer::{ModeIndicator, Renderer};
 
 /// Which UI a window process shows, chosen when it starts
@@ -83,33 +83,33 @@ pub struct LauncherModes {
 
 /// All of the mode data for a window process. Only the modes that its UI needs are created
 /// (e.g. the clipboard UI never loads the app list), which helps start-up time.
-pub enum ModeData {
+pub enum DisplayModeData {
     Launcher(LauncherModes),
     // The only mode, so there's nothing to switch to or from
     Clipboard { mode: ClipboardMode },
 }
 
-impl ModeData {
+impl DisplayModeData {
     pub fn new(ui_kind: UiKind, renderer: &mut Renderer) -> Self {
         match ui_kind {
-            UiKind::Launcher => ModeData::Launcher(LauncherModes {
+            UiKind::Launcher => DisplayModeData::Launcher(LauncherModes {
                 appsearch: AppSearchMode::new(renderer),
                 spellcheck: SpellcheckMode::new(&renderer.layout),
                 calculator: CalculatorMode::new(&renderer.layout),
                 active_mode: ActiveMode::AppSearch,
             }),
-            UiKind::Clipboard => ModeData::Clipboard { mode: ClipboardMode::new(&renderer.layout) },
+            UiKind::Clipboard => DisplayModeData::Clipboard { mode: ClipboardMode::new(&renderer.layout) },
         }
     }
 
     /// Returns: active_mode_indicator, active_placeholder_string
     pub fn get_render_data(&self) -> (ModeIndicator, &'static str) {
         match self {
-            ModeData::Launcher(modes) => (
+            DisplayModeData::Launcher(modes) => (
                 ModeIndicator::Glyph(modes.active_mode.get_trigger()),
                 modes.active_mode.get_placeholder(),
             ),
-            ModeData::Clipboard { .. } => (
+            DisplayModeData::Clipboard { .. } => (
                 ModeIndicator::Icon(ReservedIcon::CBMode),
                 conf::clipboard::PLACEHOLDER_TEXT,
             ),
@@ -119,7 +119,7 @@ impl ModeData {
     /// Switches mode if `text` is a mode's trigger character. Returns None if it isn't (or if this UI has no
     /// switchable modes), so the text should be treated as normal input. Otherwise returns true if mode changed
     pub fn switch_mode_from_trigger(&mut self, text: &str) -> Option<bool> {
-        let ModeData::Launcher(_) = self else {
+        let DisplayModeData::Launcher(_) = self else {
             return None;
         };
         let new_active_mode = ActiveMode::from_trigger(text)?;
@@ -130,7 +130,7 @@ impl ModeData {
     /// As a convenience, if the input would only make sense as a calculation we allow
     /// an auto-switch into calculator mode before triggering the enter response
     pub fn on_enter(&mut self, query_str: &str) -> EnterAction {
-        if let ModeData::Launcher(modes) = self {
+        if let DisplayModeData::Launcher(modes) = self {
             let may_need_calculator_switch = match modes.active_mode {
                 ActiveMode::Calculator => false,
                 ActiveMode::AppSearch => modes.appsearch.get_num_queried() == 0,
@@ -152,19 +152,19 @@ impl ModeData {
     /// Set new active mode. Returns true if mode actually changed (always false for UIs without switchable modes)
     pub fn set_mode(&mut self, active_mode: ActiveMode) -> bool {
         match self {
-            ModeData::Launcher(modes) => {
+            DisplayModeData::Launcher(modes) => {
                 let is_changed = active_mode != modes.active_mode;
                 modes.active_mode = active_mode;
                 is_changed
             }
-            ModeData::Clipboard { .. } => false,
+            DisplayModeData::Clipboard { .. } => false,
         }
     }
 
     /// Change modes (if possible) with wrap-around. Returns true if mode actually changed
     pub fn cycle_mode(&mut self, delta: isize, query_str: &str) -> bool {
         match self {
-            ModeData::Launcher(modes) => {
+            DisplayModeData::Launcher(modes) => {
                 let new_mode = modes.active_mode.get_stepped(delta);
                 if !self.set_mode(new_mode) {
                     return false;
@@ -173,7 +173,7 @@ impl ModeData {
                 self.get_mut().on_query_changed(query_str);
                 true
             }
-            ModeData::Clipboard { mode } => {
+            DisplayModeData::Clipboard { mode } => {
                 mode.move_tab(delta, query_str);
                 true
             }
@@ -183,19 +183,21 @@ impl ModeData {
     /// The app search mode, but only while it's the one being shown (for its debug keys)
     pub fn get_active_appsearch_mut(&mut self) -> Option<&mut AppSearchMode> {
         match self {
-            ModeData::Launcher(modes) if modes.active_mode == ActiveMode::AppSearch => Some(&mut modes.appsearch),
+            DisplayModeData::Launcher(modes) if modes.active_mode == ActiveMode::AppSearch => {
+                Some(&mut modes.appsearch)
+            }
             _ => None,
         }
     }
 
     pub fn get_mut(&mut self) -> &mut dyn Mode {
         match self {
-            ModeData::Launcher(modes) => match modes.active_mode {
+            DisplayModeData::Launcher(modes) => match modes.active_mode {
                 ActiveMode::AppSearch => &mut modes.appsearch,
                 ActiveMode::Spellcheck => &mut modes.spellcheck,
                 ActiveMode::Calculator => &mut modes.calculator,
             },
-            ModeData::Clipboard { mode, .. } => mode,
+            DisplayModeData::Clipboard { mode, .. } => mode,
         }
     }
 }
