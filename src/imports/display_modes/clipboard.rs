@@ -10,7 +10,7 @@ use crate::imports;
 use imports::clipboard_daemon_ipc::{DaemonRequest, send_request};
 use imports::config::{clipboard as cbconf, shared as sconf};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
-use imports::icons::ReservedIcon;
+use imports::icons::types::ReservedIcon;
 use imports::instance_lock::check_is_daemon_running;
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;

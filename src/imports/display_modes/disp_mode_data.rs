@@ -5,7 +5,7 @@ use imports::display_modes::calculator::CalculatorMode;
 use imports::display_modes::clipboard::ClipboardMode;
 use imports::display_modes::spellcheck::SpellcheckMode;
 use imports::display_modes::{EnterAction, Mode};
-use imports::icons::ReservedIcon;
+use imports::icons::types::ReservedIcon;
 use imports::renderer::{ModeIndicator, Renderer};
 
 /// Which UI a window process shows, chosen when it starts

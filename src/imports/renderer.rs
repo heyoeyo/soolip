@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::config::shared as sconf;
-use imports::icons::{IconData, ReservedIcon};
+use imports::icons::{icon_set::IconSet, types::ReservedIcon};
 use imports::layout::{Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::PixelBuffer;
 use imports::text_rendering::TextBoxDrawer;
@@ -35,7 +35,7 @@ pub struct Renderer {
     pub list_text: TextBoxDrawer,
     pub list_text_small: TextBoxDrawer,
     pub layout: Layout,
-    pub icons: IconData, // Every icon in the UI (mode icons, app icons). Modes add their own slots when created
+    pub icons: IconSet, // Every icon in the UI (mode icons, app icons). Modes add their own slots when created
     scratch_string: String, // Re-used for text built on every draw, to avoid re-allocating
 }
 
@@ -48,7 +48,7 @@ impl Renderer {
             list_text: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::LIST_FONT_SIZE_REGULAR),
             list_text_small: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::LIST_FONT_SIZE_SMALL),
             layout,
-            icons: IconData::new(sconf::ICON_SIZE),
+            icons: IconSet::new(sconf::ICON_SIZE),
             scratch_string: String::with_capacity(64),
         }
     }

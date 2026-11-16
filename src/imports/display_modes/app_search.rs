@@ -5,7 +5,7 @@ use crate::imports;
 use app_list::{AppList, print_desktop_entry_info};
 use imports::config::{app_search as appconf, shared as sconf};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
-use imports::icons::IconData;
+use imports::icons::icon_set::IconSet;
 use imports::layout::ContentRegions;
 use imports::renderer::Renderer;
 use imports::system_access::show_notification;
@@ -36,7 +36,7 @@ impl AppSearchMode {
     }
 
     /// Prints (and shows a notification of) where the selected app's desktop file is
-    pub fn debug_desktop_entry(&self, icons: &mut IconData) {
+    pub fn debug_desktop_entry(&self, icons: &mut IconSet) {
         if let Some((app_index, app, details)) = self.apps_list.get_selection() {
             println!();
             println!("--- {} ---", app.name);
