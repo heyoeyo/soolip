@@ -175,34 +175,44 @@ impl TextBoxDrawer {
             let char_x = curr_x_pos.round() as i32 + metrics.xmin;
             let char_y = rect.y + baseline - metrics.height as i32 - metrics.ymin;
 
-            for row in 0..metrics.height {
-                // Skip drawing if we go out of bounds
-                let y_px = char_y + row as i32;
-                if y_px >= buf_h {
-                    break;
-                }
-                if y_px < 0 {
-                    continue;
-                }
+            // Step forward so we don't draw characters on top of one another
+            curr_x_pos += metrics.advance_width;
 
-                for col in 0..metrics.width {
+            // Clip the glyph to the buffer once, as the range of bitmap rows/cols that land on-screen
+            // Note: a fully off-screen glyph gives an empty range (start >= end), so nothing is drawn
+            let row_start = (-char_y).max(0) as usize;
+            let row_end = ((buf_h - char_y).max(0) as usize).min(metrics.height);
+            let col_start = (-char_x).max(0) as usize;
+            let col_end = ((buf_w - char_x).max(0) as usize).min(metrics.width);
+            if col_start >= col_end {
+                // Happens on every 'space' character
+                continue;
+            }
+
+            // Draw character into output buffer
+            for row in row_start..row_end {
+                // Slice out just this row's visible bitmap pixels and the matching screen pixels
+                let row_offset = row * metrics.width;
+                let coverage_row = &coverage[row_offset + col_start..row_offset + col_end];
+                let dst_start = ((char_y + row as i32) * buf_w + char_x + col_start as i32) as usize;
+                let dst_start_byte = dst_start * BYTES_PER_PIXEL;
+                let dst_row = &mut buffer.pixels[dst_start_byte..dst_start_byte + coverage_row.len() * BYTES_PER_PIXEL];
+
+                for (&alpha_u8, dst) in coverage_row.iter().zip(dst_row.chunks_exact_mut(BYTES_PER_PIXEL)) {
                     // Skip drawing empty space
-                    let alpha_u8 = coverage[row * metrics.width + col];
                     if alpha_u8 == 0 {
                         continue;
                     }
 
-                    // Don't draw text out-of-bounds
-                    let x_px = char_x + col as i32;
-                    if x_px < 0 || x_px >= buf_w {
+                    // Fully opaque pixels are just the text color (same result as the blend below)
+                    if alpha_u8 == 255 {
+                        dst[..3].copy_from_slice(&txt_color);
                         continue;
                     }
 
                     // Handle render with anti-aliasing
                     let alpha_u32 = alpha_u8 as u32;
                     let inv_a_u32 = (255 - alpha_u8) as u32;
-                    let pidx_offset = ((y_px * buf_w + x_px) as usize) * BYTES_PER_PIXEL;
-                    let dst = &mut buffer.pixels[pidx_offset..pidx_offset + BYTES_PER_PIXEL];
                     for channel in 0..3 {
                         let bg = dst[channel] as u32;
                         let fg = txt_color[channel] as u32;
@@ -210,9 +220,6 @@ impl TextBoxDrawer {
                     }
                 }
             }
-
-            // Step forward so we don't draw characters on top of one another
-            curr_x_pos += metrics.advance_width;
         }
     }
 }
