@@ -876,7 +876,7 @@ mod tests {
     }
 
     fn make_test_regions() -> ContentRegions {
-        Layout::new().get_content_regions(cfg::CLIPBOARD_HEADER_HEIGHT)
+        Layout::new().get_content_regions(cfg::CLIPBOARD_HEADER_HEIGHT_NROWS)
     }
 
     /// A mode with no favorites, which (having no path to save to) never touches the file system
