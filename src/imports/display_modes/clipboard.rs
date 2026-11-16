@@ -1,14 +1,12 @@
-mod listener;
 mod store;
-pub use listener::ClipboardListener;
 pub use store::{ClipboardStore, StoreKind, get_favorites_path, get_history_path};
 
 use std::fmt::Write;
 use std::path::PathBuf;
 
 use crate::imports;
-use imports::clipboard_daemon_ipc::{DaemonRequest, send_request};
 use imports::config::{clipboard as cbconf, shared as sconf};
+use imports::daemon::ipc::{DaemonRequest, send_request};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::types::ReservedIcon;
 use imports::instance_lock::check_is_daemon_running;

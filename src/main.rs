@@ -7,8 +7,8 @@ use wl_seat::WlSeat;
 
 // Custom library imports
 mod imports;
-use imports::clipboard_daemon::run_clipboard_daemon;
 use imports::config as conf;
+use imports::daemon::run_clipboard_daemon;
 use imports::display_modes::UiKind;
 use imports::instance_lock::{acquire_daemon_lock, acquire_window_lock, insert_quit_source};
 use imports::keyboard::{KeyAction, KeyData};

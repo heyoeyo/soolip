@@ -1,6 +1,5 @@
-pub mod clipboard_daemon;
-pub mod clipboard_daemon_ipc;
 pub mod config;
+pub mod daemon;
 pub mod display_modes;
 pub mod icons;
 pub mod instance_lock;

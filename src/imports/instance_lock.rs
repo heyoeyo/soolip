@@ -46,7 +46,7 @@ pub fn connect_to_daemon() -> io::Result<UnixStream> {
 }
 
 /// Checks whether a clipboard daemon is running, by seeing if anything is holding its lock.
-/// Note: The daemon reads requests from its lock socket (see clipboard_ipc.rs), but an empty connection like this
+/// Note: The daemon reads requests from its lock socket, but an empty connection like this
 /// one is ignored, so it has no effect on the daemon.
 pub fn check_is_daemon_running() -> bool {
     connect_to_daemon().is_ok()

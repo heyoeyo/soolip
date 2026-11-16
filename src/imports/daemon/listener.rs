@@ -16,7 +16,7 @@ use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v
 use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1;
 
 use crate::imports;
-use imports::clipboard_daemon::ClipboardDaemonState;
+use imports::daemon::state::ClipboardDaemonState;
 use imports::system_access::show_notification;
 
 // Text-like MIME types we're willing to read, in order of preference
@@ -56,7 +56,7 @@ impl PreferredSourceMimeType {
     }
 }
 
-pub struct ClipboardListener {
+pub(super) struct ClipboardListener {
     _manager: ExtDataControlManagerV1,    // Kept alive so the device stays valid
     _device: ExtDataControlDeviceV1,      // Delivers the clipboard events
     source_mime: PreferredSourceMimeType, // Summary of the offer currently being announced
@@ -65,7 +65,7 @@ pub struct ClipboardListener {
 
 impl ClipboardListener {
     /// Binds the data-control manager and starts listening. Returns `None` if the compositor lacks support.
-    pub fn new(global_list: &GlobalList, seat: &WlSeat, qh: &QueueHandle<ClipboardDaemonState>) -> Option<Self> {
+    pub(super) fn new(global_list: &GlobalList, seat: &WlSeat, qh: &QueueHandle<ClipboardDaemonState>) -> Option<Self> {
         let manager: ExtDataControlManagerV1 =
             match global_list.bind(qh, 1..=ExtDataControlManagerV1::interface().version, ()) {
                 Ok(manager) => manager,
@@ -84,13 +84,13 @@ impl ClipboardListener {
     }
 
     /// Triggered when there's a new source for copying (e.g. focusing some other program)
-    pub fn on_changed_copy_source(&mut self) {
+    pub(super) fn on_changed_copy_source(&mut self) {
         println!("DEBUG - CHANGED COPY SOURCE");
         self.source_mime.reset();
     }
 
     /// Triggered by a copy-source reporting it's supported data types, called once for each mimetype
-    pub fn on_report_source_mime(&mut self, mime_str: &str) {
+    pub(super) fn on_report_source_mime(&mut self, mime_str: &str) {
         // Flag cases where source may be a password (we won't store these in history)
         // -> Note we can't just clear the source_mime, since a follow-up mimetype could re-fill it
         if mime_str == PASSWORD_HINT_MIME {
@@ -111,7 +111,7 @@ impl ClipboardListener {
     }
 
     /// Triggered on 'primary selection' event. We don't track this but have to clean it up
-    pub fn on_middle_click_paste_event(&mut self, offer: Option<ExtDataControlOfferV1>) {
+    pub(super) fn on_middle_click_paste_event(&mut self, offer: Option<ExtDataControlOfferV1>) {
         self.source_mime.reset();
         if let Some(offer) = offer {
             offer.destroy();
@@ -121,7 +121,7 @@ impl ClipboardListener {
     /// Meant to be called when a new clipboard 'copy event' occurs.
     /// This makes a copy of the data, so that we can store it in a history for re-use
     /// Returns the copied text or None if there's nothing worth recording (cleared, password, non-text, errors)
-    pub fn record_newest_clipboard_data(
+    pub(super) fn record_newest_clipboard_data(
         &mut self,
         offer: Option<ExtDataControlOfferV1>,
         conn: &Connection,
