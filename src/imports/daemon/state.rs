@@ -46,7 +46,7 @@ impl ClipboardDaemonState {
             return;
         };
         self.store.add_entry(copied_text);
-        println!("Recorded clipboard entry ({} bytes)", copied_text.len());
+        daemon_log!("Recorded clipboard entry ({} bytes)", copied_text.len());
         self.save_history();
     }
 
@@ -55,14 +55,14 @@ impl ClipboardDaemonState {
         match request {
             DaemonRequest::Add(text_str) => {
                 self.store.add_entry(&text_str);
-                println!("Added clipboard entry by request ({} bytes)", text_str.len());
+                daemon_log!("Added clipboard entry by request ({} bytes)", text_str.len());
             }
             DaemonRequest::Remove(text_str) => {
                 // Note: Nothing changed if the entry's already gone (e.g. it aged out), so there's nothing to save
                 if !self.store.remove_entry(&text_str) {
                     return;
                 }
-                println!("Removed clipboard entry by request ({} bytes)", text_str.len());
+                daemon_log!("Removed clipboard entry by request ({} bytes)", text_str.len());
             }
         }
         self.save_history();

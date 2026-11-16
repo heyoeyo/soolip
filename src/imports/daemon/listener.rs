@@ -85,7 +85,7 @@ impl ClipboardListener {
 
     /// Triggered when there's a new source for copying (e.g. focusing some other program)
     pub(super) fn on_changed_copy_source(&mut self) {
-        println!("DEBUG - CHANGED COPY SOURCE");
+        daemon_log!("Changed copy source");
         self.source_mime.reset();
     }
 
@@ -127,30 +127,32 @@ impl ClipboardListener {
         conn: &Connection,
     ) -> Option<&str> {
         let Some(offer) = offer else {
-            println!("DEBUG - Clipboard cleared");
+            daemon_log!("Clipboard cleared");
             return None;
         };
 
         let mut has_read_bytes = false;
         if self.source_mime.has_password_hint {
-            println!("Copy event - skipping entry (flagged as a password)");
+            daemon_log!("Copy event - skipping entry (flagged as a password)");
         } else if let Some(best_idx) = self.source_mime.best_idx {
             let mime_str = TEXT_MIME_PREFERENCE[best_idx];
             match read_offer_bytes(&offer, mime_str, conn, &mut self.read_buf) {
                 Ok(ReadOutcome::Read) => {
-                    println!("Copy event ({mime_str}): {} bytes", self.read_buf.len());
+                    daemon_log!("Copy event ({mime_str}): {} bytes", self.read_buf.len());
                     has_read_bytes = true;
                 }
                 Ok(ReadOutcome::TooLarge) => {
                     eprintln!("Copy event - skipping entry (larger than {MAX_ENTRY_BYTES} bytes)");
-                    let body_str = format!("The copied text is larger than {} KiB", MAX_ENTRY_BYTES / 1024);
-                    show_notification("Clipboard entry skipped", &body_str, 5000);
+                    if imports::config::debug::PRINT_DAEMON_MSGS {
+                        let body_str = format!("The copied text is larger than {} KiB", MAX_ENTRY_BYTES / 1024);
+                        show_notification("Clipboard entry skipped", &body_str, 5000);
+                    }
                 }
-                Ok(ReadOutcome::TooSmall) => println!("Copy event - skipping entry (too small)"),
+                Ok(ReadOutcome::TooSmall) => daemon_log!("Copy event - skipping entry (too small)"),
                 Err(err) => eprintln!("Failed to read copy event: {err}"),
             }
         } else {
-            println!("Copy event - skipping entry (no text format offered)");
+            daemon_log!("Copy event - skipping entry (no text format offered)");
         }
 
         // Offers are one-shot, so we're done with this one either way
@@ -163,7 +165,9 @@ impl ClipboardListener {
             Ok(text_str) => Some(text_str),
             Err(err) => {
                 eprintln!("Copy event - skipping entry (invalid UTF-8: {err})");
-                show_notification("Clipboard entry skipped", "The copied text wasn't valid UTF-8", 5000);
+                if imports::config::debug::PRINT_DAEMON_MSGS {
+                    show_notification("Clipboard entry skipped", "The copied text wasn't valid UTF-8", 5000);
+                }
                 None
             }
         }

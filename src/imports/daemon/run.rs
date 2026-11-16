@@ -35,7 +35,7 @@ pub fn run_clipboard_daemon(lock_listener: UnixListener) {
 
     // Note: If the daemon is restarted mid-session, it picks up the history that's already in the file
     let store = ClipboardStore::load_from_file(&history_path, StoreKind::History);
-    println!("Saving clipboard history to {}", history_path.display());
+    daemon_log!("Saving clipboard history to {}", history_path.display());
     let mut state = ClipboardDaemonState::new(listener, store, history_path);
 
     let mut event_loop: EventLoop<'static, ClipboardDaemonState> =
@@ -47,6 +47,6 @@ pub fn run_clipboard_daemon(lock_listener: UnixListener) {
         state.on_request_edit(request)
     });
 
-    println!("Clipboard daemon running");
+    daemon_log!("Clipboard daemon running");
     event_loop.run(None, &mut state, |_state| {}).expect("Event loop error");
 }
