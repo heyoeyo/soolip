@@ -26,17 +26,6 @@ pub(super) fn render_svg_data(svg: &[u8], size_px: i32, dst: &mut [u8]) -> Optio
     Some(())
 }
 
-/// Copies the `src_size` x `src_size` pixels `src` into the middle of the (larger or equal) `dst_size` x `dst_size`
-/// square `dst`. Everything else in `dst` is cleared to transparent.
-pub(super) fn copy_centered(src: &[u8], src_size: usize, dst: &mut [u8], dst_size: usize) {
-    dst.fill(0);
-    let offset = (dst_size - src_size) / 2;
-    for (row, src_row) in src.chunks_exact(src_size * BYTES_PER_PIXEL).enumerate() {
-        let start = ((row + offset) * dst_size + offset) * BYTES_PER_PIXEL;
-        dst[start..start + src_row.len()].copy_from_slice(src_row);
-    }
-}
-
 /// Multiplies a color channel by alpha (both 0-255), rounding to nearest.
 pub(super) fn premultiply_alpha(channel: u8, alpha: u8) -> u8 {
     ((channel as u32 * alpha as u32 + 127) / 255) as u8

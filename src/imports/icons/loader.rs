@@ -58,7 +58,7 @@ impl IconLoader {
     /// `size_px` x `size_px` x 4 bytes. Returns `None` if no icon is found
     /// or it can't be used (e.g. an unsupported format like xpm), in which case
     /// `dst` may be left partly written.
-    fn load_named_icon(&mut self, name: &str, size_px: i32, dst: &mut [u8]) -> Option<()> {
+    pub fn load_named_icon(&mut self, name: &str, size_px: i32, dst: &mut [u8]) -> Option<()> {
         let path = self.resolve_path(name)?;
         match path.extension()?.to_str()? {
             "png" => {
