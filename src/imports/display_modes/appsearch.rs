@@ -117,7 +117,7 @@ impl Mode for AppSearchMode {
                         &mut renderer.display_buffer,
                         app_type,
                         name_rect,
-                        Some(sconf::DIM_TXT_COLOR_BGR),
+                        Some(sconf::DIM_TXT_BGR),
                     );
                 }
             }
@@ -135,7 +135,7 @@ impl Mode for AppSearchMode {
                     &mut renderer.display_buffer,
                     &comment_trunc,
                     footer_text_rect,
-                    Some(sconf::DIM_TXT_COLOR_BGR),
+                    Some(sconf::DIM_TXT_BGR),
                 );
             }
         }

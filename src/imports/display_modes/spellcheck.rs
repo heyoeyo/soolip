@@ -91,7 +91,7 @@ impl Mode for SpellcheckMode {
                 &mut renderer.display_buffer,
                 note_str,
                 footer_text_rect,
-                Some(sconf::DIM_TXT_COLOR_BGR),
+                Some(sconf::DIM_TXT_BGR),
             );
         }
     }

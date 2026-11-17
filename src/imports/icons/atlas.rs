@@ -4,7 +4,7 @@ use imports::icons::pixel_ops::copy_centered;
 use imports::icons::types::IconSpec;
 use imports::pixel_buffer::BYTES_PER_PIXEL;
 
-const MAGENTA_BGRA: [u8; BYTES_PER_PIXEL] = [0xFF, 0x00, 0xFF, 0xFF]; // Opaque (so also valid premultiplied)
+const MAGENTA_BGRA: [u8; BYTES_PER_PIXEL] = [255, 0, 255, 255]; // Opaque (so also valid premultiplied)
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IconState {

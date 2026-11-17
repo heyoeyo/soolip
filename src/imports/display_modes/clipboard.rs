@@ -415,9 +415,7 @@ impl ClipboardMode {
     fn draw_tabs(&self, renderer: &mut Renderer) {
         // Draw a background behind all the tabs (to set them apart from the entry list)
         let header_rect = self.content_region.header_rect;
-        renderer
-            .display_buffer
-            .fill_rect(header_rect, cbconf::TAB_BAR_BG_COLOR_BGRA);
+        renderer.display_buffer.fill_rect(header_rect, cbconf::TAB_BAR_BG_BGRA);
         renderer.display_buffer.draw_hline(
             header_rect.bottom() - 1,
             (header_rect.x, header_rect.right()),
@@ -445,12 +443,10 @@ impl ClipboardMode {
                     ),
                     cbconf::TAB_HATCH_SPACING,
                     cbconf::TAB_HATCH_THICKNESS,
-                    cbconf::TAB_HATCH_COLOR_BGRA,
+                    cbconf::TAB_HATCH_BGRA,
                 );
             } else if is_tab_selected {
-                renderer
-                    .display_buffer
-                    .fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_COLOR_BGRA);
+                renderer.display_buffer.fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_BGRA);
                 renderer.display_buffer.draw_rect_outline(
                     tab_rect,
                     cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
@@ -459,7 +455,7 @@ impl ClipboardMode {
             }
 
             // Draw tab text label or icon (tinted to match text)
-            let txt_color_bgr = (!is_tab_selected).then_some(sconf::DIM_TXT_COLOR_BGR);
+            let txt_color_bgr = (!is_tab_selected).then_some(sconf::DIM_TXT_BGR);
             match tab.get_icon() {
                 Some(icon) => {
                     let tint_bgr = txt_color_bgr.unwrap_or_else(|| renderer.list_text.get_color_bgr());
@@ -527,8 +523,8 @@ impl Mode for ClipboardMode {
     fn get_input_badge(&self) -> Option<InputBadge> {
         (!self.is_daemon_running).then_some(InputBadge {
             text_str: "OFF",
-            bg_color_bgra: sconf::INPUT_BADGE_OFF_BG_COLOR_BGRA,
-            txt_color_bgr: sconf::INPUT_BADGE_TXT_COLOR_BGR,
+            bg_color_bgra: sconf::INPUT_BADGE_OFF_BG_BGRA,
+            txt_color_bgr: sconf::INPUT_BADGE_TXT_BGR,
         })
     }
 
@@ -706,7 +702,7 @@ impl Mode for ClipboardMode {
                 &mut renderer.display_buffer,
                 &self.footer_buf,
                 footer_text_rect,
-                Some(sconf::DIM_TXT_COLOR_BGR),
+                Some(sconf::DIM_TXT_BGR),
             );
         } else if self.active_tab == ClipboardTab::Favorite && self.favorites_list.store.get_entries().is_empty() {
             // Note: With no favorites yet, the (otherwise empty) footer says how to add one
@@ -714,7 +710,7 @@ impl Mode for ClipboardMode {
                 &mut renderer.display_buffer,
                 EMPTY_FAVORITES_HINT_STR,
                 footer_text_rect,
-                Some(sconf::DIM_TXT_COLOR_BGR),
+                Some(sconf::DIM_TXT_BGR),
             );
         }
     }

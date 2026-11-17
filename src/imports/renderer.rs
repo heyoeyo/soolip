@@ -63,20 +63,18 @@ impl Renderer {
         input_badge: Option<InputBadge>,
         is_focused: bool,
     ) {
-        self.display_buffer.fill(sconf::WINDOW_BG_COLOR_BGRA);
+        self.display_buffer.fill(sconf::WINDOW_BG_BGRA);
 
         // Text box background: a full-width band of rows near the top.
+        self.display_buffer.fill_rect(self.layout.input, sconf::INPUT_BG_BGRA);
         self.display_buffer
-            .fill_rect(self.layout.input, sconf::INPUT_BG_COLOR_BGRA);
+            .fill_rect(self.layout.top_divider, sconf::DIVIDER_BGRA);
         self.display_buffer
-            .fill_rect(self.layout.top_divider, sconf::DIVIDER_COLOR_BGRA);
-        self.display_buffer
-            .fill_rect(self.layout.bot_divider, sconf::DIVIDER_COLOR_BGRA);
-        self.display_buffer
-            .fill_rect(self.layout.footer, sconf::FOOTER_BG_COLOR_BGRA);
+            .fill_rect(self.layout.bot_divider, sconf::DIVIDER_BGRA);
+        self.display_buffer.fill_rect(self.layout.footer, sconf::FOOTER_BG_BGRA);
 
         let (text, txt_color) = if user_input.is_empty() {
-            (placeholder_str, Some(sconf::DIM_TXT_COLOR_BGR))
+            (placeholder_str, Some(sconf::DIM_TXT_BGR))
         } else {
             (user_input.as_str(), None)
         };
@@ -90,7 +88,7 @@ impl Renderer {
                     &mut self.display_buffer,
                     glyph_str,
                     glyph_rect,
-                    Some(sconf::DIM_TXT_COLOR_BGR),
+                    Some(sconf::DIM_TXT_BGR),
                 );
             }
             ModeIndicator::Icon(icon) => {
@@ -109,8 +107,7 @@ impl Renderer {
             .draw_text(&mut self.display_buffer, text, query_txt_rect, txt_color);
         let caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
         let caret_y = self.input_text.caret_y_range(query_txt_rect);
-        self.display_buffer
-            .draw_vline(caret_x, caret_y, sconf::CARET_COLOR_BGRA);
+        self.display_buffer.draw_vline(caret_x, caret_y, sconf::CARET_BGRA);
 
         // Badge box hugs its text, and is right-aligned & vertically centered in the input row
         // Note: This is drawn over the input text (which isn't clipped), so very long input will run underneath it
@@ -133,12 +130,11 @@ impl Renderer {
         // Draw outer-mose (double) border
         let border_thickness = get_total_border_thickness();
         let border_color = if is_focused {
-            sconf::BORDER_FG_FOCUSED_COLOR_BGRA
+            sconf::BORDER_FG_FOCUSED_BGRA
         } else {
-            sconf::BORDER_FG_UNFOCUSED_COLOR_BGRA
+            sconf::BORDER_FG_UNFOCUSED_BGRA
         };
-        self.display_buffer
-            .draw_border(border_thickness, sconf::BORDER_BG_COLOR_BGRA);
+        self.display_buffer.draw_border(border_thickness, sconf::BORDER_BG_BGRA);
         if sconf::BORDER_FOCUS_WIDTH > 0 {
             let focus_width = sconf::BORDER_FOCUS_WIDTH as i32;
             let (disp_w, disp_h) = self.display_buffer.get_wh();
@@ -156,8 +152,7 @@ impl Renderer {
 
     /// Helper used to draw the highlight that indicates a selected row
     pub fn draw_selected_region(&mut self, region: Rect) {
-        self.display_buffer
-            .fill_rect(region, sconf::LIST_SELECTED_BG_COLOR_BGRA);
+        self.display_buffer.fill_rect(region, sconf::LIST_SELECTED_BG_BGRA);
     }
 
     /// Draws the background of a single list entry
@@ -177,7 +172,7 @@ impl Renderer {
                 let div_rect = Rect::new((row_rect.x, row_rect.bottom()), (row_rect.w, div_thickness))
                     .inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
                 self.display_buffer
-                    .fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_COLOR_BGRA);
+                    .fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
             }
         }
     }
@@ -192,7 +187,7 @@ impl Renderer {
                 &mut self.display_buffer,
                 &self.scratch_string,
                 footer_text_rect,
-                Some(sconf::DIM_TXT_COLOR_BGR),
+                Some(sconf::DIM_TXT_BGR),
             );
         }
     }

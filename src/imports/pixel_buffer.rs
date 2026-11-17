@@ -176,8 +176,8 @@ impl PixelBuffer {
                 .zip(src_row.chunks_exact(BYTES_PER_PIXEL))
             {
                 match src[3] {
-                    0xFF => dst.copy_from_slice(src),
-                    0x00 => {}
+                    255 => dst.copy_from_slice(src),
+                    0 => {}
                     alpha => {
                         let inv_alpha = 255 - alpha as u32;
                         for (d, s) in dst.iter_mut().zip(src) {
@@ -228,7 +228,7 @@ impl PixelBuffer {
                 for (d, tint) in out.iter_mut().zip(color_bgr) {
                     *d = ((tint as u32 * alpha + *d as u32 * (255 - alpha) + 127) / 255) as u8;
                 }
-                out[3] = 0xFF;
+                out[3] = 255;
             }
         }
     }

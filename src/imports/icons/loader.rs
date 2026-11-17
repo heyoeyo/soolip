@@ -102,9 +102,9 @@ impl IconLoader {
         for row in self.load_cache.chunks_exact(info.line_size).take(height) {
             for px in row[..width * channels].chunks_exact(channels) {
                 let (r, g, b, a) = match info.color_type {
-                    png::ColorType::Grayscale => (px[0], px[0], px[0], 0xFF),
+                    png::ColorType::Grayscale => (px[0], px[0], px[0], 255),
                     png::ColorType::GrayscaleAlpha => (px[0], px[0], px[0], px[1]),
-                    png::ColorType::Rgb => (px[0], px[1], px[2], 0xFF),
+                    png::ColorType::Rgb => (px[0], px[1], px[2], 255),
                     _ => (px[0], px[1], px[2], px[3]),
                 };
                 self.full_png_buffer.push(premultiply_alpha(b, a));

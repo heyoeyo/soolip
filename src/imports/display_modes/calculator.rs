@@ -54,11 +54,11 @@ impl CalculatorMode {
         // Fill in background
         renderer
             .display_buffer
-            .fill_rect(self.layout.preview_rect, calcconf::PREVIEW_BG_COLOR_BGRA);
+            .fill_rect(self.layout.preview_rect, calcconf::PREVIEW_BG_BGRA);
 
         // Draw text
         let text_rect = self.layout.preview_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-        let text_color = self.preview_state.is_invalid().then_some(sconf::DIM_TXT_COLOR_BGR);
+        let text_color = self.preview_state.is_invalid().then_some(sconf::DIM_TXT_BGR);
         renderer.list_text.draw_text_center(
             &mut renderer.display_buffer,
             self.preview_state.get_preview_text(),
@@ -95,7 +95,7 @@ impl CalculatorMode {
                 &mut renderer.display_buffer,
                 "=",
                 equals_rect,
-                Some(sconf::DIM_TXT_COLOR_BGR),
+                Some(sconf::DIM_TXT_BGR),
             );
 
             // Draw expression on the left (truncate if too long)
