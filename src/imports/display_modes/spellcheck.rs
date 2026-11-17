@@ -174,7 +174,7 @@ impl SpellcheckResults {
     fn for_word(word: &str) -> Self {
         let start = Instant::now();
         let check = check_word(word);
-        if conf::debug::SHOW_LOAD_TIME {
+        if conf::debug::PRINT_LOAD_TIMES {
             println!("Spell-checked '{word}' in {} us", start.elapsed().as_micros());
         }
         Self::from_check(word, check)

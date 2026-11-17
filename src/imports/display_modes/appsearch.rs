@@ -3,7 +3,7 @@ mod launch;
 
 use crate::imports;
 use app_list::{AppList, print_desktop_entry_info};
-use imports::config::{app_search as appconf, shared as sconf};
+use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::icon_set::IconSet;
 use imports::layout::ContentRegions;

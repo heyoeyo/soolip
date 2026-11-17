@@ -37,7 +37,7 @@ impl IconLoader {
         self.theming.get_or_insert_with(|| {
             let timer = Instant::now();
             let theme_index = IconThemeIndex::load_preferred_theme(sconf::ICON_THEME, self.size_px as u16);
-            if imports::config::debug::SHOW_LOAD_TIME {
+            if imports::config::debug::PRINT_LOAD_TIMES {
                 println!("Loaded icon themes in {} us", timer.elapsed().as_micros());
                 println!("{}", theme_index.debug_summary());
             }

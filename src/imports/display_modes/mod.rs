@@ -1,4 +1,4 @@
-pub mod app_search;
+pub mod appsearch;
 pub mod calculator;
 pub mod clipboard;
 mod disp_mode_data;

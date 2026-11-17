@@ -18,9 +18,9 @@ use calloop::{Interest, LoopHandle, Mode, PostAction};
 use crate::imports;
 use imports::display_modes::UiKind;
 
-const LAUNCHER_LOCK_NAME: &[u8] = b"com.heyoeyo.applauncher.lock";
-const CLIPBOARD_LOCK_NAME: &[u8] = b"com.heyoeyo.applauncher.clipboard.lock";
-const DAEMON_LOCK_NAME: &[u8] = b"com.heyoeyo.applauncher.clipboard-daemon.lock";
+const LAUNCHER_LOCK_NAME: &[u8] = b"com.heyoeyo.loip.lock";
+const CLIPBOARD_LOCK_NAME: &[u8] = b"com.heyoeyo.loip.cb.lock";
+const DAEMON_LOCK_NAME: &[u8] = b"com.heyoeyo.loip.cb-daemon.lock";
 
 fn get_window_lock_name(ui_kind: UiKind) -> &'static [u8] {
     match ui_kind {

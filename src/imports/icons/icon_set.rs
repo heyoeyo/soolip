@@ -59,7 +59,7 @@ impl IconSet {
         {
             let t1 = Instant::now();
             self.atlas.load_icon(spec, slot, &mut self.loader);
-            if imports::config::debug::SHOW_LOAD_TIME {
+            if imports::config::debug::PRINT_LOAD_TIMES {
                 println!("Loaded {} in {} us", spec.get_label(), t1.elapsed().as_micros());
             }
         }

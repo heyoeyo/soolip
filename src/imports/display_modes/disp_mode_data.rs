@@ -1,6 +1,6 @@
 use crate::imports;
 use imports::config as conf;
-use imports::display_modes::app_search::AppSearchMode;
+use imports::display_modes::appsearch::AppSearchMode;
 use imports::display_modes::calculator::CalculatorMode;
 use imports::display_modes::clipboard::ClipboardMode;
 use imports::display_modes::spellcheck::SpellcheckMode;
@@ -61,7 +61,7 @@ impl ActiveMode {
     /// Text shown in the empty input box
     pub fn get_placeholder(self) -> &'static str {
         match self {
-            ActiveMode::AppSearch => conf::app_search::PLACEHOLDER_TEXT,
+            ActiveMode::AppSearch => conf::appsearch::PLACEHOLDER_TEXT,
             ActiveMode::Spellcheck => conf::spellcheck::PLACEHOLDER_TEXT,
             ActiveMode::Calculator => conf::calculator::PLACEHOLDER_TEXT,
         }
