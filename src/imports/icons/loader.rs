@@ -14,7 +14,7 @@ use imports::pixel_buffer::BYTES_PER_PIXEL;
 /// Keeps two 'scratch' spaces. One for raw loaded data (eg. png bytes or svg text)
 /// and another for holding full-size loaded image data (from pngs).
 /// Final (sized) icons are written directly into the atlas memory.
-pub(super) struct IconLoader {
+pub struct IconLoader {
     size_px: i32,
     theming: Option<IconThemeIndex>, // Built on the first theme lookup (parsing the themes is the slow part)
     load_cache: Vec<u8>,             // Used for holding raw loaded data (e.g. png bytes of svg strings)
@@ -22,7 +22,7 @@ pub(super) struct IconLoader {
 }
 
 impl IconLoader {
-    pub(super) fn new(icon_size_px: i32) -> Self {
+    pub fn new(icon_size_px: i32) -> Self {
         let init_capacity = BYTES_PER_PIXEL * 1024 * 1024;
         Self {
             size_px: icon_size_px,
@@ -46,7 +46,7 @@ impl IconLoader {
     }
 
     /// Load an icon from the given source into the given buffer
-    pub(super) fn load_from_source(&mut self, source: &IconSource, size_px: i32, into_buf: &mut [u8]) -> Option<()> {
+    pub fn load_from_source(&mut self, source: &IconSource, size_px: i32, into_buf: &mut [u8]) -> Option<()> {
         match source {
             IconSource::Named(name) => self.load_named_icon(name, size_px, into_buf),
             IconSource::Embedded(svg_bytes) => render_svg_data(svg_bytes, size_px, into_buf),
@@ -124,7 +124,7 @@ impl IconLoader {
     }
 
     /// `Icon=` is either an absolute path or a theme icon name to look up.
-    pub(super) fn resolve_path(&mut self, name: &str) -> Option<PathBuf> {
+    pub fn resolve_path(&mut self, name: &str) -> Option<PathBuf> {
         let as_path = Path::new(name);
         if as_path.is_absolute() {
             return Some(as_path.to_path_buf());

@@ -1,4 +1,5 @@
 mod store;
+mod ui_icons;
 pub use store::{ClipboardStore, StoreKind, get_favorites_path, get_history_path};
 
 use std::fmt::Write;
@@ -8,13 +9,13 @@ use crate::imports;
 use imports::config::{clipboard as cbconf, shared as sconf};
 use imports::daemon::ipc::{DaemonRequest, send_request};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
-use imports::icons::types::ReservedIcon;
 use imports::instance_lock::check_is_daemon_running;
-use imports::layout::{ContentRegions, Layout, Rect};
+use imports::layout::{ContentRegions, Rect};
 use imports::list_selection::ListSelection;
-use imports::renderer::{InputBadge, Renderer};
+use imports::renderer::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
+use ui_icons::{CBUiIcons, UiIconData};
 
 const EMPTY_FAVORITES_HINT_STR: &str = "No favorites yet. Press Ctrl+S on a history entry to add one";
 const PREVIEW_LEADING_SPACES_MARKER_STR: &str = "\\s ";
@@ -49,9 +50,9 @@ impl ClipboardTab {
     }
 
     /// The icon drawn in place of the label, for tabs that have one
-    fn get_icon(self) -> Option<ReservedIcon> {
+    fn get_icon(self, ui_icons: &CBUiIcons) -> Option<&UiIconData> {
         match self {
-            ClipboardTab::Favorite => Some(ReservedIcon::CBFavorite),
+            ClipboardTab::Favorite => Some(ui_icons.get_favorite_icon()),
             _ => None,
         }
     }
@@ -304,18 +305,24 @@ pub struct ClipboardMode {
     footer_buf: String,              // Scratch space for the footer's text (age and size), re-used on every draw
     query_lower_buf: String,         // Scratch space for the lowercase query while filtering
     entry_lower_buf: String,         // Scratch space for each entry's lowercase text while filtering
+    ui_icons: CBUiIcons,
 }
 
 impl ClipboardMode {
     /// Shows the history saved by the daemon (empty if there isn't any, e.g. the daemon isn't running) and the
-    /// favorites saved by earlier sessions
-    pub fn new(layout: &Layout) -> Self {
+    /// favorites saved by earlier sessions. Also loads the icons this UI draws
+    pub fn new(renderer: &mut Renderer) -> Self {
         Self::from_stores(
             ClipboardStore::load_from_history_file(),
             ClipboardStore::load_from_favorites_file(),
             get_favorites_path(),
-            layout.get_content_regions(cbconf::HEADER_HEIGHT_NROWS),
+            renderer.layout.get_content_regions(cbconf::HEADER_HEIGHT_NROWS),
+            CBUiIcons::load(&mut renderer.icon_loader),
         )
+    }
+
+    pub fn get_mode_indicator(&self) -> ModeIndicator<'_> {
+        self.ui_icons.get_mode_indicator()
     }
 
     pub fn from_stores(
@@ -323,6 +330,7 @@ impl ClipboardMode {
         favorites_store: ClipboardStore,
         favorites_path: Option<PathBuf>,
         content_region: ContentRegions,
+        ui_icons: CBUiIcons,
     ) -> Self {
         let mut mode = Self {
             content_region,
@@ -337,6 +345,7 @@ impl ClipboardMode {
             footer_buf: String::with_capacity(32),
             query_lower_buf: String::with_capacity(64),
             entry_lower_buf: String::with_capacity(256),
+            ui_icons,
         };
         mode.order_by_query("");
         mode
@@ -456,19 +465,17 @@ impl ClipboardMode {
 
             // Draw tab text label or icon (tinted to match text)
             let txt_color_bgr = (!is_tab_selected).then_some(sconf::DIM_TXT_BGR);
-            match tab.get_icon() {
+            match tab.get_icon(&self.ui_icons) {
                 Some(icon) => {
                     let tint_bgr = txt_color_bgr.unwrap_or_else(|| renderer.list_text.get_color_bgr());
+                    let icon_size_px = icon.get_size_px();
                     let icon_pos = (
-                        tab_rect.x + (tab_rect.w - sconf::ICON_SIZE) / 2,
-                        tab_rect.y + (tab_rect.h - sconf::ICON_SIZE) / 2,
+                        tab_rect.x + (tab_rect.w - icon_size_px) / 2,
+                        tab_rect.y + (tab_rect.h - icon_size_px) / 2,
                     );
-                    renderer.display_buffer.draw_icon_tinted(
-                        renderer.icons.get_reserved_pixels(icon),
-                        sconf::ICON_SIZE,
-                        icon_pos,
-                        tint_bgr,
-                    );
+                    renderer
+                        .display_buffer
+                        .draw_icon_tinted(icon.get_pixels(), icon_size_px, icon_pos, tint_bgr);
                 }
                 None => renderer.list_text.draw_text_center(
                     &mut renderer.display_buffer,
@@ -664,12 +671,14 @@ impl Mode for ClipboardMode {
 
             // Draw the entry kind icon on far left
             let entry_draw_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-            let icon_y = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
-            renderer.display_buffer.draw_icon(
-                renderer.icons.get_reserved_pixels(entry.kind.get_icon()),
-                sconf::ICON_SIZE,
-                (entry_draw_rect.x, icon_y),
-            );
+            // Note: The icon is centered in the same slot the app icons use, so the text lines up
+            let kind_icon = self.ui_icons.get_kind_icon(entry.kind);
+            let icon_size_px = kind_icon.get_size_px();
+            let icon_x = entry_draw_rect.x + (sconf::ICON_SIZE - icon_size_px) / 2;
+            let icon_y = entry_draw_rect.y + (entry_draw_rect.h - icon_size_px) / 2;
+            renderer
+                .display_buffer
+                .draw_icon(kind_icon.get_pixels(), icon_size_px, (icon_x, icon_y));
 
             // The preview is a single line, so it only needs fitting to the row's width
             // Note: Paths lose their start instead of their end, so the file name stays visible
@@ -719,10 +728,11 @@ impl Mode for ClipboardMode {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClipboardMode, ClipboardStore, ContentRegions, Layout, Mode, StoreKind, cbconf, write_age_and_size,
+        CBUiIcons, ClipboardMode, ClipboardStore, ContentRegions, Mode, StoreKind, cbconf, write_age_and_size,
         write_large_text_preview_str, write_lowercase, write_multi_path_preview_str, write_path_preview_str,
         write_small_text_preview_str, write_url_preview_str,
     };
+    use crate::imports::layout::Layout;
 
     #[test]
     fn url_preview_keeps_the_start() {
@@ -876,6 +886,7 @@ mod tests {
             ClipboardStore::new(StoreKind::Favorites),
             None,
             make_test_regions(),
+            CBUiIcons::new_placeholders(),
         )
     }
 
@@ -888,6 +899,7 @@ mod tests {
             ClipboardStore::new(StoreKind::Favorites),
             Some(favorites_path.clone()),
             make_test_regions(),
+            CBUiIcons::new_placeholders(),
         );
 
         // Select the second history entry and favorite it
@@ -937,6 +949,7 @@ mod tests {
             store_with_entries(StoreKind::Favorites, &["fav b", "fav a"]),
             Some(favorites_path.clone()),
             make_test_regions(),
+            CBUiIcons::new_placeholders(),
         );
         // Note: Without this the test could send requests to a real daemon (this machine's clipboard history!)
         mode.is_daemon_running = false;
@@ -967,6 +980,7 @@ mod tests {
             store_with_entries(StoreKind::Favorites, &["fav a", "fav b", "fav c"]),
             None,
             make_test_regions(),
+            CBUiIcons::new_placeholders(),
         );
         mode.is_daemon_running = false; // See the test above
         mode.on_horizontal_arrow(-1, ""); // -> Favorite
@@ -1013,6 +1027,7 @@ mod tests {
             store_with_entries(StoreKind::Favorites, &["https://fav.example", "fav b"]),
             None,
             make_test_regions(),
+            CBUiIcons::new_placeholders(),
         );
         assert_eq!(mode.order, [0]);
         mode.on_horizontal_arrow(-1, ""); // -> Favorite

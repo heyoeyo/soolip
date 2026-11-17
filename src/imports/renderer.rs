@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::imports;
 use imports::config::shared as sconf;
-use imports::icons::{icon_set::IconSet, types::ReservedIcon};
+use imports::icons::loader::IconLoader;
 use imports::layout::{Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::PixelBuffer;
 use imports::text_rendering::TextBoxDrawer;
@@ -12,9 +12,9 @@ use imports::user_input::UserTextInput;
 
 /// What is drawn at the left of the input box to show which mode is active
 #[derive(Clone, Copy)]
-pub enum ModeIndicator {
-    Glyph(&'static str), // The character typed to enter the mode, drawn as text
-    Icon(ReservedIcon),  // A theme icon
+pub enum ModeIndicator<'a> {
+    Glyph(&'static str),                     // The character typed to enter the mode, drawn as text
+    Icon { pixels: &'a [u8], size_px: i32 }, // A square icon (premultiplied BGRA), centered in the indicator's slot
 }
 
 /// A small tag drawn at the right of the input box, which a mode can use to show some status
@@ -35,8 +35,8 @@ pub struct Renderer {
     pub list_text: TextBoxDrawer,
     pub list_text_small: TextBoxDrawer,
     pub layout: Layout,
-    pub icons: IconSet, // Every icon in the UI (mode icons, app icons). Modes add their own slots when created
-    scratch_string: String, // Re-used for text built on every draw, to avoid re-allocating
+    pub icon_loader: IconLoader, // Shared by the modes, which each keep their own loaded icons
+    scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
 }
 
 impl Renderer {
@@ -48,7 +48,7 @@ impl Renderer {
             list_text: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::LIST_FONT_SIZE_REGULAR),
             list_text_small: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::LIST_FONT_SIZE_SMALL),
             layout,
-            icons: IconSet::new(sconf::ICON_SIZE),
+            icon_loader: IconLoader::new(sconf::ICON_SIZE),
             scratch_string: String::with_capacity(64),
         }
     }
@@ -58,7 +58,7 @@ impl Renderer {
     pub fn draw_shared_background(
         &mut self,
         user_input: &UserTextInput,
-        mode_indicator: ModeIndicator,
+        mode_indicator: ModeIndicator<'_>,
         placeholder_str: &str,
         input_badge: Option<InputBadge>,
         is_focused: bool,
@@ -91,13 +91,10 @@ impl Renderer {
                     Some(sconf::DIM_TXT_BGR),
                 );
             }
-            ModeIndicator::Icon(icon) => {
-                let icon_y = full_query_rect.y + (full_query_rect.h - sconf::ICON_SIZE) / 2;
-                self.display_buffer.draw_icon(
-                    self.icons.get_reserved_pixels(icon),
-                    sconf::ICON_SIZE,
-                    (full_query_rect.x, icon_y),
-                );
+            ModeIndicator::Icon { pixels, size_px } => {
+                let icon_x = full_query_rect.x + (sconf::ICON_SIZE - size_px) / 2;
+                let icon_y = full_query_rect.y + (full_query_rect.h - size_px) / 2;
+                self.display_buffer.draw_icon(pixels, size_px, (icon_x, icon_y));
             }
         }
 

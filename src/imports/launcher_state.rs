@@ -81,11 +81,12 @@ impl LauncherState {
         let redraw_start = Instant::now();
         self.needs_redraw = false;
 
-        let (mode_icon, mode_placeholder) = self.mode_data.get_render_data();
+        // Note: The badge is fetched first because the mode indicator borrows from the mode data
         let input_badge = self.mode_data.get_mut().get_input_badge();
+        let (mode_indicator, mode_placeholder) = self.mode_data.get_render_data();
         self.renderer.draw_shared_background(
             &self.user_input,
-            mode_icon,
+            mode_indicator,
             mode_placeholder,
             input_badge,
             self.is_focused,
@@ -202,7 +203,7 @@ impl LauncherState {
             KeyAction::SwitchUi => self.request_ui_switch(),
             KeyAction::DebugDesktopEntry => {
                 if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
-                    appsearch.debug_desktop_entry(&mut self.renderer.icons);
+                    appsearch.debug_desktop_entry(&mut self.renderer.icon_loader);
                 }
             }
         }

@@ -16,7 +16,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::imports;
 use imports::config::{clipboard as cbconf, shared as sconf};
-use imports::icons::types::ReservedIcon;
 use imports::xdg_pathing::{cache_home, runtime_dir};
 
 // The version is part of the magic, so a changed format is read as 'empty' instead of garbage
@@ -117,17 +116,6 @@ impl EntryKind {
 
         // If we get this far, assume it's text
         check_text_type(trimmed_str)
-    }
-
-    /// The icon drawn at the left of the entry's row
-    pub fn get_icon(self) -> ReservedIcon {
-        match self {
-            EntryKind::SmallText => ReservedIcon::CBSmallText,
-            EntryKind::LargeText => ReservedIcon::CBLargeText,
-            EntryKind::Url => ReservedIcon::CBUrl,
-            EntryKind::Path => ReservedIcon::CBPath,
-            EntryKind::MultiPath => ReservedIcon::CBMultiPath,
-        }
     }
 }
 

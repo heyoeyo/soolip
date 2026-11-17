@@ -6,6 +6,7 @@ use app_list::{AppList, print_desktop_entry_info};
 use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::icon_set::IconSet;
+use imports::icons::loader::IconLoader;
 use imports::layout::ContentRegions;
 use imports::renderer::Renderer;
 use imports::system_access::show_notification;
@@ -14,6 +15,7 @@ use launch::launch;
 /// The default mode: the list of installed apps, filtered by the query, where Enter launches the selected one.
 pub struct AppSearchMode {
     apps_list: AppList,          // Re-filtered whenever the query changes
+    icons: IconSet,              // App icons, loaded on first use
     icon_atlas_start_idx: usize, // Index of the first icon data entry belonging to apps
     content_region: ContentRegions,
 }
@@ -21,10 +23,12 @@ pub struct AppSearchMode {
 impl AppSearchMode {
     pub fn new(renderer: &mut Renderer) -> Self {
         let (apps_list, icon_names) = AppList::read_system_entries(appconf::TERMINAL_EXEC.is_some());
-        let icon_atlas_start_idx = renderer.icons.append_app_names(icon_names);
+        let mut icons = IconSet::new(sconf::ICON_SIZE);
+        let icon_atlas_start_idx = icons.append_app_names(icon_names);
 
         Self {
             apps_list,
+            icons,
             icon_atlas_start_idx,
             content_region: renderer.layout.get_content_regions(0),
         }
@@ -36,12 +40,13 @@ impl AppSearchMode {
     }
 
     /// Prints (and shows a notification of) where the selected app's desktop file is
-    pub fn debug_desktop_entry(&self, icons: &mut IconSet) {
+    pub fn debug_desktop_entry(&self, icon_loader: &mut IconLoader) {
         if let Some((app_index, app, details)) = self.apps_list.get_selection() {
             println!();
             println!("--- {} ---", app.name);
             let desktop_path = print_desktop_entry_info(&details.id);
-            icons.print_info(self.icon_atlas_start_idx + app_index);
+            self.icons
+                .print_info(self.icon_atlas_start_idx + app_index, icon_loader);
             let path_text =
                 desktop_path.map_or_else(|| "desktop file not found".to_string(), |p| p.display().to_string());
             show_notification(&app.name, &path_text, 15000);
@@ -99,7 +104,8 @@ impl Mode for AppSearchMode {
             // Draw app icon on far left
             let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
             renderer.display_buffer.draw_icon(
-                renderer.icons.get_pixels(self.icon_atlas_start_idx + app_index),
+                self.icons
+                    .get_pixels(self.icon_atlas_start_idx + app_index, &mut renderer.icon_loader),
                 sconf::ICON_SIZE,
                 (entry_draw_rect.x, icon_y_cen),
             );
