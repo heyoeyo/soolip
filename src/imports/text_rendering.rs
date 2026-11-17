@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use fontdue::{Font, FontSettings, LineMetrics, Metrics};
 
@@ -12,14 +13,18 @@ const ELLIPSIS_STR: &str = "...";
 /// glyphs rasterized so far. The cache is keyed on `char` alone because the
 /// size is fixed for the lifetime of the config.
 pub struct FontConfig {
-    font: Font,
+    font: Rc<Font>, // Shared with the other sizes, since parsing a font is costly in time & memory
     size: f32,
     cache: HashMap<char, (Metrics, Vec<u8>)>,
 }
 
+/// Parses the font once, so it can be shared between every size we draw at
+pub fn load_font(font_bytes: &[u8]) -> Rc<Font> {
+    Rc::new(Font::from_bytes(font_bytes, FontSettings::default()).expect("Failed to parse embedded font"))
+}
+
 impl FontConfig {
-    pub fn new(font_bytes: &[u8], size: f32) -> Self {
-        let font = Font::from_bytes(font_bytes, FontSettings::default()).expect("Failed to parse embedded font");
+    pub fn new(font: Rc<Font>, size: f32) -> Self {
         Self { font, size, cache: HashMap::new() }
     }
 
@@ -29,6 +34,12 @@ impl FontConfig {
         self.cache
             .entry(ch)
             .or_insert_with(|| self.font.rasterize(ch, self.size))
+    }
+
+    /// Number of cached glyphs and the total bytes of their coverage bitmaps (not counting map/Vec overhead)
+    pub fn get_cache_stats(&self) -> (usize, usize) {
+        let bitmap_bytes = self.cache.values().map(|(_, coverage)| coverage.len()).sum();
+        (self.cache.len(), bitmap_bytes)
     }
 
     /// Font-wide ascent/descent at the configured size (independent of any text).
@@ -51,13 +62,18 @@ impl TextBoxDrawer {
         Self { font, color_bgr: DEFAULT_COLOR_BGR }
     }
 
+    /// (cached glyph count, bitmap bytes) for this drawer's glyph cache
+    pub fn get_cache_stats(&self) -> (usize, usize) {
+        self.font.get_cache_stats()
+    }
+
     /// The color used for text when no color is given to the draw methods
     pub fn get_color_bgr(&self) -> [u8; 3] {
         self.color_bgr
     }
 
-    pub fn new_from_font_bytes(font_bytes: &[u8], size: f32) -> Self {
-        Self::new(FontConfig::new(font_bytes, size))
+    pub fn new_from_font(font: Rc<Font>, size: f32) -> Self {
+        Self::new(FontConfig::new(font, size))
     }
 
     /// Offset from the top of a `height`-tall row down to the text baseline,
@@ -226,12 +242,12 @@ impl TextBoxDrawer {
 
 #[cfg(test)]
 mod tests {
-    use super::TextBoxDrawer;
+    use super::{TextBoxDrawer, load_font};
     use crate::imports::config::shared as sconf;
 
     #[test]
     fn truncating_the_start_keeps_the_end() {
-        let mut drawer = TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::LIST_FONT_SIZE_REGULAR);
+        let mut drawer = TextBoxDrawer::new_from_font(load_font(sconf::FONT_BYTES), sconf::LIST_FONT_SIZE_REGULAR);
         let path_str = "/some/path/to/folder/filename.txt";
         let full_w = drawer.text_width(path_str).ceil() as i32;
 

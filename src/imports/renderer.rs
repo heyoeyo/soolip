@@ -7,7 +7,7 @@ use imports::config::shared as sconf;
 use imports::icons::loader::IconLoader;
 use imports::layout::{Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::PixelBuffer;
-use imports::text_rendering::TextBoxDrawer;
+use imports::text_rendering::{TextBoxDrawer, load_font};
 use imports::user_input::UserTextInput;
 
 /// What is drawn at the left of the input box to show which mode is active
@@ -41,12 +41,13 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new(pixels: MmapMut, layout: Layout) -> Self {
+        let font = load_font(sconf::FONT_BYTES);
         Self {
             display_buffer: PixelBuffer::new(pixels, layout.size),
-            input_text: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::INPUT_FONT_SIZE),
-            footer_text: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::FOOTER_FONT_SIZE),
-            list_text: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::LIST_FONT_SIZE_REGULAR),
-            list_text_small: TextBoxDrawer::new_from_font_bytes(sconf::FONT_BYTES, sconf::LIST_FONT_SIZE_SMALL),
+            input_text: TextBoxDrawer::new_from_font(font.clone(), sconf::INPUT_FONT_SIZE),
+            footer_text: TextBoxDrawer::new_from_font(font.clone(), sconf::FOOTER_FONT_SIZE),
+            list_text: TextBoxDrawer::new_from_font(font.clone(), sconf::LIST_FONT_SIZE_REGULAR),
+            list_text_small: TextBoxDrawer::new_from_font(font, sconf::LIST_FONT_SIZE_SMALL),
             layout,
             icon_loader: IconLoader::new(sconf::ICON_SIZE),
             scratch_string: String::with_capacity(64),
@@ -171,6 +172,25 @@ impl Renderer {
                 self.display_buffer
                     .fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
             }
+        }
+    }
+
+    /// Prints how many glyphs each font size has cached, and their bitmap bytes, if enabled in the config.
+    pub fn print_glyph_cache_stats(&self) {
+        if imports::config::debug::PRINT_GLYPH_CACHE_STATS {
+            let drawers = [
+                ("input", &self.input_text),
+                ("footer", &self.footer_text),
+                ("list", &self.list_text),
+                ("list_small", &self.list_text_small),
+            ];
+            let mut total_bytes = 0;
+            for (name, drawer) in drawers {
+                let (glyph_count, bytes) = drawer.get_cache_stats();
+                total_bytes += bytes;
+                eprintln!("glyph cache [{name}]: {glyph_count} glyphs, {bytes} bytes");
+            }
+            eprintln!("glyph cache total: {total_bytes} bytes");
         }
     }
 
