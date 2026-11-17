@@ -40,6 +40,12 @@ impl LauncherState {
         }
     }
 
+    /// Saves what the modes want kept for next time, then ends the process. Every exit should go through here
+    pub fn quit(&mut self) -> ! {
+        self.mode_data.save_caches();
+        std::process::exit(0);
+    }
+
     /// Starts the other UI, which closes this one as part of starting up (see `instance_lock`)
     fn request_ui_switch(&mut self) {
         if self.is_ui_switch_requested {
@@ -106,12 +112,10 @@ impl LauncherState {
 
         let user_input = &mut self.user_input;
         match action {
-            KeyAction::Quit => {
-                std::process::exit(0);
-            }
+            KeyAction::Quit => self.quit(),
             KeyAction::Enter => match self.mode_data.on_enter(user_input.as_str()) {
                 EnterAction::Stay => {}
-                EnterAction::Exit => std::process::exit(0),
+                EnterAction::Exit => self.quit(),
                 EnterAction::UpdateInput { text_str } => {
                     user_input.set_text(&text_str);
                     query_changed = true;
@@ -201,6 +205,12 @@ impl LauncherState {
             KeyAction::Save => redraw = self.mode_data.get_mut().on_save(user_input.as_str()),
             KeyAction::Hide => redraw = self.mode_data.get_mut().on_hide(user_input.as_str()),
             KeyAction::SwitchUi => self.request_ui_switch(),
+            KeyAction::ClearCaches => {
+                if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
+                    appsearch.clear_caches();
+                    redraw = true;
+                }
+            }
             KeyAction::DebugDesktopEntry => {
                 if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
                     appsearch.debug_desktop_entry(&mut self.renderer.icon_loader);

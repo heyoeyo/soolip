@@ -7,6 +7,9 @@ use wl_seat::WlSeat;
 
 // Custom library imports
 mod imports;
+use imports::caching::app_list_cache::clear_entry_cache_file;
+use imports::caching::binary_io::get_cache_folder_path;
+use imports::caching::icon_cache::clear_icon_cache_file;
 use imports::config as conf;
 use imports::daemon::run_clipboard_daemon;
 use imports::display_modes::UiKind;
@@ -21,6 +24,7 @@ use imports::wayland::wl_window::WaylandWindow;
 enum RunMode {
     Window(UiKind),  // Pops up the window, showing the app launcher (default) or the clipboard history
     ClipboardDaemon, // Headless, records clipboard history in the background
+    ClearCache,      // Deletes the saved caches and exits
 }
 
 impl RunMode {
@@ -37,6 +41,7 @@ impl RunMode {
             Some(conf::shared::OPEN_AS_LAUNCHER_ARG) => RunMode::Window(UiKind::Launcher),
             Some(conf::shared::OPEN_AS_CLIPBOARD_ARG) => RunMode::Window(UiKind::Clipboard),
             Some(conf::shared::OPEN_AS_DAEMON_ARG) => RunMode::ClipboardDaemon,
+            Some(conf::shared::CLEAR_CACHE_ARG) => RunMode::ClearCache,
             Some(unknown_arg) => return Err(format!("Unknown argument '{unknown_arg}'")),
         };
         match arg_iter.next() {
@@ -48,7 +53,7 @@ impl RunMode {
 
 fn main() {
     let run_mode = RunMode::from_args().unwrap_or_else(|err_msg| {
-        eprintln!("{err_msg}\nUsage: launcher [--clipboard | --clipboard-daemon]");
+        eprintln!("{err_msg}\nUsage: launcher [--launcher | --clipboard | --daemon | --clear-cache]");
         std::process::exit(2);
     });
 
@@ -66,6 +71,21 @@ fn main() {
                 return;
             };
             run_clipboard_daemon(lock);
+            return;
+        }
+        RunMode::ClearCache => {
+            let cache_results = [
+                ("app icon", clear_icon_cache_file()),
+                ("app entry", clear_entry_cache_file()),
+            ];
+            for (cache_name, result) in cache_results {
+                match result {
+                    Ok(true) => println!("Cleared the {cache_name} cache"),
+                    Ok(false) => println!("No {cache_name} cache to clear"),
+                    Err(err) => eprintln!("Failed to clear the {cache_name} cache: {err}"),
+                }
+            }
+            println!("@ {}", get_cache_folder_path());
             return;
         }
     };
@@ -88,7 +108,7 @@ fn main() {
 
     let mut event_loop: EventLoop<'static, LauncherState> = EventLoop::try_new().expect("Failed to create event loop");
     let loop_handle = event_loop.handle();
-    insert_quit_source(&loop_handle, lock);
+    insert_quit_source(&loop_handle, lock, LauncherState::quit);
 
     // Key presses and key repeats send actions here; the loop hands them to LauncherState
     let (action_sender, action_channel) = channel::channel::<KeyAction>();

@@ -1,8 +1,9 @@
-mod app_list;
+pub mod app_list;
 mod launch;
 
 use crate::imports;
 use app_list::{AppList, print_desktop_entry_info};
+use imports::caching::app_list_cache;
 use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::atlas::IconAtlas;
@@ -33,6 +34,20 @@ impl AppSearchMode {
     /// Get total count of entries in the current (filtered) listing
     pub fn get_num_queried(&self) -> usize {
         self.apps_list.get_num_queried()
+    }
+
+    /// Saves anything worth keeping for the next launch (e.g. newly loaded icons). Call this before exiting
+    pub fn save_caches(&self) {
+        self.icons.save_cache_if_changed();
+    }
+
+    /// Throws away the saved caches (and what was loaded from them), so everything is loaded again from scratch.
+    /// Note: The app list itself isn't re-scanned until the next launch, only the icons are reloaded right away
+    pub fn clear_caches(&mut self) {
+        self.icons.clear_cache();
+        if let Err(err) = app_list_cache::clear_entry_cache_file() {
+            eprintln!("Failed to remove the app entry cache: {err}");
+        }
     }
 
     /// Prints (and shows a notification of) where the selected app's desktop file is

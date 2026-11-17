@@ -183,6 +183,7 @@ pub enum KeyAction {
     MoveToStart,
     MoveToEnd,
     DebugDesktopEntry,
+    ClearCaches,
     SwitchUi,         // Closes this UI and opens the other one (launcher <-> clipboard)
     CycleMode(isize), // Varies by mode, used as an alternate 'left/right' input
     Tab,              // Up to the active mode (e.g. the clipboard switches between its tabs and the query)
@@ -195,7 +196,12 @@ impl KeyAction {
     fn is_repeatable(&self) -> bool {
         !matches!(
             self,
-            KeyAction::Save | KeyAction::Hide | KeyAction::Paste | KeyAction::Enter | KeyAction::AltEnter
+            KeyAction::Save
+                | KeyAction::Hide
+                | KeyAction::Paste
+                | KeyAction::Enter
+                | KeyAction::AltEnter
+                | KeyAction::ClearCaches
         )
     }
 }
@@ -228,6 +234,7 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool, alt: bool) -> 
         (k::KEY_Home, true) => Some(KeyAction::ScrollToStart),
         (k::KEY_End, true) => Some(KeyAction::ScrollToEnd),
         (k::KEY_i | k::KEY_I, true) => Some(KeyAction::DebugDesktopEntry),
+        (k::KEY_r | k::KEY_R, true) => Some(KeyAction::ClearCaches),
         (k::KEY_grave, true) => Some(KeyAction::SwitchUi),
         (k::KEY_v | k::KEY_V, true) => Some(KeyAction::Paste),
         (k::KEY_s | k::KEY_S, true) => Some(KeyAction::Save),

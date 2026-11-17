@@ -142,9 +142,7 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for LauncherState {
                 layer_surface.ack_configure(serial);
                 state.on_configure();
             }
-            LayerSurfaceEvent::Closed => {
-                std::process::exit(0);
-            }
+            LayerSurfaceEvent::Closed => state.quit(),
             _ => {}
         }
     }
@@ -186,10 +184,17 @@ impl Dispatch<XdgSurface, ()> for LauncherState {
 }
 
 impl Dispatch<XdgToplevel, ()> for LauncherState {
-    fn event(_: &mut Self, _: &XdgToplevel, event: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        _: &XdgToplevel,
+        event: xdg_toplevel::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         // Size suggestions in `Configure` are ignored for now; we keep our fixed size.
         if let xdg_toplevel::Event::Close = event {
-            std::process::exit(0);
+            state.quit();
         }
     }
 }

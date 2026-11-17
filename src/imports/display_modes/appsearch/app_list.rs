@@ -4,13 +4,14 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::imports;
+use imports::caching::app_list_cache;
 use imports::config as conf;
 use imports::list_selection::ListSelection;
 use imports::xdg_pathing as xdg;
 
 /// The hot part of an application: what drawing and filtering touch for many apps
 /// at a time. Everything else lives in the parallel `AppDetails`, at the same index.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AppEntry {
     pub name: String,       // Name that appears in menu
     pub name_lower: String, // Lowercase copy of name, for filtering by keystroke
@@ -20,7 +21,7 @@ pub struct AppEntry {
 
 /// The cold part of an application, read for one app at a time (launching,
 /// footer, debug info).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AppDetails {
     pub id: String,
     pub exec: String,            // Execution command (as written in the desktop file, minus field codes)
@@ -30,10 +31,11 @@ pub struct AppDetails {
 
 /// Everything parsed from one `.desktop` file, before it's split into `AppEntry`
 /// and `AppDetails`. Kept whole until after sorting so the two halves can't get out of step.
-struct ParsedEntry {
-    entry: AppEntry,
-    details: AppDetails,
-    icon_name: Option<String>,
+#[derive(Debug, PartialEq)]
+pub struct ParsedEntry {
+    pub entry: AppEntry,
+    pub details: AppDetails,
+    pub icon_name: Option<String>,
 }
 
 /// Directories that may contain `applications/*.desktop`, highest priority first
@@ -205,13 +207,13 @@ fn strip_field_codes(exec: &str) -> String {
 /// Scans the XDG application directories and returns all displayable apps,
 /// sorted by name. When the same file ID appears in several directories, the
 /// earliest (highest-priority) one wins. `has_terminal` is passed on to the parser.
-fn load_from_app_directories(has_terminal: bool) -> Vec<ParsedEntry> {
+fn load_from_app_directories(has_terminal: bool, app_dirs: &[PathBuf]) -> Vec<ParsedEntry> {
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut apps = Vec::new();
 
     let t1 = Instant::now();
-    for dir in application_dirs() {
-        let Ok(read_dir) = fs::read_dir(&dir) else {
+    for dir in app_dirs {
+        let Ok(read_dir) = fs::read_dir(dir) else {
             continue;
         };
         for entry in read_dir.flatten() {
@@ -260,8 +262,42 @@ impl AppList {
     /// `has_terminal` says whether a terminal command is configured; without one, terminal apps are left out.
     /// Also returns the `Icon=` values (theme names or paths) of each app, in the
     /// same order as the list's entries. The list itself doesn't keep them.
+    ///
+    /// The entries come from the saved cache file when it's still up to date (which skips reading every `.desktop`
+    /// file). Otherwise they're scanned for, and then saved for the next launch.
     pub fn read_system_entries(has_terminal: bool) -> (Self, Vec<Option<String>>) {
-        Self::from_parsed(load_from_app_directories(has_terminal))
+        // Note: The key includes when each directory was last changed, and it's made *before* scanning. If something
+        // changes during the scan, the saved file then looks out of date, so the next launch scans again
+        let app_dirs = application_dirs();
+        let cache_key = app_list_cache::build_cache_key(has_terminal, &app_dirs);
+        let cache_path = app_list_cache::get_entry_cache_path();
+
+        let timer = Instant::now();
+        let cached_entries = cache_path
+            .as_deref()
+            .and_then(|path| app_list_cache::read_entries(path, &cache_key));
+        let parsed_entries = match cached_entries {
+            Some(entries) => {
+                if conf::debug::PRINT_LOAD_TIMES {
+                    println!(
+                        "Loaded {} app entries from cache in {} us",
+                        entries.len(),
+                        timer.elapsed().as_micros()
+                    );
+                }
+                entries
+            }
+            None => {
+                let entries = load_from_app_directories(has_terminal, &app_dirs);
+                if let Some(path) = &cache_path
+                    && let Err(err) = app_list_cache::write_entries(path, &cache_key, &entries)
+                {
+                    eprintln!("Failed to save the app entry cache: {err}");
+                }
+                entries
+            }
+        };
+        Self::from_parsed(parsed_entries)
     }
 
     /// Splits the parsed apps into the parallel vecs, keeping their order.

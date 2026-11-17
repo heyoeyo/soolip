@@ -12,6 +12,7 @@ pub const WINDOWED: bool = false;
 pub const OPEN_AS_LAUNCHER_ARG: &str = "--launcher";
 pub const OPEN_AS_CLIPBOARD_ARG: &str = "--clipboard";
 pub const OPEN_AS_DAEMON_ARG: &str = "--daemon";
+pub const CLEAR_CACHE_ARG: &str = "--clear-cache";
 
 // Caching
 pub const DIR_SAVE_NAME: &str = "loip_launcher"; // Folder naming for data saved by this launcher

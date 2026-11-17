@@ -84,18 +84,23 @@ fn request_quit(lock_name: &[u8]) {
 
 /// Makes the event loop quit the process when something asks it to (by connecting to the lock).
 /// This takes over the lock listener, so it stays held for as long as the loop (and so the process) lives.
-pub fn insert_quit_source<D: 'static>(loop_handle: &LoopHandle<'static, D>, lock_listener: UnixListener) {
+/// `quit` is what's called to do the quitting (it's given the loop's data, so it can save things first).
+pub fn insert_quit_source<D: 'static>(
+    loop_handle: &LoopHandle<'static, D>,
+    lock_listener: UnixListener,
+    quit: fn(&mut D) -> !,
+) {
     lock_listener
         .set_nonblocking(true)
         .expect("Failed to set the instance lock to non-blocking");
     loop_handle
         .insert_source(
             Generic::new(lock_listener, Interest::READ, Mode::Level),
-            |_, listener, _| {
+            move |_, listener, data| {
                 // Note: Level-triggered, so a connection that isn't accepted here would keep waking the loop
                 if listener.accept().is_ok() {
                     println!("Asked to close by another launch, exiting");
-                    std::process::exit(0);
+                    quit(data);
                 }
                 Ok(PostAction::Continue)
             },

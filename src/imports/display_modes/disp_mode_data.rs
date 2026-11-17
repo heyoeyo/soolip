@@ -176,6 +176,14 @@ impl DisplayModeData {
         }
     }
 
+    /// Lets the modes save anything worth keeping for the next launch. Call this before exiting
+    /// Note: This includes modes that aren't being shown (e.g. the app list when in calculator mode)
+    pub fn save_caches(&self) {
+        if let DisplayModeData::Launcher(modes) = self {
+            modes.appsearch.save_caches();
+        }
+    }
+
     /// The app search mode, but only while it's the one being shown (for its debug keys)
     pub fn get_active_appsearch_mut(&mut self) -> Option<&mut AppSearchMode> {
         match self {
