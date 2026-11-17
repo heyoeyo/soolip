@@ -1,7 +1,6 @@
 use super::shared;
 
 // Mode settings
-pub const UI_ARG: &str = "--clipboard"; // Command line argument that starts the clipboard UI
 pub const HISTORY_FILE_NAME: &str = "cb_history"; // Written by the daemon, read by the clipboard UI
 pub const FAVORITES_FILE_NAME: &str = "cb_favorites"; // Written by the clipboard UI (Ctrl+S)
 pub const MAX_ENTRIES: usize = 50; // Oldest clipboard history entries are dropped past this

@@ -26,8 +26,8 @@ impl UiKind {
     /// The command line argument that starts this UI (the launcher is the default, so it needs none)
     pub fn get_cli_arg(self) -> Option<&'static str> {
         match self {
-            UiKind::Launcher => None,
-            UiKind::Clipboard => Some(conf::clipboard::UI_ARG),
+            UiKind::Launcher => Some(conf::shared::OPEN_AS_LAUNCHER_ARG),
+            UiKind::Clipboard => Some(conf::shared::OPEN_AS_CLIPBOARD_ARG),
         }
     }
 }

@@ -3,3 +3,5 @@ pub const SHOW_RENDER_TIME: bool = true;
 pub const SHOW_LOAD_TIME: bool = true;
 pub const PRINT_WAYLAND_MSGS: bool = false;
 pub const PRINT_DAEMON_MSGS: bool = false;
+
+pub const OPEN_CLIPBOARD_BY_DEFAULT: bool = false;

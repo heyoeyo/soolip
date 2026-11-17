@@ -8,6 +8,11 @@ pub const DEFAULT_REPEAT_DELAY: Duration = Duration::from_millis(400);
 pub const DEFAULT_REPEAT_INTERVAL: Duration = Duration::from_millis(100);
 pub const WINDOWED: bool = false;
 
+// Cli args
+pub const OPEN_AS_LAUNCHER_ARG: &str = "--launcher";
+pub const OPEN_AS_CLIPBOARD_ARG: &str = "--clipboard";
+pub const OPEN_AS_DAEMON_ARG: &str = "--daemon";
+
 // Caching
 pub const DIR_SAVE_NAME: &str = "loip_launcher"; // Folder naming for data saved by this launcher
 
