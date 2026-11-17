@@ -10,8 +10,8 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 xkbcommon = { version = "0.7", features = ["wayland"] }
 calloop = "0.14.4"
 calloop-wayland-source = "0.4.1"
-fontdue = "0.9.4"
 png = "0.18.1"
 resvg = { version = "0.48.1", default-features = false }
 tempfile = "3"
 memmap2 = "0.9"
+ab_glyph = "0.2.32"

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use fontdue::{Font, FontSettings, LineMetrics, Metrics};
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 
 use crate::imports::layout::Rect;
 use crate::imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
@@ -23,16 +23,11 @@ pub struct GlyphMetrics {
     pub advance_width: f32,
 }
 
-impl From<Metrics> for GlyphMetrics {
-    fn from(m: Metrics) -> Self {
-        Self {
-            width: m.width as u16,
-            height: m.height as u16,
-            xmin: m.xmin as i16,
-            ymin: m.ymin as i16,
-            advance_width: m.advance_width,
-        }
-    }
+/// Font-wide vertical measurements at a given size. Note: `descent` is negative (below the baseline).
+#[derive(Clone, Copy)]
+pub struct LineMetrics {
+    pub ascent: f32,
+    pub descent: f32,
 }
 
 /// Where a cached ASCII glyph's coverage bitmap lives within `FontConfig::ascii_arena`
@@ -47,23 +42,59 @@ struct GlyphSlot {
 /// Printable ASCII glyphs are looked up by index in `ascii_slots`, with all of their bitmaps stored
 /// back to back in one `arena` (filled lazily). Any other char goes through the `other_cache` map.
 pub struct FontConfig {
-    font: Rc<Font>, // Shared with the other sizes, since parsing a font is costly in time & memory
+    font: Rc<FontRef<'static>>, // Shared with the other sizes
     size: f32,
+    scale: PxScale,                                   // `size` converted to ab_glyph's scale
     ascii_indexing: [Option<GlyphSlot>; ASCII_COUNT], // Indexed by (char - ASCII_FIRST)
     ascii_arena: Vec<u8>,                             // Coverage bitmaps of every cached ASCII glyph
     non_ascii_bitmaps: HashMap<char, (GlyphMetrics, Vec<u8>)>,
 }
 
-/// Parses the font once, so it can be shared between every size we draw at
-pub fn load_font(font_bytes: &[u8]) -> Rc<Font> {
-    Rc::new(Font::from_bytes(font_bytes, FontSettings::default()).expect("Failed to parse embedded font"))
+/// Reads the font's table headers once, so it can be shared between every size we draw at
+/// Note: ab_glyph parses glyph outlines lazily from `font_bytes`, which is why these must be 'static
+pub fn load_font(font_bytes: &'static [u8]) -> Rc<FontRef<'static>> {
+    Rc::new(FontRef::try_from_slice(font_bytes).expect("Failed to parse embedded font"))
+}
+
+/// Rasterizes one glyph into a coverage bitmap (`width * height` bytes, row by row)
+fn rasterize_glyph(font: &FontRef<'static>, scale: PxScale, ch: char) -> (GlyphMetrics, Vec<u8>) {
+    let glyph_id = font.glyph_id(ch);
+    let advance_width = font.as_scaled(scale).h_advance(glyph_id);
+    let mut metrics = GlyphMetrics { width: 0, height: 0, xmin: 0, ymin: 0, advance_width };
+
+    // Note: glyphs without an outline (e.g. space) have no bitmap
+    let glyph = glyph_id.with_scale_and_position(scale, point(0.0, 0.0));
+    let Some(outlined) = font.outline_glyph(glyph) else {
+        return (metrics, Vec::new());
+    };
+
+    // The bounds are relative to the baseline with y pointing down, so the bitmap's bottom edge is max.y below it
+    let bounds = outlined.px_bounds();
+    let (width, height) = (bounds.width() as usize, bounds.height() as usize);
+    metrics.width = width as u16;
+    metrics.height = height as u16;
+    metrics.xmin = bounds.min.x as i16;
+    metrics.ymin = (-bounds.max.y) as i16;
+
+    let mut bitmap = vec![0u8; width * height];
+    outlined.draw(|x, y, coverage| {
+        bitmap[y as usize * width + x as usize] = (coverage * 255.0).round() as u8;
+    });
+    (metrics, bitmap)
 }
 
 impl FontConfig {
-    pub fn new(font: Rc<Font>, size: f32) -> Self {
+    pub fn new(font: Rc<FontRef<'static>>, size: f32) -> Self {
+        // Note: ab_glyph's scale is the ascent-to-descent height in pixels, whereas `size` is pixels per em,
+        // so convert to keep text the same size as it was with fontdue
+        let scale = match font.units_per_em() {
+            Some(units_per_em) => PxScale::from(size * font.height_unscaled() / units_per_em),
+            None => PxScale::from(size),
+        };
         Self {
             font,
             size,
+            scale,
             ascii_indexing: std::array::from_fn(|_| None),
             ascii_arena: Vec::new(),
             non_ascii_bitmaps: HashMap::new(),
@@ -76,18 +107,18 @@ impl FontConfig {
         // Note: chars below ASCII_FIRST wrap around to huge values, so one comparison covers both ends
         let ascii_idx = (ch as u32).wrapping_sub(ASCII_FIRST) as usize;
         if ascii_idx >= ASCII_COUNT {
-            let (metrics, coverage) = self.non_ascii_bitmaps.entry(ch).or_insert_with(|| {
-                let (metrics, coverage) = self.font.rasterize(ch, self.size);
-                (metrics.into(), coverage)
-            });
+            let (metrics, coverage) = self
+                .non_ascii_bitmaps
+                .entry(ch)
+                .or_insert_with(|| rasterize_glyph(&self.font, self.scale, ch));
             return (&*metrics, coverage.as_slice());
         }
 
         let slot = self.ascii_indexing[ascii_idx].get_or_insert_with(|| {
-            let (metrics, coverage) = self.font.rasterize(ch, self.size);
+            let (metrics, coverage) = rasterize_glyph(&self.font, self.scale, ch);
             let start = self.ascii_arena.len();
             self.ascii_arena.extend_from_slice(&coverage);
-            GlyphSlot { metrics: metrics.into(), start }
+            GlyphSlot { metrics, start }
         });
         let bitmap_len = slot.metrics.width as usize * slot.metrics.height as usize;
         (&slot.metrics, &self.ascii_arena[slot.start..slot.start + bitmap_len])
@@ -109,7 +140,8 @@ impl FontConfig {
 
     /// Font-wide ascent/descent at the configured size (independent of any text).
     pub fn line_metrics(&self) -> Option<LineMetrics> {
-        self.font.horizontal_line_metrics(self.size)
+        let scaled_font = self.font.as_scaled(self.scale);
+        Some(LineMetrics { ascent: scaled_font.ascent(), descent: scaled_font.descent() })
     }
 }
 
@@ -137,7 +169,7 @@ impl TextBoxDrawer {
         self.color_bgr
     }
 
-    pub fn new_from_font(font: Rc<Font>, size: f32) -> Self {
+    pub fn new_from_font(font: Rc<FontRef<'static>>, size: f32) -> Self {
         Self::new(FontConfig::new(font, size))
     }
 
