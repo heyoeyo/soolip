@@ -9,13 +9,49 @@ use crate::imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
 const DEFAULT_COLOR_BGR: [u8; 3] = [255, 255, 255];
 const ELLIPSIS_STR: &str = "...";
 
+const ASCII_FIRST: u32 = 32; // Space, the first printable ASCII char
+const ASCII_COUNT: usize = 95; // Printable ASCII is 32..=126
+
+/// The per-glyph measurements we use, in a compact form that doesn't depend on the font crate.
+/// Note: the bitmap is `width * height` bytes. `ymin` is the distance from the baseline up to the bitmap's bottom.
+#[derive(Clone, Copy)]
+pub struct GlyphMetrics {
+    pub width: u16,
+    pub height: u16,
+    pub xmin: i16,
+    pub ymin: i16,
+    pub advance_width: f32,
+}
+
+impl From<Metrics> for GlyphMetrics {
+    fn from(m: Metrics) -> Self {
+        Self {
+            width: m.width as u16,
+            height: m.height as u16,
+            xmin: m.xmin as i16,
+            ymin: m.ymin as i16,
+            advance_width: m.advance_width,
+        }
+    }
+}
+
+/// Where a cached ASCII glyph's coverage bitmap lives within `FontConfig::ascii_arena`
+struct GlyphSlot {
+    metrics: GlyphMetrics,
+    start: usize, // Byte offset of the bitmap in the arena (its length is metrics.width * metrics.height)
+}
+
 /// A font together with the pixel size it is rendered at, plus a cache of the
-/// glyphs rasterized so far. The cache is keyed on `char` alone because the
+/// glyphs rasterized so far. The cache doesn't need to key on size because the
 /// size is fixed for the lifetime of the config.
+/// Printable ASCII glyphs are looked up by index in `ascii_slots`, with all of their bitmaps stored
+/// back to back in one `arena` (filled lazily). Any other char goes through the `other_cache` map.
 pub struct FontConfig {
     font: Rc<Font>, // Shared with the other sizes, since parsing a font is costly in time & memory
     size: f32,
-    cache: HashMap<char, (Metrics, Vec<u8>)>,
+    ascii_indexing: [Option<GlyphSlot>; ASCII_COUNT], // Indexed by (char - ASCII_FIRST)
+    ascii_arena: Vec<u8>,                             // Coverage bitmaps of every cached ASCII glyph
+    non_ascii_bitmaps: HashMap<char, (GlyphMetrics, Vec<u8>)>,
 }
 
 /// Parses the font once, so it can be shared between every size we draw at
@@ -25,21 +61,50 @@ pub fn load_font(font_bytes: &[u8]) -> Rc<Font> {
 
 impl FontConfig {
     pub fn new(font: Rc<Font>, size: f32) -> Self {
-        Self { font, size, cache: HashMap::new() }
+        Self {
+            font,
+            size,
+            ascii_indexing: std::array::from_fn(|_| None),
+            ascii_arena: Vec::new(),
+            non_ascii_bitmaps: HashMap::new(),
+        }
     }
 
     /// Returns the glyph's metrics and coverage bitmap, rasterizing it on the
     /// first request and re-using the stored result afterwards.
-    pub fn rasterize(&mut self, ch: char) -> &(Metrics, Vec<u8>) {
-        self.cache
-            .entry(ch)
-            .or_insert_with(|| self.font.rasterize(ch, self.size))
+    pub fn rasterize(&mut self, ch: char) -> (&GlyphMetrics, &[u8]) {
+        // Note: chars below ASCII_FIRST wrap around to huge values, so one comparison covers both ends
+        let ascii_idx = (ch as u32).wrapping_sub(ASCII_FIRST) as usize;
+        if ascii_idx >= ASCII_COUNT {
+            let (metrics, coverage) = self.non_ascii_bitmaps.entry(ch).or_insert_with(|| {
+                let (metrics, coverage) = self.font.rasterize(ch, self.size);
+                (metrics.into(), coverage)
+            });
+            return (&*metrics, coverage.as_slice());
+        }
+
+        let slot = self.ascii_indexing[ascii_idx].get_or_insert_with(|| {
+            let (metrics, coverage) = self.font.rasterize(ch, self.size);
+            let start = self.ascii_arena.len();
+            self.ascii_arena.extend_from_slice(&coverage);
+            GlyphSlot { metrics: metrics.into(), start }
+        });
+        let bitmap_len = slot.metrics.width as usize * slot.metrics.height as usize;
+        (&slot.metrics, &self.ascii_arena[slot.start..slot.start + bitmap_len])
     }
 
-    /// Number of cached glyphs and the total bytes of their coverage bitmaps (not counting map/Vec overhead)
+    /// Number of cached glyphs and the total bytes of their coverage bitmaps (not counting table/map overhead)
     pub fn get_cache_stats(&self) -> (usize, usize) {
-        let bitmap_bytes = self.cache.values().map(|(_, coverage)| coverage.len()).sum();
-        (self.cache.len(), bitmap_bytes)
+        let ascii_count = self.ascii_indexing.iter().flatten().count();
+        let other_bytes: usize = self
+            .non_ascii_bitmaps
+            .values()
+            .map(|(_, coverage)| coverage.len())
+            .sum();
+        (
+            ascii_count + self.non_ascii_bitmaps.len(),
+            self.ascii_arena.len() + other_bytes,
+        )
     }
 
     /// Font-wide ascent/descent at the configured size (independent of any text).
@@ -188,8 +253,9 @@ impl TextBoxDrawer {
 
             // fontdue's ymin is the distance from the baseline up to the bottom
             // of the bitmap, so the top edge on screen is baseline - height - ymin.
-            let char_x = curr_x_pos.round() as i32 + metrics.xmin;
-            let char_y = rect.y + baseline - metrics.height as i32 - metrics.ymin;
+            let (glyph_w, glyph_h) = (metrics.width as usize, metrics.height as usize);
+            let char_x = curr_x_pos.round() as i32 + metrics.xmin as i32;
+            let char_y = rect.y + baseline - glyph_h as i32 - metrics.ymin as i32;
 
             // Step forward so we don't draw characters on top of one another
             curr_x_pos += metrics.advance_width;
@@ -197,9 +263,9 @@ impl TextBoxDrawer {
             // Clip the glyph to the buffer once, as the range of bitmap rows/cols that land on-screen
             // Note: a fully off-screen glyph gives an empty range (start >= end), so nothing is drawn
             let row_start = (-char_y).max(0) as usize;
-            let row_end = ((buf_h - char_y).max(0) as usize).min(metrics.height);
+            let row_end = ((buf_h - char_y).max(0) as usize).min(glyph_h);
             let col_start = (-char_x).max(0) as usize;
-            let col_end = ((buf_w - char_x).max(0) as usize).min(metrics.width);
+            let col_end = ((buf_w - char_x).max(0) as usize).min(glyph_w);
             if col_start >= col_end {
                 // Happens on every 'space' character
                 continue;
@@ -208,7 +274,7 @@ impl TextBoxDrawer {
             // Draw character into output buffer
             for row in row_start..row_end {
                 // Slice out just this row's visible bitmap pixels and the matching screen pixels
-                let row_offset = row * metrics.width;
+                let row_offset = row * glyph_w;
                 let coverage_row = &coverage[row_offset + col_start..row_offset + col_end];
                 let dst_start = ((char_y + row as i32) * buf_w + char_x + col_start as i32) as usize;
                 let dst_start_byte = dst_start * BYTES_PER_PIXEL;
