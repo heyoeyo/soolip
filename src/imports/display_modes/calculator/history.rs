@@ -1,4 +1,5 @@
 use crate::imports;
+use imports::caching::calculator_cache::{load_entries, save_entries};
 use imports::config as conf;
 use imports::list_selection::ListSelection;
 
@@ -14,13 +15,36 @@ struct HistoryEntry {
 pub struct CalcHistory {
     entries: Vec<HistoryEntry>, // Newest first, at most `conf::calc::NUM_HISTORY`
     selection: ListSelection,   // Rows are entries, scrolled once there are more entries than fit
+    is_changed: bool,           // True if entries differ from what was loaded (so need saving)
 }
 
 impl CalcHistory {
+    /// Starts with whatever history was saved by earlier launches
     pub fn new() -> Self {
+        let entries = load_entries()
+            .into_iter()
+            .take(conf::calculator::NUM_HISTORY)
+            .map(|(expr_str, result_str)| HistoryEntry { expr_str, result_str })
+            .collect();
         Self {
-            entries: Vec::new(),
+            entries,
             selection: ListSelection::new_unselected(),
+            is_changed: false,
+        }
+    }
+
+    /// Writes the history to its cache file, but only if it changed since loading
+    pub fn save_if_changed(&self) {
+        if !self.is_changed {
+            return;
+        }
+        let entry_strs: Vec<(&str, &str)> = self
+            .entries
+            .iter()
+            .map(|entry| (entry.expr_str.as_str(), entry.result_str.as_str()))
+            .collect();
+        if let Err(err) = save_entries(&entry_strs) {
+            eprintln!("Failed to save calculator history: {err}");
         }
     }
 
@@ -44,6 +68,7 @@ impl CalcHistory {
                 },
             );
             self.entries.truncate(conf::calculator::NUM_HISTORY);
+            self.is_changed = true;
         }
         Some(result_str)
     }
@@ -52,6 +77,23 @@ impl CalcHistory {
     pub fn get_selected_result(&self) -> Option<&str> {
         let row_idx = self.selection.get_selected()?;
         self.entries.get(row_idx).map(|entry| entry.result_str.as_str())
+    }
+
+    /// Removes the selected history row. Returns true if something was removed (so a redraw is needed).
+    /// The selection stays on the same row (now the next entry), or goes back to the input if the list is now empty.
+    pub fn remove_selected(&mut self, num_rows: usize) -> bool {
+        let Some(row_idx) = self.selection.get_selected().filter(|&idx| idx < self.entries.len()) else {
+            return false;
+        };
+        self.entries.remove(row_idx);
+        self.is_changed = true;
+
+        if self.entries.is_empty() {
+            self.selection.clear();
+        } else {
+            self.selection.clamp_to(self.entries.len(), num_rows);
+        }
+        true
     }
 
     /// Gives focus back to the input (e.g. because the user typed).

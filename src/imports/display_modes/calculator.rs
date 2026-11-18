@@ -44,6 +44,11 @@ impl CalculatorMode {
         }
     }
 
+    /// Saves the history for the next launch (only if it changed)
+    pub fn save_caches(&self) {
+        self.history.save_if_changed();
+    }
+
     /// Whether `query_str` is a complete expression that evaluates to a valid result
     pub fn is_valid_expression(query_str: &str) -> bool {
         evaluate(query_str.trim()).is_ok()
@@ -151,6 +156,11 @@ impl Mode for CalculatorMode {
             }
             None => EnterAction::Stay,
         }
+    }
+
+    /// Removes the selected history entry (the change is saved on exit)
+    fn on_hide(&mut self, _query_str: &str) -> bool {
+        self.history.remove_selected(self.layout.content_region.num_list_rows)
     }
 
     fn draw(&mut self, renderer: &mut Renderer) {

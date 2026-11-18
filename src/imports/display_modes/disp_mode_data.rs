@@ -181,6 +181,7 @@ impl DisplayModeData {
     pub fn save_caches(&self) {
         if let DisplayModeData::Launcher(modes) = self {
             modes.appsearch.save_caches();
+            modes.calculator.save_caches();
         }
     }
 
