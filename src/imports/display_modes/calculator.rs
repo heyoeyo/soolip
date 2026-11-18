@@ -123,6 +123,10 @@ impl CalculatorMode {
 }
 
 impl Mode for CalculatorMode {
+    fn on_mode_selected(&mut self) {
+        self.history.load_if_needed();
+    }
+
     fn on_query_changed(&mut self, query_str: &str) {
         // Typing (or any other change to the query) hands selection back to the input row
         self.history.reset_selection();

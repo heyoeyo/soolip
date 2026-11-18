@@ -137,8 +137,8 @@ impl DisplayModeData {
             };
 
             if may_need_calculator_switch && CalculatorMode::is_valid_expression(query_str) {
-                modes.active_mode = ActiveMode::Calculator;
-                modes.calculator.on_query_changed(query_str);
+                self.set_mode(ActiveMode::Calculator);
+                self.get_mut().on_query_changed(query_str);
             }
         }
 

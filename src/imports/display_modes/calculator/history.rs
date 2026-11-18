@@ -16,21 +16,31 @@ pub struct CalcHistory {
     entries: Vec<HistoryEntry>, // Newest first, at most `conf::calc::NUM_HISTORY`
     selection: ListSelection,   // Rows are entries, scrolled once there are more entries than fit
     is_changed: bool,           // True if entries differ from what was loaded (so need saving)
+    is_loaded: bool,            // True once saved history was read (see `load_if_needed`)
 }
 
 impl CalcHistory {
-    /// Starts with whatever history was saved by earlier launches
+    /// Starts empty. Call `load_if_needed` to bring in the history saved by earlier launches
     pub fn new() -> Self {
-        let entries = load_entries()
+        Self {
+            entries: Vec::new(),
+            selection: ListSelection::new_unselected(),
+            is_changed: false,
+            is_loaded: false,
+        }
+    }
+
+    /// Reads the saved history, the first time only
+    pub fn load_if_needed(&mut self) {
+        if self.is_loaded {
+            return;
+        }
+        self.entries = load_entries()
             .into_iter()
             .take(conf::calculator::NUM_HISTORY)
             .map(|(expr_str, result_str)| HistoryEntry { expr_str, result_str })
             .collect();
-        Self {
-            entries,
-            selection: ListSelection::new_unselected(),
-            is_changed: false,
-        }
+        self.is_loaded = true;
     }
 
     /// Writes the history to its cache file, but only if it changed since loading
