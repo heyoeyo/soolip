@@ -28,23 +28,14 @@ impl SpellcheckMode {
         }
     }
 
-    /// Starts hunspell (if needed) when the mode becomes active
-    pub fn warm_up(&mut self) {
-        if self.hunspell_proc.is_none() {
-            self.hunspell_proc = HunspellProcess::spawn().ok();
-        }
-    }
-
     /// Asks the persistent hunspell process about `word`, starting it if needed. Blocks until it answers.
     fn check_word(&mut self, word: &str) -> SpellcheckResponse {
-        if self.hunspell_proc.is_none() {
-            match HunspellProcess::spawn() {
-                Ok(process) => self.hunspell_proc = Some(process),
+        let process = match &mut self.hunspell_proc {
+            Some(process) => process,
+            None => match HunspellProcess::spawn() {
+                Ok(process) => self.hunspell_proc.insert(process),
                 Err(err) => return SpellcheckResponse::Unavailable(format!("Couldn't run hunspell: {err}")),
-            }
-        }
-        let Some(process) = self.hunspell_proc.as_mut() else {
-            return unavailable_response();
+            },
         };
         match process.query(word) {
             Ok(output_str) => parse_hunspell_output(&output_str).unwrap_or_else(unavailable_response),
@@ -66,6 +57,13 @@ impl SpellcheckMode {
 }
 
 impl Mode for SpellcheckMode {
+    fn on_mode_selected(&mut self) {
+        // Note: Spawning doesn't block, so hunspell loads its dictionary while the user types
+        if self.hunspell_proc.is_none() {
+            self.hunspell_proc = HunspellProcess::spawn().ok();
+        }
+    }
+
     fn on_query_changed(&mut self, query_str: &str) {
         self.results = spell_query_word(query_str).map(|word| {
             let start = Instant::now();

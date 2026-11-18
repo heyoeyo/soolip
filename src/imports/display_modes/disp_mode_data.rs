@@ -151,8 +151,8 @@ impl DisplayModeData {
             DisplayModeData::Launcher(modes) => {
                 let is_changed = active_mode != modes.active_mode;
                 modes.active_mode = active_mode;
-                if is_changed && active_mode == ActiveMode::Spellcheck {
-                    modes.spellcheck.warm_up();
+                if is_changed {
+                    self.get_mut().on_mode_selected();
                 }
                 is_changed
             }
