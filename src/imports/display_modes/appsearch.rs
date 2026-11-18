@@ -11,6 +11,7 @@ use imports::icons::loader::IconLoader;
 use imports::layout::ContentRegions;
 use imports::renderer::Renderer;
 use imports::system_access::show_notification;
+use imports::text_rendering::Overflow;
 use launch::launch;
 
 /// The default mode: the list of installed apps, filtered by the query, where Enter launches the selected one.
@@ -127,7 +128,7 @@ impl Mode for AppSearchMode {
             let name_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
             renderer
                 .list_text
-                .draw_text(&mut renderer.display_buffer, &app.name, name_rect, None);
+                .draw_text(&mut renderer.display_buffer, &app.name, name_rect, None, Overflow::Clip);
 
             // Draw app type indicator (e.g. flatpak/terminal) if needed on far right
             if appconf::INDICATE_APP_TYPES {
@@ -137,6 +138,7 @@ impl Mode for AppSearchMode {
                         app_type,
                         name_rect,
                         Some(sconf::DIM_TXT_BGR),
+                        Overflow::Clip,
                     );
                 }
             }
@@ -146,15 +148,13 @@ impl Mode for AppSearchMode {
         if let Some((_, _, details)) = self.apps_list.get_selection() {
             if let Some(comment) = &details.comment {
                 let footer_text_rect = renderer.layout.footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
-                // Shorten the comment to fit the footer (only the selected one, so it's cheap)
-                let comment_trunc = renderer
-                    .footer_text
-                    .truncate_to_width_from_right(comment, footer_text_rect.w);
+                // Shorten the comment to fit the footer
                 renderer.footer_text.draw_text(
                     &mut renderer.display_buffer,
-                    &comment_trunc,
+                    comment,
                     footer_text_rect,
                     Some(sconf::DIM_TXT_BGR),
+                    Overflow::EllipsisRight,
                 );
             }
         }

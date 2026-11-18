@@ -9,6 +9,7 @@ use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::renderer::Renderer;
 use imports::system_access::copy_to_clipboard;
+use imports::text_rendering::Overflow;
 use parser::evaluate;
 use preview::CalcPreviewState;
 
@@ -104,20 +105,22 @@ impl CalculatorMode {
             );
 
             // Draw expression on the left (truncate if too long)
-            let expr_trunc = renderer
-                .list_text_small
-                .truncate_to_width_from_right(expr_str, expr_rect.w);
-            renderer
-                .list_text_small
-                .draw_text(&mut renderer.display_buffer, &expr_trunc, expr_rect, None);
+            renderer.list_text_small.draw_text(
+                &mut renderer.display_buffer,
+                expr_str,
+                expr_rect,
+                None,
+                Overflow::EllipsisRight,
+            );
 
             // Draw calculation result on the right
-            let result_trunc = renderer
-                .list_text_small
-                .truncate_to_width_from_right(result_str, result_rect.w);
-            renderer
-                .list_text_small
-                .draw_text_right(&mut renderer.display_buffer, &result_trunc, result_rect, None);
+            renderer.list_text_small.draw_text_right(
+                &mut renderer.display_buffer,
+                result_str,
+                result_rect,
+                None,
+                Overflow::EllipsisRight,
+            );
         }
     }
 }

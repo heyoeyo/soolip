@@ -145,6 +145,27 @@ impl FontConfig {
     }
 }
 
+/// What to do with text that is wider than its rectangle
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Overflow {
+    Clip,          // Draw everything (only the buffer's edges clip it)
+    EllipsisRight, // Drop the end of the text, e.g. "some very lo..."
+    EllipsisLeft,  // Drop the start of the text, e.g. "...ery long text"
+}
+
+/// Text to draw as up to three pieces (so truncating never needs a new string)
+struct FittedText<'a> {
+    before: &'static str,
+    kept: &'a str,
+    after: &'static str,
+}
+
+impl FittedText<'_> {
+    fn chars(&self) -> impl Iterator<Item = char> + '_ {
+        self.before.chars().chain(self.kept.chars()).chain(self.after.chars())
+    }
+}
+
 /// Draws single lines of text into rectangles: starting at the rectangle's left
 /// edge and vertically centered in it. The rectangle only positions the text;
 /// nothing is clipped to it (only to the buffer), so callers that want padding
@@ -187,18 +208,35 @@ impl TextBoxDrawer {
         text.chars().map(|ch| self.font.rasterize(ch).0.advance_width).sum()
     }
 
-    /// `text` cut so it fits within `max_w` pixels, ending in "..." if anything
-    /// was removed. Text that already fits is returned unchanged. If even the
-    /// ellipsis doesn't fit, the result is just the ellipsis.
-    pub fn truncate_to_width_from_right(&mut self, text: &str, max_w_px: i32) -> String {
+    /// Splits `text` into the pieces to draw so it fits within `max_w_px`, according to `overflow`.
+    /// Text that already fits is unchanged. If even the ellipsis doesn't fit, only the ellipsis remains.
+    fn get_fitted_text<'a>(&mut self, text: &'a str, max_w_px: i32, overflow: Overflow) -> FittedText<'a> {
+        let whole = FittedText { before: "", kept: text, after: "" };
         let max_w_px = max_w_px as f32;
-        if self.text_width(text) <= max_w_px {
-            return text.to_string();
+        if overflow == Overflow::Clip || self.text_width(text) <= max_w_px {
+            return whole;
         }
-
-        // Keep chars while there is still room for the ellipsis after them.
         let budget = max_w_px - self.text_width(ELLIPSIS_STR);
         let mut used = 0.0;
+
+        if overflow == Overflow::EllipsisLeft {
+            // Keep chars (working backwards from the end) while there is still room for the ellipsis before them
+            let mut keep_from_byte = text.len();
+            for (idx, ch) in text.char_indices().rev() {
+                used += self.font.rasterize(ch).0.advance_width;
+                if used > budget {
+                    break;
+                }
+                keep_from_byte = idx;
+            }
+            return FittedText {
+                before: ELLIPSIS_STR,
+                kept: text[keep_from_byte..].trim_start(),
+                after: "",
+            };
+        }
+
+        // Keep chars while there is still room for the ellipsis after them
         let mut keep_bytes = 0;
         for (idx, ch) in text.char_indices() {
             used += self.font.rasterize(ch).0.advance_width;
@@ -207,35 +245,16 @@ impl TextBoxDrawer {
             }
             keep_bytes = idx + ch.len_utf8();
         }
-
-        let mut out = text[..keep_bytes].trim_end().to_string();
-        out.push_str(ELLIPSIS_STR);
-        out
+        FittedText {
+            before: "",
+            kept: text[..keep_bytes].trim_end(),
+            after: ELLIPSIS_STR,
+        }
     }
 
-    /// Like `truncate_to_width`, but removes the start of (overly long) input strings
-    /// For example "some very long text" becomes: "...ery long text" (depending on the max pixel width)
-    pub fn truncate_to_width_from_left(&mut self, text: &str, max_w_px: i32) -> String {
-        let max_w_px = max_w_px as f32;
-        if self.text_width(text) <= max_w_px {
-            return text.to_string();
-        }
-
-        // Keep chars (working backwards from the end) while there is still room for the ellipsis before them.
-        let budget = max_w_px - self.text_width(ELLIPSIS_STR);
-        let mut used = 0.0;
-        let mut keep_from_byte = text.len();
-        for (idx, ch) in text.char_indices().rev() {
-            used += self.font.rasterize(ch).0.advance_width;
-            if used > budget {
-                break;
-            }
-            keep_from_byte = idx;
-        }
-
-        let mut out = String::from(ELLIPSIS_STR);
-        out.push_str(text[keep_from_byte..].trim_start());
-        out
+    /// Width in pixels of the pieces of `fitted` drawn together
+    fn get_fitted_width(&mut self, fitted: &FittedText) -> f32 {
+        fitted.chars().map(|ch| self.font.rasterize(ch).0.advance_width).sum()
     }
 
     /// Screen x of the caret when `before_caret` is the text to its left, for
@@ -255,11 +274,19 @@ impl TextBoxDrawer {
     }
 
     /// Like `draw_text`, but the text ends at the right edge of `rect` instead
-    /// of starting at the left.
-    pub fn draw_text_right(&mut self, buffer: &mut PixelBuffer, text: &str, rect: Rect, color_bgr: Option<[u8; 3]>) {
-        let text_w = self.text_width(text).round() as i32;
+    /// of starting at the left. Text wider than `rect` is handled according to `overflow`.
+    pub fn draw_text_right(
+        &mut self,
+        buffer: &mut PixelBuffer,
+        text: &str,
+        rect: Rect,
+        color_bgr: Option<[u8; 3]>,
+        overflow: Overflow,
+    ) {
+        let fitted = self.get_fitted_text(text, rect.w, overflow);
+        let text_w = self.get_fitted_width(&fitted).round() as i32;
         let rect = Rect { x: rect.right() - text_w, w: text_w, ..rect };
-        self.draw_text(buffer, text, rect, color_bgr);
+        self.draw_fitted(buffer, &fitted, rect, color_bgr);
     }
 
     /// Like `draw_text`, but the text is centered horizontally in `rect`. Text wider
@@ -271,16 +298,29 @@ impl TextBoxDrawer {
             w: text_w,
             ..rect
         };
-        self.draw_text(buffer, text, rect, color_bgr);
+        self.draw_text(buffer, text, rect, color_bgr, Overflow::Clip);
     }
 
-    pub fn draw_text(&mut self, buffer: &mut PixelBuffer, text: &str, rect: Rect, color_bgr: Option<[u8; 3]>) {
+    /// Draws `text` starting at the left of `rect`, handling text wider than `rect` according to `overflow`
+    pub fn draw_text(
+        &mut self,
+        buffer: &mut PixelBuffer,
+        text: &str,
+        rect: Rect,
+        color_bgr: Option<[u8; 3]>,
+        overflow: Overflow,
+    ) {
+        let fitted = self.get_fitted_text(text, rect.w, overflow);
+        self.draw_fitted(buffer, &fitted, rect, color_bgr);
+    }
+
+    fn draw_fitted(&mut self, buffer: &mut PixelBuffer, fitted: &FittedText, rect: Rect, color_bgr: Option<[u8; 3]>) {
         let txt_color = color_bgr.unwrap_or(self.color_bgr);
         let (buf_w, buf_h) = buffer.get_wh();
         let baseline = self.baseline(rect.h);
 
         let mut curr_x_pos: f32 = rect.x as f32;
-        for ch in text.chars() {
+        for ch in fitted.chars() {
             let (metrics, coverage) = self.font.rasterize(ch);
 
             // fontdue's ymin is the distance from the baseline up to the bottom
@@ -340,7 +380,7 @@ impl TextBoxDrawer {
 
 #[cfg(test)]
 mod tests {
-    use super::{TextBoxDrawer, load_font};
+    use super::{Overflow, TextBoxDrawer, load_font};
     use crate::imports::config::shared as sconf;
 
     #[test]
@@ -350,16 +390,18 @@ mod tests {
         let full_w = drawer.text_width(path_str).ceil() as i32;
 
         // Fits, so it's unchanged
-        assert_eq!(drawer.truncate_to_width_from_left(path_str, full_w), path_str);
+        let fitted = drawer.get_fitted_text(path_str, full_w, Overflow::EllipsisLeft);
+        assert_eq!((fitted.before, fitted.kept, fitted.after), ("", path_str, ""));
 
         // Doesn't fit, so only the end is kept (and it's still within the width)
-        let fitted_str = drawer.truncate_to_width_from_left(path_str, full_w / 2);
-        assert!(fitted_str.starts_with("..."));
-        assert!(fitted_str.ends_with("filename.txt"));
-        assert!(fitted_str.len() < path_str.len());
-        assert!(drawer.text_width(&fitted_str) <= (full_w / 2) as f32);
+        let fitted = drawer.get_fitted_text(path_str, full_w / 2, Overflow::EllipsisLeft);
+        assert_eq!(fitted.before, "...");
+        assert!(fitted.kept.ends_with("filename.txt"));
+        assert!(fitted.kept.len() < path_str.len());
+        assert!(drawer.get_fitted_width(&fitted) <= (full_w / 2) as f32);
 
         // Not even room for the ellipsis
-        assert_eq!(drawer.truncate_to_width_from_left(path_str, 1), "...");
+        let fitted = drawer.get_fitted_text(path_str, 1, Overflow::EllipsisLeft);
+        assert_eq!((fitted.before, fitted.kept, fitted.after), ("...", "", ""));
     }
 }

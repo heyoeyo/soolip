@@ -11,6 +11,7 @@ use imports::layout::{ContentRegions, Layout};
 use imports::list_selection::ListSelection;
 use imports::renderer::Renderer;
 use imports::system_access::{copy_to_clipboard, show_notification};
+use imports::text_rendering::Overflow;
 
 /// Spell-check mode: suggestions for the last word typed, where Enter copies the selected one.
 pub struct SpellcheckMode {
@@ -131,6 +132,7 @@ impl Mode for SpellcheckMode {
                 note_str,
                 footer_text_rect,
                 Some(sconf::DIM_TXT_BGR),
+                Overflow::Clip,
             );
         }
     }

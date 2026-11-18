@@ -7,7 +7,7 @@ use imports::config::shared as sconf;
 use imports::icons::loader::IconLoader;
 use imports::layout::{Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::PixelBuffer;
-use imports::text_rendering::{TextBoxDrawer, load_font};
+use imports::text_rendering::{Overflow, TextBoxDrawer, load_font};
 use imports::user_input::UserTextInput;
 
 /// What is drawn at the left of the input box to show which mode is active
@@ -101,8 +101,13 @@ impl Renderer {
 
         // Draw input query text
         let query_txt_rect = full_query_rect.skip_left(sconf::ICON_SIZE + sconf::MODE_ICON_GAP);
-        self.input_text
-            .draw_text(&mut self.display_buffer, text, query_txt_rect, txt_color);
+        self.input_text.draw_text(
+            &mut self.display_buffer,
+            text,
+            query_txt_rect,
+            txt_color,
+            Overflow::Clip,
+        );
         let caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
         let caret_y = self.input_text.caret_y_range(query_txt_rect);
         self.display_buffer.draw_vline(caret_x, caret_y, sconf::CARET_BGRA);
@@ -205,6 +210,7 @@ impl Renderer {
                 &self.scratch_string,
                 footer_text_rect,
                 Some(sconf::DIM_TXT_BGR),
+                Overflow::Clip,
             );
         }
     }

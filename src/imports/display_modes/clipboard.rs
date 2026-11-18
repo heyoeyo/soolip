@@ -14,6 +14,7 @@ use imports::layout::{ContentRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::renderer::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
+use imports::text_rendering::Overflow;
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 use ui_icons::{CBUiIcons, UiIconData};
 
@@ -684,17 +685,13 @@ impl Mode for ClipboardMode {
             // Note: Paths lose their start instead of their end, so the file name stays visible
             let text_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
             let preview_str = &active_list.preview_strs[entry_idx];
-            let fitted_str = match entry.kind {
-                EntryKind::Path => renderer
-                    .list_text_small
-                    .truncate_to_width_from_left(preview_str, text_rect.w),
-                _ => renderer
-                    .list_text_small
-                    .truncate_to_width_from_right(preview_str, text_rect.w),
+            let overflow = match entry.kind {
+                EntryKind::Path => Overflow::EllipsisLeft,
+                _ => Overflow::EllipsisRight,
             };
             renderer
                 .list_text_small
-                .draw_text(&mut renderer.display_buffer, &fitted_str, text_rect, None);
+                .draw_text(&mut renderer.display_buffer, preview_str, text_rect, None, overflow);
         }
 
         // Show how long ago the selected entry was copied, and its size, in the footer
@@ -712,6 +709,7 @@ impl Mode for ClipboardMode {
                 &self.footer_buf,
                 footer_text_rect,
                 Some(sconf::DIM_TXT_BGR),
+                Overflow::Clip,
             );
         } else if self.active_tab == ClipboardTab::Favorite && self.favorites_list.store.get_entries().is_empty() {
             // Note: With no favorites yet, the (otherwise empty) footer says how to add one
@@ -720,6 +718,7 @@ impl Mode for ClipboardMode {
                 EMPTY_FAVORITES_HINT_STR,
                 footer_text_rect,
                 Some(sconf::DIM_TXT_BGR),
+                Overflow::Clip,
             );
         }
     }
