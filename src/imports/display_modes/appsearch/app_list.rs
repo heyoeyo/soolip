@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::imports;
-use imports::caching::app_list_cache;
+use imports::caching::appsearch_cache::{self, IconSlots};
 use imports::config as conf;
 use imports::list_selection::ListSelection;
 use imports::xdg_pathing as xdg;
@@ -263,41 +263,52 @@ impl AppList {
     /// Also returns the `Icon=` values (theme names or paths) of each app, in the
     /// same order as the list's entries. The list itself doesn't keep them.
     ///
-    /// The entries come from the saved cache file when it's still up to date (which skips reading every `.desktop`
-    /// file). Otherwise they're scanned for, and then saved for the next launch.
-    pub fn read_system_entries(has_terminal: bool) -> (Self, Vec<Option<String>>) {
+    /// The entries come from the saved app cache file when it's still up to date (which skips reading every
+    /// `.desktop` file). Otherwise they're scanned for, and a new cache file is made for the next launch.
+    /// The file also holds the apps' icons, so its icon slots are returned as well (None if there's no usable file).
+    /// `icon_key` and `bytes_per_icon` describe the icons, as the file is only used if they match what it was made
+    /// with.
+    pub fn read_system_entries(
+        has_terminal: bool,
+        icon_key: &str,
+        bytes_per_icon: usize,
+    ) -> (Self, Vec<Option<String>>, Option<IconSlots>) {
         // Note: The key includes when each directory was last changed, and it's made *before* scanning. If something
         // changes during the scan, the saved file then looks out of date, so the next launch scans again
         let app_dirs = application_dirs();
-        let cache_key = app_list_cache::build_cache_key(has_terminal, &app_dirs);
-        let cache_path = app_list_cache::get_entry_cache_path();
+        let cache_key = format!(
+            "{};icons={icon_key}",
+            appsearch_cache::build_app_key(has_terminal, &app_dirs)
+        );
+        let cache_path = appsearch_cache::get_app_cache_path();
 
         let timer = Instant::now();
-        let cached_entries = cache_path
+        let opened_cache = cache_path
             .as_deref()
-            .and_then(|path| app_list_cache::read_entries(path, &cache_key));
-        let parsed_entries = match cached_entries {
-            Some(entries) => {
+            .and_then(|path| appsearch_cache::open_app_cache(path, &cache_key, bytes_per_icon));
+        let (parsed_entries, icon_slots) = match opened_cache {
+            Some(opened) => {
                 if conf::debug::PRINT_LOAD_TIMES {
                     println!(
                         "Loaded {} app entries from cache in {} us",
-                        entries.len(),
+                        opened.entries.len(),
                         timer.elapsed().as_micros()
                     );
                 }
-                entries
+                (opened.entries, Some(opened.icon_slots))
             }
             None => {
                 let entries = load_from_app_directories(has_terminal, &app_dirs);
-                if let Some(path) = &cache_path
-                    && let Err(err) = app_list_cache::write_entries(path, &cache_key, &entries)
-                {
-                    eprintln!("Failed to save the app entry cache: {err}");
-                }
-                entries
+                let icon_slots = cache_path.as_deref().and_then(|path| {
+                    appsearch_cache::create_app_cache(path, &cache_key, bytes_per_icon, &entries)
+                        .map_err(|err| eprintln!("Failed to save the app cache: {err}"))
+                        .ok()
+                });
+                (entries, icon_slots)
             }
         };
-        Self::from_parsed(parsed_entries)
+        let (list, icon_names) = Self::from_parsed(parsed_entries);
+        (list, icon_names, icon_slots)
     }
 
     /// Splits the parsed apps into the parallel vecs, keeping their order.

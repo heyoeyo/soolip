@@ -3,10 +3,10 @@ mod launch;
 
 use crate::imports;
 use app_list::{AppList, print_desktop_entry_info};
-use imports::caching::app_list_cache;
+use imports::caching::appsearch_cache;
 use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
-use imports::icons::atlas::IconAtlas;
+use imports::icons::atlas::{IconAtlas, build_icon_key};
 use imports::icons::loader::IconLoader;
 use imports::layout::ContentRegions;
 use imports::renderer::Renderer;
@@ -22,11 +22,15 @@ pub struct AppSearchMode {
 
 impl AppSearchMode {
     pub fn new(renderer: &mut Renderer) -> Self {
-        let (apps_list, icon_names) = AppList::read_system_entries(appconf::TERMINAL_EXEC.is_some());
+        let (apps_list, icon_names, icon_slots) = AppList::read_system_entries(
+            appconf::TERMINAL_EXEC.is_some(),
+            &build_icon_key(sconf::ICON_SIZE),
+            IconAtlas::get_bytes_per_icon(sconf::ICON_SIZE),
+        );
 
         Self {
             apps_list,
-            icons: IconAtlas::new(sconf::ICON_SIZE, icon_names),
+            icons: IconAtlas::new(sconf::ICON_SIZE, icon_names, icon_slots),
             content_region: renderer.layout.get_content_regions(0),
         }
     }
@@ -45,8 +49,8 @@ impl AppSearchMode {
     /// Note: The app list itself isn't re-scanned until the next launch, only the icons are reloaded right away
     pub fn clear_caches(&mut self) {
         self.icons.clear_cache();
-        if let Err(err) = app_list_cache::clear_entry_cache_file() {
-            eprintln!("Failed to remove the app entry cache: {err}");
+        if let Err(err) = appsearch_cache::clear_app_cache_file() {
+            eprintln!("Failed to remove the app cache: {err}");
         }
     }
 

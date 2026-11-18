@@ -27,17 +27,6 @@ pub fn get_cache_file_path(file_name: &str) -> Option<PathBuf> {
     cache_home().map(|dir_path| dir_path.join(sconf::DIR_SAVE_NAME).join(file_name))
 }
 
-/// Writes `file_bytes` to `file_path`, replacing any previous file. The new version is written to a side file first
-/// and then renamed over the real one, so a reader never sees a half-written file.
-pub fn write_file_atomic(file_path: &Path, file_bytes: &[u8]) -> io::Result<()> {
-    if let Some(dir_path) = file_path.parent() {
-        fs::create_dir_all(dir_path)?;
-    }
-    let temp_path = file_path.with_extension("tmp");
-    fs::write(&temp_path, file_bytes)?;
-    fs::rename(&temp_path, file_path)
-}
-
 /// Removes the file at `file_path`. Returns true if there was a file to remove (not having one isn't an error)
 pub fn remove_file_if_exists(file_path: &Path) -> io::Result<bool> {
     match fs::remove_file(file_path) {

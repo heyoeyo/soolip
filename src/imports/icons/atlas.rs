@@ -1,11 +1,7 @@
-use std::collections::HashSet;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use crate::imports;
-use imports::caching::binary_io::write_file_atomic;
-use imports::caching::icon_cache::{
-    CachedIcon, IconCacheReader, clear_icon_cache_file, get_icon_cache_path, serialize_icon_cache,
-};
+use imports::caching::appsearch_cache::{IconSlots, SlotState};
 use imports::config::{debug as dbgconf, shared as sconf};
 use imports::icons::loader::IconLoader;
 use imports::pixel_buffer::BYTES_PER_PIXEL;
@@ -17,7 +13,8 @@ const MAGENTA_BGRA: [u8; BYTES_PER_PIXEL] = [255, 0, 255, 255]; // Opaque (so al
 enum IconState {
     NotLoaded,
     Missing,
-    Loaded,
+    Loaded, // Pixels are in the atlas's own buffer
+    Cached, // Pixels are used directly from the cache file's bytes (the slot is the same one as in the file)
 }
 
 /// A set of same-sized icons (e.g. one per app) packed into one buffer. Icons are loaded the first time they're
@@ -25,8 +22,9 @@ enum IconState {
 /// of icon names the atlas was created with. Icon data is stored at: slot * bytes per icon.
 /// Icons that are missing draw from a separate placeholder image.
 ///
-/// Loaded icons are saved to a cache file (see `save_cache_if_changed`) which is checked before the loader is used,
-/// so that icons only need to be found, decoded and scaled once, rather than on every launch.
+/// Loaded icons are saved into the app cache file (see `save_cache_if_changed`), whose slots are checked before the
+/// loader is used, so that icons only need to be found, decoded and scaled once, rather than on every launch.
+/// The file's slot `i` is for the icon at slot `i` here, since both follow the order of the apps.
 pub struct IconAtlas {
     size_px: i32,                    // Width/height of every slot
     icon_names: Vec<Option<String>>, // Theme icon name or absolute path for each slot (`None` if it has no icon)
@@ -34,15 +32,20 @@ pub struct IconAtlas {
     state: Vec<IconState>,
     bytes_per_icon: usize,
     missing_pixels: Vec<u8>,        // Image drawn in place of any missing icon
-    cache: Option<IconCacheReader>, // Icons saved by earlier runs (None if there's no usable cache file)
-    cache_key: String,
-    need_update_cache: bool,
+    cache_slots: Option<IconSlots>, // Icons saved by earlier runs (None if there's no usable cache file)
+    unsaved_slots: Vec<usize>,      // Slots that were loaded by the loader (not the cache), and aren't saved yet
 }
 
 impl IconAtlas {
-    /// Creates a (not yet loaded) slot for each name. Slots without a name are missing, so they draw the placeholder
-    pub fn new(size_px: i32, icon_names: Vec<Option<String>>) -> Self {
-        let bytes_per_icon = size_px as usize * size_px as usize * BYTES_PER_PIXEL;
+    /// The size in bytes of every icon of `size_px`. Note: The cache file needs this too, to check it matches
+    pub fn get_bytes_per_icon(size_px: i32) -> usize {
+        size_px as usize * size_px as usize * BYTES_PER_PIXEL
+    }
+
+    /// Creates a (not yet loaded) slot for each name. Slots without a name are missing, so they draw the placeholder.
+    /// `cache_slots` are the saved icons (they have to be for the same list of names, and made for this `size_px`)
+    pub fn new(size_px: i32, icon_names: Vec<Option<String>>, cache_slots: Option<IconSlots>) -> Self {
+        let bytes_per_icon = Self::get_bytes_per_icon(size_px);
         let mut missing_pixels = vec![0; bytes_per_icon];
         for px in missing_pixels.chunks_exact_mut(BYTES_PER_PIXEL) {
             px.copy_from_slice(&MAGENTA_BGRA);
@@ -55,18 +58,10 @@ impl IconAtlas {
             })
             .collect();
 
-        let timer = Instant::now();
-        let cache_key = build_cache_key(size_px);
-        let cache = get_icon_cache_path().and_then(|path| IconCacheReader::open(&path, &cache_key, bytes_per_icon));
-        if dbgconf::PRINT_LOAD_TIMES {
-            match &cache {
-                Some(cache) => println!(
-                    "Opened icon cache ({} entries) in {} us",
-                    cache.get_entry_count(),
-                    timer.elapsed().as_micros()
-                ),
-                None => println!("No usable icon cache"),
-            }
+        // Note: A cache for a different number of apps can't be used (this shouldn't happen, but slots would be wrong)
+        let cache_slots = cache_slots.filter(|slots| slots.get_num_icons() == icon_names.len());
+        if dbgconf::PRINT_LOAD_TIMES && cache_slots.is_none() {
+            println!("No usable icon cache");
         }
 
         Self {
@@ -76,9 +71,8 @@ impl IconAtlas {
             icon_names,
             bytes_per_icon,
             missing_pixels,
-            cache,
-            cache_key,
-            need_update_cache: false,
+            cache_slots,
+            unsaved_slots: Vec::new(),
         }
     }
 
@@ -88,10 +82,15 @@ impl IconAtlas {
         if self.state[slot] == IconState::NotLoaded {
             self.load_icon(slot, loader);
         }
-        if self.state[slot] == IconState::Missing {
-            return &self.missing_pixels;
+        match self.state[slot] {
+            IconState::Loaded => self.get_slot_pixels(slot),
+            IconState::Cached => self
+                .cache_slots
+                .as_ref()
+                .and_then(|slots| slots.get_pixels(slot))
+                .unwrap_or(&self.missing_pixels),
+            IconState::Missing | IconState::NotLoaded => &self.missing_pixels,
         }
-        self.get_slot_pixels(slot)
     }
 
     fn get_slot_pixels(&self, slot: usize) -> &[u8] {
@@ -107,16 +106,13 @@ impl IconAtlas {
             return;
         };
         let timer = Instant::now();
-        let start = slot * self.bytes_per_icon;
-        let dst = &mut self.pixels[start..start + self.bytes_per_icon];
 
-        if let Some(cached_icon) = self.cache.as_ref().and_then(|cache| cache.get_icon(name)) {
-            self.state[slot] = match cached_icon {
-                CachedIcon::Loaded(cached_pixels) => {
-                    dst.copy_from_slice(cached_pixels);
-                    IconState::Loaded
-                }
-                CachedIcon::Missing => IconState::Missing,
+        // Note: Cached icons aren't copied, `get_pixels` borrows them from the cache file's bytes when drawing
+        let cached_state = self.cache_slots.as_ref().map(|slots| slots.get_state(slot));
+        if let Some(cached_state @ (SlotState::Loaded | SlotState::Missing)) = cached_state {
+            self.state[slot] = match cached_state {
+                SlotState::Loaded => IconState::Cached,
+                _ => IconState::Missing,
             };
             if dbgconf::PRINT_LOAD_TIMES {
                 println!("Loaded {} from cache in {} us", name, timer.elapsed().as_micros());
@@ -124,8 +120,10 @@ impl IconAtlas {
             return;
         }
 
+        let start = slot * self.bytes_per_icon;
+        let dst = &mut self.pixels[start..start + self.bytes_per_icon];
         let is_loaded = loader.load_named_icon(name, self.size_px, dst).is_some();
-        self.need_update_cache = true;
+        self.unsaved_slots.push(slot);
         if dbgconf::PRINT_LOAD_TIMES {
             println!("Loaded {} in {} us", name, timer.elapsed().as_micros());
         }
@@ -136,57 +134,41 @@ impl IconAtlas {
         };
     }
 
-    /// Writes the cache file, if any icon was loaded that the cache didn't already have. The file keeps what it had
-    /// before (so icons that weren't needed this time aren't forgotten), except for icons that no app uses any more.
+    /// Saves the icons that were loaded this run into the cache file (in place, only their own slots are written)
     pub fn save_cache_if_changed(&self) {
-        if !self.need_update_cache {
-            return;
-        }
-        let Some(file_path) = get_icon_cache_path() else {
+        let Some(slots) = &self.cache_slots else {
             return;
         };
+        if self.unsaved_slots.is_empty() {
+            return;
+        }
         let timer = Instant::now();
 
-        // Everything this run found out comes first, so it wins over anything the old file said about the same name
-        let mut icons: Vec<(&str, CachedIcon<'_>)> = Vec::with_capacity(self.icon_names.len());
-        for (slot, name) in self.icon_names.iter().enumerate() {
-            let Some(name) = name.as_deref() else {
-                continue;
+        for &slot in &self.unsaved_slots {
+            let save_result = match self.state[slot] {
+                IconState::Loaded => slots.save_slot(slot, Some(self.get_slot_pixels(slot))),
+                IconState::Missing => slots.save_slot(slot, None),
+                IconState::Cached | IconState::NotLoaded => continue,
             };
-            match self.state[slot] {
-                IconState::Loaded => icons.push((name, CachedIcon::Loaded(self.get_slot_pixels(slot)))),
-                IconState::Missing => icons.push((name, CachedIcon::Missing)),
-                IconState::NotLoaded => {}
+            if let Err(err) = save_result {
+                eprintln!("Failed to save the icon cache: {err}");
+                return;
             }
         }
-        if let Some(cache) = &self.cache {
-            let used_names: HashSet<&str> = self.icon_names.iter().flatten().map(String::as_str).collect();
-            icons.extend(cache.iter().filter(|(name, _)| used_names.contains(name)));
-        }
-
-        // Note: The build time is kept from the old file, so it says how long ago the cache was started from scratch
-        let built_secs = match &self.cache {
-            Some(cache) => cache.get_built_secs(),
-            None => get_unix_seconds_now(),
-        };
-        let file_bytes = serialize_icon_cache(&self.cache_key, self.bytes_per_icon, built_secs, &icons);
-        if let Err(err) = write_file_atomic(&file_path, &file_bytes) {
-            eprintln!("Failed to save the icon cache: {err}");
-        } else if dbgconf::PRINT_LOAD_TIMES {
+        if dbgconf::PRINT_LOAD_TIMES {
             println!(
-                "Saved icon cache ({} bytes) in {} us",
-                file_bytes.len(),
+                "Saved {} icons to cache in {} us",
+                self.unsaved_slots.len(),
                 timer.elapsed().as_micros()
             );
         }
     }
 
-    /// Removes the cache file and forgets everything loaded, so icons are loaded from scratch (as they're requested)
+    /// Forgets everything loaded, so icons are loaded from scratch (as they're requested). Nothing is saved after this
+    /// Note: This doesn't remove the cache file. Whoever clears the app cache file is responsible for that
     pub fn clear_cache(&mut self) {
-        if let Err(err) = clear_icon_cache_file() {
-            eprintln!("Failed to remove the icon cache: {err}");
-        }
-        self.cache = None;
+        self.cache_slots = None;
+        self.unsaved_slots.clear();
         for (state, name) in self.state.iter_mut().zip(&self.icon_names) {
             if name.is_some() {
                 *state = IconState::NotLoaded;
@@ -208,7 +190,7 @@ impl IconAtlas {
 }
 
 /// The settings that decide which icons we'd find. A cache file made with different ones can't be trusted
-fn build_cache_key(size_px: i32) -> String {
+pub fn build_icon_key(size_px: i32) -> String {
     let icon_dir_strs: Vec<String> = data_search_dirs("icons")
         .iter()
         .map(|path| path.display().to_string())
@@ -219,10 +201,4 @@ fn build_cache_key(size_px: i32) -> String {
         size_px,
         icon_dir_strs.join(":")
     )
-}
-
-fn get_unix_seconds_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs())
 }

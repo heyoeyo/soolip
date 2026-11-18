@@ -7,9 +7,8 @@ use wl_seat::WlSeat;
 
 // Custom library imports
 mod imports;
-use imports::caching::app_list_cache::clear_entry_cache_file;
+use imports::caching::appsearch_cache::clear_app_cache_file;
 use imports::caching::binary_io::get_cache_folder_path;
-use imports::caching::icon_cache::clear_icon_cache_file;
 use imports::config as conf;
 use imports::daemon::run_clipboard_daemon;
 use imports::display_modes::UiKind;
@@ -74,16 +73,10 @@ fn main() {
             return;
         }
         RunMode::ClearCache => {
-            let cache_results = [
-                ("app icon", clear_icon_cache_file()),
-                ("app entry", clear_entry_cache_file()),
-            ];
-            for (cache_name, result) in cache_results {
-                match result {
-                    Ok(true) => println!("Cleared the {cache_name} cache"),
-                    Ok(false) => println!("No {cache_name} cache to clear"),
-                    Err(err) => eprintln!("Failed to clear the {cache_name} cache: {err}"),
-                }
+            match clear_app_cache_file() {
+                Ok(true) => println!("Cleared the app cache"),
+                Ok(false) => println!("No app cache to clear"),
+                Err(err) => eprintln!("Failed to clear the app cache: {err}"),
             }
             println!("@ {}", get_cache_folder_path());
             return;
