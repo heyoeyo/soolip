@@ -1,5 +1,6 @@
-use std::io::Write;
-use std::process::{Command, Stdio};
+mod hunspell;
+use hunspell::HunspellProcess;
+
 use std::time::Instant;
 
 use crate::imports;
@@ -15,11 +16,44 @@ use imports::system_access::{copy_to_clipboard, show_notification};
 pub struct SpellcheckMode {
     results: Option<SpellcheckResults>, // None until a word has been typed, which shows a blank list
     content_region: ContentRegions,
+    hunspell_proc: Option<HunspellProcess>, // Background process used to handle actual spellchecking
 }
 
 impl SpellcheckMode {
     pub fn new(layout: &Layout) -> Self {
-        Self { results: None, content_region: layout.get_content_regions(0) }
+        Self {
+            results: None,
+            content_region: layout.get_content_regions(0),
+            hunspell_proc: None,
+        }
+    }
+
+    /// Starts hunspell (if needed) when the mode becomes active
+    pub fn warm_up(&mut self) {
+        if self.hunspell_proc.is_none() {
+            self.hunspell_proc = HunspellProcess::spawn().ok();
+        }
+    }
+
+    /// Asks the persistent hunspell process about `word`, starting it if needed. Blocks until it answers.
+    fn check_word(&mut self, word: &str) -> SpellcheckResponse {
+        if self.hunspell_proc.is_none() {
+            match HunspellProcess::spawn() {
+                Ok(process) => self.hunspell_proc = Some(process),
+                Err(err) => return SpellcheckResponse::Unavailable(format!("Couldn't run hunspell: {err}")),
+            }
+        }
+        let Some(process) = self.hunspell_proc.as_mut() else {
+            return unavailable_response();
+        };
+        match process.query(word) {
+            Ok(output_str) => parse_hunspell_output(&output_str).unwrap_or_else(unavailable_response),
+            Err(_) => {
+                // Dead process: drop it so the next query starts a fresh one
+                self.hunspell_proc = None;
+                unavailable_response()
+            }
+        }
     }
 
     /// Reports the current number of spellcheck matches (e.g. total row count in UI)
@@ -33,7 +67,14 @@ impl SpellcheckMode {
 
 impl Mode for SpellcheckMode {
     fn on_query_changed(&mut self, query_str: &str) {
-        self.results = spell_query_word(query_str).map(SpellcheckResults::for_word);
+        self.results = spell_query_word(query_str).map(|word| {
+            let start = Instant::now();
+            let check = self.check_word(word);
+            if conf::debug::PRINT_LOAD_TIMES {
+                println!("Spell-checked '{word}' in {} us", start.elapsed().as_micros());
+            }
+            SpellcheckResults::from_check(word, check)
+        });
     }
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
@@ -130,35 +171,11 @@ fn parse_hunspell_output(output: &str) -> Option<SpellcheckResponse> {
     }
 }
 
-/// Asks a fresh `hunspell` process about `word`. Blocks until it answers.
-fn check_word(word: &str) -> SpellcheckResponse {
-    let spawned = Command::new("hunspell")
-        .args(["-a", "-d", conf::spellcheck::LOCALE])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(err) => return SpellcheckResponse::Unavailable(format!("Couldn't run hunspell: {err}")),
-    };
-
-    // In ispell mode a line starting with `*`, `&`, `+` etc. is a command, and `^`
-    // says "treat the rest as text". Dropping stdin afterwards ends hunspell's input.
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = writeln!(stdin, "^{word}");
-    }
-
-    let output = match child.wait_with_output() {
-        Ok(output) => output,
-        Err(err) => return SpellcheckResponse::Unavailable(format!("hunspell failed: {err}")),
-    };
-    parse_hunspell_output(&String::from_utf8_lossy(&output.stdout)).unwrap_or_else(|| {
-        SpellcheckResponse::Unavailable(format!(
-            "No answer from hunspell (is the {} dictionary installed?)",
-            conf::spellcheck::LOCALE
-        ))
-    })
+fn unavailable_response() -> SpellcheckResponse {
+    SpellcheckResponse::Unavailable(format!(
+        "No answer from hunspell (is the {} dictionary installed?)",
+        conf::spellcheck::LOCALE
+    ))
 }
 
 /// The rows shown in spell-check mode: the suggestions for one word (or the word
@@ -170,16 +187,6 @@ struct SpellcheckResults {
 }
 
 impl SpellcheckResults {
-    /// Checks `word` with hunspell and builds the list from the answer.
-    fn for_word(word: &str) -> Self {
-        let start = Instant::now();
-        let check = check_word(word);
-        if conf::debug::PRINT_LOAD_TIMES {
-            println!("Spell-checked '{word}' in {} us", start.elapsed().as_micros());
-        }
-        Self::from_check(word, check)
-    }
-
     fn from_check(word: &str, check: SpellcheckResponse) -> Self {
         let mut list = Self {
             rows: Vec::new(),

@@ -151,6 +151,9 @@ impl DisplayModeData {
             DisplayModeData::Launcher(modes) => {
                 let is_changed = active_mode != modes.active_mode;
                 modes.active_mode = active_mode;
+                if is_changed && active_mode == ActiveMode::Spellcheck {
+                    modes.spellcheck.warm_up();
+                }
                 is_changed
             }
             DisplayModeData::Clipboard { .. } => false,
