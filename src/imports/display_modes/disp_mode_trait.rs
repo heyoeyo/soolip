@@ -1,5 +1,5 @@
 use crate::imports;
-use imports::renderer::{InputBadge, Renderer};
+use imports::renderer::{DebugRowRenderTimer, InputBadge, Renderer};
 
 /// A way to indicate a selection change to the current active mode
 pub enum SelectionChangeRequest {
@@ -70,6 +70,31 @@ pub trait Mode {
     /// Adjust selection of current mode. Returns true if anything changed (so a redraw is needed)
     fn change_selection(&mut self, request: SelectionChangeRequest) -> bool;
 
-    /// Draws the list area (and any footer text) over the shared background
-    fn draw(&mut self, renderer: &mut Renderer);
+    /// Draws the mode's header (above the list), if it has one. By default there isn't one
+    fn draw_header(&mut self, _renderer: &mut Renderer) {}
+
+    /// How many list rows currently have something to draw (never more than fit on screen)
+    fn get_num_visible_rows(&self) -> usize;
+
+    /// Draws the list row in visible slot `slot` (0 is the first visible row), based on the mode's current state.
+    /// Note: Draws everything for the row (including its selection highlight or divider) and stays inside the row
+    fn draw_row(&mut self, renderer: &mut Renderer, slot: usize);
+
+    /// Draws any text for the footer. By default there isn't any
+    fn draw_footer(&mut self, _renderer: &mut Renderer) {}
+
+    /// Draws the header, all visible rows and the footer over the shared background
+    fn draw_all(&mut self, renderer: &mut Renderer) {
+        self.draw_header(renderer);
+
+        let mut row_timer = DebugRowRenderTimer::default();
+        for slot in 0..self.get_num_visible_rows() {
+            row_timer.start_row();
+            self.draw_row(renderer, slot);
+            row_timer.finish_row();
+        }
+        row_timer.print();
+
+        self.draw_footer(renderer);
+    }
 }

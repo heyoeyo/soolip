@@ -7,7 +7,7 @@ use history::CalcHistory;
 use imports::config::{calculator as calcconf, shared as sconf};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
-use imports::renderer::{DebugRowRenderTimer, Renderer};
+use imports::renderer::Renderer;
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::Overflow;
 use parser::evaluate;
@@ -53,40 +53,6 @@ impl CalculatorMode {
     /// Whether `query_str` is a complete expression that evaluates to a valid result
     pub fn is_valid_expression(query_str: &str) -> bool {
         evaluate(query_str.trim()).is_ok()
-    }
-
-    /// Logic for drawing calculation preview at the top of the UI
-    fn draw_preview(&self, renderer: &mut Renderer) {
-        // Fill in background
-        renderer
-            .display_buffer
-            .fill_rect(self.layout.preview_rect, calcconf::PREVIEW_BG_BGRA);
-
-        // Draw text
-        let text_rect = self.layout.preview_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-        let text_color = self.preview_state.is_invalid().then_some(sconf::DIM_TXT_BGR);
-        renderer.list_text.draw_text_center(
-            &mut renderer.display_buffer,
-            self.preview_state.get_preview_text(),
-            text_rect,
-            text_color,
-        );
-    }
-
-    /// Logic for drawing previous (selectable) calculation results
-    fn draw_history_entries(&self, renderer: &mut Renderer) {
-        let mut row_timer = DebugRowRenderTimer::default();
-        for (row_idx, (expr_str, result_str, is_selected)) in self
-            .history
-            .get_visible_rows(self.layout.content_region.num_list_rows)
-            .enumerate()
-        {
-            row_timer.start_row();
-            let row_rect = self.layout.content_region.get_list_row_rect(row_idx);
-            draw_history_row(renderer, row_rect, expr_str, result_str, is_selected);
-            row_timer.finish_row();
-        }
-        row_timer.print();
     }
 }
 
@@ -176,10 +142,36 @@ impl Mode for CalculatorMode {
         self.history.remove_selected(self.layout.content_region.num_list_rows)
     }
 
-    fn draw(&mut self, renderer: &mut Renderer) {
-        // Calculator UI is made of preview header + selectable history entries
-        self.draw_preview(renderer);
-        self.draw_history_entries(renderer);
+    // Draws the calculation preview
+    fn draw_header(&mut self, renderer: &mut Renderer) {
+        // Fill in background
+        renderer
+            .display_buffer
+            .fill_rect(self.layout.preview_rect, calcconf::PREVIEW_BG_BGRA);
+
+        // Draw text
+        let text_rect = self.layout.preview_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
+        let text_color = self.preview_state.is_invalid().then_some(sconf::DIM_TXT_BGR);
+        renderer.list_text.draw_text_center(
+            &mut renderer.display_buffer,
+            self.preview_state.get_preview_text(),
+            text_rect,
+            text_color,
+        );
+    }
+
+    fn get_num_visible_rows(&self) -> usize {
+        self.history
+            .get_visible_rows(self.layout.content_region.num_list_rows)
+            .count()
+    }
+
+    fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
+        let mut visible_rows = self.history.get_visible_rows(self.layout.content_region.num_list_rows);
+        if let Some((expr_str, result_str, is_selected)) = visible_rows.nth(slot) {
+            let row_rect = self.layout.content_region.get_list_row_rect(slot);
+            draw_history_row(renderer, row_rect, expr_str, result_str, is_selected);
+        }
     }
 }
 

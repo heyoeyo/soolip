@@ -12,7 +12,7 @@ use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::instance_lock::check_is_daemon_running;
 use imports::layout::{ContentRegions, Rect};
 use imports::list_selection::ListSelection;
-use imports::renderer::{DebugRowRenderTimer, InputBadge, ModeIndicator, Renderer};
+use imports::renderer::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::Overflow;
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
@@ -456,73 +456,6 @@ impl ClipboardMode {
         }
     }
 
-    /// Draws the row of category tabs for filtering clipboard entries
-    fn draw_tabs(&self, renderer: &mut Renderer) {
-        // Draw a background behind all the tabs (to set them apart from the entry list)
-        let header_rect = self.content_region.header_rect;
-        renderer.display_buffer.fill_rect(header_rect, cbconf::TAB_BAR_BG_BGRA);
-        renderer.display_buffer.draw_hline(
-            header_rect.bottom() - 1,
-            (header_rect.x, header_rect.right()),
-            cbconf::TAB_FOCUSED_OUTLINE_BGRA,
-        );
-
-        // Draw each tab inset inside of header (e.g. as columns along header row)
-        let num_tabs = ClipboardTab::TABS.len() as i32;
-        let inset_header_rect = header_rect.inset_xy(cbconf::TAB_INSET_X, cbconf::TAB_INSET_Y);
-        for (tab_idx, tab) in ClipboardTab::TABS.into_iter().enumerate() {
-            // Figure out tab location for drawing
-            let tab_idx_i32 = tab_idx as i32;
-            let tab_x1 = inset_header_rect.x + (inset_header_rect.w * tab_idx_i32) / num_tabs;
-            let tab_x2 = inset_header_rect.x + (inset_header_rect.w * (tab_idx_i32 + 1)) / num_tabs;
-            let tab_rect = Rect { x: tab_x1, w: tab_x2 - tab_x1, ..inset_header_rect };
-
-            // Render indicators differently depending on tab vs. query focus state
-            let is_tab_selected = tab == self.active_tab;
-            if is_tab_selected && self.is_query_focused {
-                // Fill with hatching to indicate un-focused state (e.g. tabs can't be navigated)
-                renderer.display_buffer.fill_rect_hatched(
-                    tab_rect.inset_xy(
-                        cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
-                        cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
-                    ),
-                    cbconf::TAB_HATCH_SPACING,
-                    cbconf::TAB_HATCH_THICKNESS,
-                    cbconf::TAB_HATCH_BGRA,
-                );
-            } else if is_tab_selected {
-                renderer.display_buffer.fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_BGRA);
-                renderer.display_buffer.draw_rect_outline(
-                    tab_rect,
-                    cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
-                    cbconf::TAB_FOCUSED_OUTLINE_BGRA,
-                );
-            }
-
-            // Draw tab text label or icon (tinted to match text)
-            let txt_color_bgr = (!is_tab_selected).then_some(sconf::DIM_TXT_BGR);
-            match tab.get_icon(&self.ui_icons) {
-                Some(icon) => {
-                    let tint_bgr = txt_color_bgr.unwrap_or_else(|| renderer.list_text.get_color_bgr());
-                    let icon_size_px = icon.get_size_px();
-                    let icon_pos = (
-                        tab_rect.x + (tab_rect.w - icon_size_px) / 2,
-                        tab_rect.y + (tab_rect.h - icon_size_px) / 2,
-                    );
-                    renderer
-                        .display_buffer
-                        .draw_icon_tinted(icon.get_pixels(), icon_size_px, icon_pos, tint_bgr);
-                }
-                None => renderer.list_text.draw_text_center(
-                    &mut renderer.display_buffer,
-                    tab.get_label(),
-                    tab_rect,
-                    txt_color_bgr,
-                ),
-            }
-        }
-    }
-
     /// Switches to the neighbouring tab (with wrap-around) and re-filters the list
     pub fn move_tab(&mut self, delta: isize, query_str: &str) {
         let num_tabs = ClipboardTab::TABS.len() as isize;
@@ -679,44 +612,97 @@ impl Mode for ClipboardMode {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer) {
-        // Draw header & tab region
-        self.draw_tabs(renderer);
+    /// Draws the row of category tabs for filtering clipboard entries
+    fn draw_header(&mut self, renderer: &mut Renderer) {
+        // Draw a background behind all the tabs (to set them apart from the entry list)
+        let header_rect = self.content_region.header_rect;
+        renderer.display_buffer.fill_rect(header_rect, cbconf::TAB_BAR_BG_BGRA);
+        renderer.display_buffer.draw_hline(
+            header_rect.bottom() - 1,
+            (header_rect.x, header_rect.right()),
+            cbconf::TAB_FOCUSED_OUTLINE_BGRA,
+        );
 
-        // Get clipboard entries that are currently visible in list (based on tab and scrolling)
-        let active_list = match self.active_tab {
-            ClipboardTab::Favorite => &self.favorites_list,
-            _ => &self.history_list,
-        };
-        let entries = active_list.store.get_entries();
-        let visible_iter = self
-            .order
-            .iter()
-            .enumerate()
-            .skip(self.selection.get_scroll())
-            .take(self.content_region.num_list_rows);
+        // Draw each tab inset inside of header (e.g. as columns along header row)
+        let num_tabs = ClipboardTab::TABS.len() as i32;
+        let inset_header_rect = header_rect.inset_xy(cbconf::TAB_INSET_X, cbconf::TAB_INSET_Y);
+        for (tab_idx, tab) in ClipboardTab::TABS.into_iter().enumerate() {
+            // Figure out tab location for drawing
+            let tab_idx_i32 = tab_idx as i32;
+            let tab_x1 = inset_header_rect.x + (inset_header_rect.w * tab_idx_i32) / num_tabs;
+            let tab_x2 = inset_header_rect.x + (inset_header_rect.w * (tab_idx_i32 + 1)) / num_tabs;
+            let tab_rect = Rect { x: tab_x1, w: tab_x2 - tab_x1, ..inset_header_rect };
 
-        // Draw clipboard entries
-        let mut row_timer = DebugRowRenderTimer::default();
-        for (row_idx, &entry_idx) in visible_iter {
-            row_timer.start_row();
-            let row_rect = self
-                .content_region
-                .get_list_row_rect(row_idx - self.selection.get_scroll());
-            let is_selected = self.selection.is_selected(row_idx);
-            let preview_str = &active_list.preview_strs[entry_idx];
-            draw_clipboard_row(
-                renderer,
-                &self.ui_icons,
-                row_rect,
-                &entries[entry_idx],
-                preview_str,
-                is_selected,
-            );
-            row_timer.finish_row();
+            // Render indicators differently depending on tab vs. query focus state
+            let is_tab_selected = tab == self.active_tab;
+            if is_tab_selected && self.is_query_focused {
+                // Fill with hatching to indicate un-focused state (e.g. tabs can't be navigated)
+                renderer.display_buffer.fill_rect_hatched(
+                    tab_rect.inset_xy(
+                        cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
+                        cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
+                    ),
+                    cbconf::TAB_HATCH_SPACING,
+                    cbconf::TAB_HATCH_THICKNESS,
+                    cbconf::TAB_HATCH_BGRA,
+                );
+            } else if is_tab_selected {
+                renderer.display_buffer.fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_BGRA);
+                renderer.display_buffer.draw_rect_outline(
+                    tab_rect,
+                    cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
+                    cbconf::TAB_FOCUSED_OUTLINE_BGRA,
+                );
+            }
+
+            // Draw tab text label or icon (tinted to match text)
+            let txt_color_bgr = (!is_tab_selected).then_some(sconf::DIM_TXT_BGR);
+            match tab.get_icon(&self.ui_icons) {
+                Some(icon) => {
+                    let tint_bgr = txt_color_bgr.unwrap_or_else(|| renderer.list_text.get_color_bgr());
+                    let icon_size_px = icon.get_size_px();
+                    let icon_pos = (
+                        tab_rect.x + (tab_rect.w - icon_size_px) / 2,
+                        tab_rect.y + (tab_rect.h - icon_size_px) / 2,
+                    );
+                    renderer
+                        .display_buffer
+                        .draw_icon_tinted(icon.get_pixels(), icon_size_px, icon_pos, tint_bgr);
+                }
+                None => renderer.list_text.draw_text_center(
+                    &mut renderer.display_buffer,
+                    tab.get_label(),
+                    tab_rect,
+                    txt_color_bgr,
+                ),
+            }
         }
-        row_timer.print();
+    }
 
+    fn get_num_visible_rows(&self) -> usize {
+        let num_rows_below_scroll = self.order.len().saturating_sub(self.selection.get_scroll());
+        num_rows_below_scroll.min(self.content_region.num_list_rows)
+    }
+
+    fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
+        // Get the clipboard entry shown in this slot (based on tab and scrolling)
+        let row_idx = self.selection.get_scroll() + slot;
+        let Some(&entry_idx) = self.order.get(row_idx) else {
+            return;
+        };
+        let active_list = self.get_active_list();
+        let row_rect = self.content_region.get_list_row_rect(slot);
+        draw_clipboard_row(
+            renderer,
+            &self.ui_icons,
+            row_rect,
+            &active_list.store.get_entries()[entry_idx],
+            &active_list.preview_strs[entry_idx],
+            self.selection.is_selected(row_idx),
+        );
+    }
+
+    fn draw_footer(&mut self, renderer: &mut Renderer) {
         // Show how long ago the selected entry was copied, and its size, in the footer
         // Note: These are worked out first, since `get_selected_entry` borrows all of `self`
         let selected_info = self.get_selected_entry().map(|entry| {

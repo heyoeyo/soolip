@@ -98,7 +98,7 @@ impl LauncherState {
             self.is_focused,
         );
 
-        self.mode_data.get_mut().draw(&mut self.renderer);
+        self.mode_data.get_mut().draw_all(&mut self.renderer);
         self.renderer.draw_render_time(redraw_start);
         self.renderer.print_glyph_cache_stats();
         self.window.present();

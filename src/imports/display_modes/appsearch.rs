@@ -9,7 +9,7 @@ use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::atlas::{IconAtlas, build_icon_key};
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Rect};
-use imports::renderer::{DebugRowRenderTimer, Renderer};
+use imports::renderer::Renderer;
 use imports::system_access::show_notification;
 use imports::text_rendering::Overflow;
 use launch::launch;
@@ -150,17 +150,22 @@ impl Mode for AppSearchMode {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer) {
-        let visible_entries = self.apps_list.get_visible_entries(self.content_region.num_list_rows);
-        let mut row_timer = DebugRowRenderTimer::default();
-        for (row_idx, (app_index, app, is_selected)) in visible_entries.enumerate() {
-            row_timer.start_row();
-            let list_row_rect = self.content_region.get_list_row_rect(row_idx);
-            draw_app_row(renderer, &mut self.icons, list_row_rect, app_index, app, is_selected);
-            row_timer.finish_row();
-        }
-        row_timer.print();
+    fn get_num_visible_rows(&self) -> usize {
+        self.apps_list
+            .get_visible_entries(self.content_region.num_list_rows)
+            .count()
+    }
 
+    fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
+        let mut visible_entries = self.apps_list.get_visible_entries(self.content_region.num_list_rows);
+        let Some((app_index, app, is_selected)) = visible_entries.nth(slot) else {
+            return;
+        };
+        let list_row_rect = self.content_region.get_list_row_rect(slot);
+        draw_app_row(renderer, &mut self.icons, list_row_rect, app_index, app, is_selected);
+    }
+
+    fn draw_footer(&mut self, renderer: &mut Renderer) {
         // Draw comment text into footer
         if let Some((_, _, details)) = self.apps_list.get_selection() {
             if let Some(comment) = &details.comment {
