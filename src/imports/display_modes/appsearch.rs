@@ -147,15 +147,7 @@ impl Mode for AppSearchMode {
         // Draw comment text into footer
         if let Some((_, _, details)) = self.apps_list.get_selection() {
             if let Some(comment) = &details.comment {
-                let footer_text_rect = renderer.layout.footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
-                // Shorten the comment to fit the footer
-                renderer.footer_text.draw_text(
-                    &mut renderer.display_buffer,
-                    comment,
-                    footer_text_rect,
-                    Some(sconf::DIM_TXT_BGR),
-                    Overflow::EllipsisRight,
-                );
+                renderer.draw_footer_text(comment, Some(sconf::DIM_TXT_BGR), Overflow::EllipsisRight);
             }
         }
     }

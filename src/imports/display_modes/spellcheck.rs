@@ -126,14 +126,7 @@ impl Mode for SpellcheckMode {
         // Draw note text if needed
         let (is_note_ok, note_str) = results.get_note();
         if is_note_ok {
-            let footer_text_rect = renderer.layout.footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
-            renderer.footer_text.draw_text(
-                &mut renderer.display_buffer,
-                note_str,
-                footer_text_rect,
-                Some(sconf::DIM_TXT_BGR),
-                Overflow::Clip,
-            );
+            renderer.draw_footer_text(note_str, Some(sconf::DIM_TXT_BGR), Overflow::EllipsisRight);
         }
     }
 }

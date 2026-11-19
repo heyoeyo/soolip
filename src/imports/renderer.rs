@@ -180,6 +180,13 @@ impl Renderer {
         }
     }
 
+    /// Helper used to draw text into the footer
+    pub fn draw_footer_text(&mut self, text: &str, color_bgr: Option<[u8; 3]>, overflow: Overflow) {
+        let region = self.layout.footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
+        self.footer_text
+            .draw_text(&mut self.display_buffer, text, region, color_bgr, overflow);
+    }
+
     /// Prints how many glyphs each font size has cached, and their bitmap bytes, if enabled in the config.
     pub fn print_glyph_cache_stats(&self) {
         if imports::config::debug::PRINT_GLYPH_CACHE_STATS {

@@ -18,7 +18,7 @@ use imports::text_rendering::Overflow;
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 use ui_icons::{CBUiIcons, UiIconData};
 
-const EMPTY_FAVORITES_HINT_STR: &str = "No favorites yet. Press Ctrl+S on a history entry to add one";
+const EMPTY_FAVORITES_HINT_STR: &str = "Use Ctrl+S to save entries to favorites";
 const PREVIEW_LEADING_SPACES_MARKER_STR: &str = "\\s ";
 
 /// The category filters shown as tabs above the entries. Declared in display order (left to right)
@@ -700,25 +700,16 @@ impl Mode for ClipboardMode {
             let age_secs = get_unix_seconds_now().saturating_sub(entry.timestamp);
             (age_secs, entry.text_str.len())
         });
-        let footer_text_rect = renderer.layout.footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
         if let Some((age_secs, num_bytes)) = selected_info {
             self.footer_buf.clear();
             write_age_and_size(&mut self.footer_buf, age_secs, num_bytes);
-            renderer.footer_text.draw_text(
-                &mut renderer.display_buffer,
-                &self.footer_buf,
-                footer_text_rect,
-                Some(sconf::DIM_TXT_BGR),
-                Overflow::Clip,
-            );
+            renderer.draw_footer_text(&self.footer_buf, Some(sconf::DIM_TXT_BGR), Overflow::Clip);
         } else if self.active_tab == ClipboardTab::Favorite && self.favorites_list.store.get_entries().is_empty() {
-            // Note: With no favorites yet, the (otherwise empty) footer says how to add one
-            renderer.footer_text.draw_text(
-                &mut renderer.display_buffer,
+            // When we have no favorites, show a message explaining how to add one
+            renderer.draw_footer_text(
                 EMPTY_FAVORITES_HINT_STR,
-                footer_text_rect,
                 Some(sconf::DIM_TXT_BGR),
-                Overflow::Clip,
+                Overflow::EllipsisRight,
             );
         }
     }
