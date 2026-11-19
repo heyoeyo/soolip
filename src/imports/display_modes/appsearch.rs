@@ -2,17 +2,59 @@ pub mod app_list;
 mod launch;
 
 use crate::imports;
-use app_list::{AppList, print_desktop_entry_info};
+use app_list::{AppEntry, AppList, print_desktop_entry_info};
 use imports::caching::appsearch_cache;
 use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::atlas::{IconAtlas, build_icon_key};
 use imports::icons::loader::IconLoader;
-use imports::layout::ContentRegions;
-use imports::renderer::Renderer;
+use imports::layout::{ContentRegions, Rect};
+use imports::renderer::{DebugRowRenderTimer, Renderer};
 use imports::system_access::show_notification;
 use imports::text_rendering::Overflow;
 use launch::launch;
+
+/// Draws one app entry (background/divider, icon, name and type indicator) inside `list_row_rect`.
+/// Note: Everything stays inside the row's rect, so a row can be re-drawn alone
+fn draw_app_row(
+    renderer: &mut Renderer,
+    icons: &mut IconAtlas,
+    list_row_rect: Rect,
+    app_index: usize,
+    app: &AppEntry,
+    is_selected: bool,
+) {
+    // Get inset region for drawing icon & text (+ divider line)
+    let entry_draw_rect = list_row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
+    renderer.draw_list_row_background(list_row_rect, is_selected);
+
+    // Draw app icon on far left
+    let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
+    renderer.display_buffer.draw_icon(
+        icons.get_pixels(app_index, &mut renderer.icon_loader),
+        sconf::ICON_SIZE,
+        (entry_draw_rect.x, icon_y_cen),
+    );
+
+    // Draw app name (to the right of the icon)
+    let name_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
+    renderer
+        .list_text
+        .draw_text(&mut renderer.display_buffer, &app.name, name_rect, None, Overflow::Clip);
+
+    // Draw app type indicator (e.g. flatpak/terminal) if needed on far right
+    if appconf::INDICATE_APP_TYPES {
+        if let Some(app_type) = &app.type_indicator {
+            renderer.list_text.draw_text_right(
+                &mut renderer.display_buffer,
+                app_type,
+                name_rect,
+                Some(sconf::DIM_TXT_BGR),
+                Overflow::Clip,
+            );
+        }
+    }
+}
 
 /// The default mode: the list of installed apps, filtered by the query, where Enter launches the selected one.
 pub struct AppSearchMode {
@@ -110,39 +152,14 @@ impl Mode for AppSearchMode {
 
     fn draw(&mut self, renderer: &mut Renderer) {
         let visible_entries = self.apps_list.get_visible_entries(self.content_region.num_list_rows);
+        let mut row_timer = DebugRowRenderTimer::default();
         for (row_idx, (app_index, app, is_selected)) in visible_entries.enumerate() {
-            // Get inset region for drawing icon & text (+ divider line)
+            row_timer.start_row();
             let list_row_rect = self.content_region.get_list_row_rect(row_idx);
-            let entry_draw_rect = list_row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-            renderer.draw_list_row_background(list_row_rect, is_selected);
-
-            // Draw app icon on far left
-            let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
-            renderer.display_buffer.draw_icon(
-                self.icons.get_pixels(app_index, &mut renderer.icon_loader),
-                sconf::ICON_SIZE,
-                (entry_draw_rect.x, icon_y_cen),
-            );
-
-            // Draw app name (to the right of the icon)
-            let name_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
-            renderer
-                .list_text
-                .draw_text(&mut renderer.display_buffer, &app.name, name_rect, None, Overflow::Clip);
-
-            // Draw app type indicator (e.g. flatpak/terminal) if needed on far right
-            if appconf::INDICATE_APP_TYPES {
-                if let Some(app_type) = &app.type_indicator {
-                    renderer.list_text.draw_text_right(
-                        &mut renderer.display_buffer,
-                        app_type,
-                        name_rect,
-                        Some(sconf::DIM_TXT_BGR),
-                        Overflow::Clip,
-                    );
-                }
-            }
+            draw_app_row(renderer, &mut self.icons, list_row_rect, app_index, app, is_selected);
+            row_timer.finish_row();
         }
+        row_timer.print();
 
         // Draw comment text into footer
         if let Some((_, _, details)) = self.apps_list.get_selection() {

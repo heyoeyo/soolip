@@ -7,11 +7,20 @@ use crate::imports;
 use imports::config as conf;
 use imports::config::shared as sconf;
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
-use imports::layout::{ContentRegions, Layout};
+use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
-use imports::renderer::Renderer;
+use imports::renderer::{DebugRowRenderTimer, Renderer};
 use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::Overflow;
+
+/// Draws one suggestion (background/divider and centered text) inside `row_rect`
+fn draw_spellcheck_row(renderer: &mut Renderer, row_rect: Rect, text_str: &str, is_selected: bool) {
+    let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
+    renderer.draw_list_row_background(row_rect, is_selected);
+    renderer
+        .list_text
+        .draw_text_center(&mut renderer.display_buffer, text_str, text_rect, None);
+}
 
 /// Spell-check mode: suggestions for the last word typed, where Enter copies the selected one.
 pub struct SpellcheckMode {
@@ -111,17 +120,17 @@ impl Mode for SpellcheckMode {
         };
 
         // Draw list of spellcheck results
+        let mut row_timer = DebugRowRenderTimer::default();
         for (row_idx, (text_str, is_selected)) in results
             .get_visible_row_data(self.content_region.num_list_rows)
             .enumerate()
         {
+            row_timer.start_row();
             let row_rect = self.content_region.get_list_row_rect(row_idx);
-            let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-            renderer.draw_list_row_background(row_rect, is_selected);
-            renderer
-                .list_text
-                .draw_text_center(&mut renderer.display_buffer, text_str, text_rect, None);
+            draw_spellcheck_row(renderer, row_rect, text_str, is_selected);
+            row_timer.finish_row();
         }
+        row_timer.print();
 
         // Draw note text if needed
         let (is_note_ok, note_str) = results.get_note();

@@ -7,7 +7,7 @@ use history::CalcHistory;
 use imports::config::{calculator as calcconf, shared as sconf};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
-use imports::renderer::Renderer;
+use imports::renderer::{DebugRowRenderTimer, Renderer};
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::Overflow;
 use parser::evaluate;
@@ -75,54 +75,60 @@ impl CalculatorMode {
 
     /// Logic for drawing previous (selectable) calculation results
     fn draw_history_entries(&self, renderer: &mut Renderer) {
+        let mut row_timer = DebugRowRenderTimer::default();
         for (row_idx, (expr_str, result_str, is_selected)) in self
             .history
             .get_visible_rows(self.layout.content_region.num_list_rows)
             .enumerate()
         {
-            // Draw the row's divider line and selection highlight
+            row_timer.start_row();
             let row_rect = self.layout.content_region.get_list_row_rect(row_idx);
-            renderer.draw_list_row_background(row_rect, is_selected);
-            let content_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-
-            // Split the row into expression (left half), equals sign (center) and result (right half)
-            // Note: any odd leftover pixel goes to the center spacer
-            let side_w = (content_rect.w - calcconf::EQUALS_SPACER) / 2;
-            let expr_rect = Rect { w: side_w, ..content_rect };
-            let equals_rect = Rect {
-                x: content_rect.x + side_w,
-                w: content_rect.w - 2 * side_w,
-                ..content_rect
-            };
-            let result_rect = Rect { x: content_rect.right() - side_w, w: side_w, ..content_rect };
-
-            // Draw equals sign to indicate separation between expression & results
-            renderer.list_text_small.draw_text_center(
-                &mut renderer.display_buffer,
-                "=",
-                equals_rect,
-                Some(sconf::DIM_TXT_BGR),
-            );
-
-            // Draw expression on the left (truncate if too long)
-            renderer.list_text_small.draw_text(
-                &mut renderer.display_buffer,
-                expr_str,
-                expr_rect,
-                None,
-                Overflow::EllipsisRight,
-            );
-
-            // Draw calculation result on the right
-            renderer.list_text_small.draw_text_right(
-                &mut renderer.display_buffer,
-                result_str,
-                result_rect,
-                None,
-                Overflow::EllipsisRight,
-            );
+            draw_history_row(renderer, row_rect, expr_str, result_str, is_selected);
+            row_timer.finish_row();
         }
+        row_timer.print();
     }
+}
+
+/// Draws one history entry (background/divider, expression, equals sign and result) inside `row_rect`
+fn draw_history_row(renderer: &mut Renderer, row_rect: Rect, expr_str: &str, result_str: &str, is_selected: bool) {
+    // Draw the row's divider line and selection highlight
+    renderer.draw_list_row_background(row_rect, is_selected);
+    let content_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
+
+    // Split the row into expression (left half), equals sign (center) and result (right half)
+    // Note: any odd leftover pixel goes to the center spacer
+    let side_w = (content_rect.w - calcconf::EQUALS_SPACER) / 2;
+    let expr_rect = Rect { w: side_w, ..content_rect };
+    let equals_rect = Rect {
+        x: content_rect.x + side_w,
+        w: content_rect.w - 2 * side_w,
+        ..content_rect
+    };
+    let result_rect = Rect { x: content_rect.right() - side_w, w: side_w, ..content_rect };
+
+    // Draw equals sign to indicate separation between expression & results
+    renderer
+        .list_text_small
+        .draw_text_center(&mut renderer.display_buffer, "=", equals_rect, Some(sconf::DIM_TXT_BGR));
+
+    // Draw expression on the left (truncate if too long)
+    renderer.list_text_small.draw_text(
+        &mut renderer.display_buffer,
+        expr_str,
+        expr_rect,
+        None,
+        Overflow::EllipsisRight,
+    );
+
+    // Draw calculation result on the right
+    renderer.list_text_small.draw_text_right(
+        &mut renderer.display_buffer,
+        result_str,
+        result_rect,
+        None,
+        Overflow::EllipsisRight,
+    );
 }
 
 impl Mode for CalculatorMode {

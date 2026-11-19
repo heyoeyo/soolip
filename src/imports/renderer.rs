@@ -222,3 +222,34 @@ impl Renderer {
         }
     }
 }
+
+/// Collects how long each list row took to draw and prints them on one line, if enabled in the config
+/// Note: Does nothing (and never allocates) when `PRINT_ROW_TIMES` is off
+#[derive(Default)]
+pub struct DebugRowRenderTimer {
+    row_start: Option<Instant>,
+    times_us: Vec<u128>,
+}
+
+impl DebugRowRenderTimer {
+    pub fn start_row(&mut self) {
+        if imports::config::debug::PRINT_ROW_TIMES {
+            self.row_start = Some(Instant::now());
+        }
+    }
+
+    pub fn finish_row(&mut self) {
+        if let Some(row_start) = self.row_start.take() {
+            self.times_us.push(row_start.elapsed().as_micros());
+        }
+    }
+
+    /// Prints e.g. `rowrender (us): 5, 3, 7 | 15 total`
+    pub fn print(&self) {
+        if imports::config::debug::PRINT_ROW_TIMES {
+            let times_str = self.times_us.iter().map(u128::to_string).collect::<Vec<_>>().join(", ");
+            let total_us: u128 = self.times_us.iter().sum();
+            eprintln!("rowrender (us): {times_str} | {total_us} total");
+        }
+    }
+}

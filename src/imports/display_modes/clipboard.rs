@@ -12,11 +12,46 @@ use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::instance_lock::check_is_daemon_running;
 use imports::layout::{ContentRegions, Rect};
 use imports::list_selection::ListSelection;
-use imports::renderer::{InputBadge, ModeIndicator, Renderer};
+use imports::renderer::{DebugRowRenderTimer, InputBadge, ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::Overflow;
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 use ui_icons::{CBUiIcons, UiIconData};
+
+/// Draws one clipboard entry (background/divider, kind icon and single-line preview) inside `row_rect`
+fn draw_clipboard_row(
+    renderer: &mut Renderer,
+    ui_icons: &CBUiIcons,
+    row_rect: Rect,
+    entry: &ClipboardEntry,
+    preview_str: &str,
+    is_selected: bool,
+) {
+    // Draw the entry divider line or selection highlight
+    renderer.draw_list_row_background(row_rect, is_selected);
+
+    // Draw the entry kind icon on far left
+    let entry_draw_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
+    // Note: The icon is centered in the same slot the app icons use, so the text lines up
+    let kind_icon = ui_icons.get_kind_icon(entry.kind);
+    let icon_size_px = kind_icon.get_size_px();
+    let icon_x = entry_draw_rect.x + (sconf::ICON_SIZE - icon_size_px) / 2;
+    let icon_y = entry_draw_rect.y + (entry_draw_rect.h - icon_size_px) / 2;
+    renderer
+        .display_buffer
+        .draw_icon(kind_icon.get_pixels(), icon_size_px, (icon_x, icon_y));
+
+    // The preview is a single line, so it only needs fitting to the row's width
+    // Note: Paths lose their start instead of their end, so the file name stays visible
+    let text_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
+    let overflow = match entry.kind {
+        EntryKind::Path => Overflow::EllipsisLeft,
+        _ => Overflow::EllipsisRight,
+    };
+    renderer
+        .list_text_small
+        .draw_text(&mut renderer.display_buffer, preview_str, text_rect, None, overflow);
+}
 
 const EMPTY_FAVORITES_HINT_STR: &str = "Use Ctrl+S to save entries to favorites";
 const PREVIEW_LEADING_SPACES_MARKER_STR: &str = "\\s ";
@@ -662,37 +697,25 @@ impl Mode for ClipboardMode {
             .take(self.content_region.num_list_rows);
 
         // Draw clipboard entries
+        let mut row_timer = DebugRowRenderTimer::default();
         for (row_idx, &entry_idx) in visible_iter {
-            // Draw the entry divider line or selection highlight
-            let entry = &entries[entry_idx];
+            row_timer.start_row();
             let row_rect = self
                 .content_region
                 .get_list_row_rect(row_idx - self.selection.get_scroll());
-            renderer.draw_list_row_background(row_rect, self.selection.is_selected(row_idx));
-
-            // Draw the entry kind icon on far left
-            let entry_draw_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-            // Note: The icon is centered in the same slot the app icons use, so the text lines up
-            let kind_icon = self.ui_icons.get_kind_icon(entry.kind);
-            let icon_size_px = kind_icon.get_size_px();
-            let icon_x = entry_draw_rect.x + (sconf::ICON_SIZE - icon_size_px) / 2;
-            let icon_y = entry_draw_rect.y + (entry_draw_rect.h - icon_size_px) / 2;
-            renderer
-                .display_buffer
-                .draw_icon(kind_icon.get_pixels(), icon_size_px, (icon_x, icon_y));
-
-            // The preview is a single line, so it only needs fitting to the row's width
-            // Note: Paths lose their start instead of their end, so the file name stays visible
-            let text_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
+            let is_selected = self.selection.is_selected(row_idx);
             let preview_str = &active_list.preview_strs[entry_idx];
-            let overflow = match entry.kind {
-                EntryKind::Path => Overflow::EllipsisLeft,
-                _ => Overflow::EllipsisRight,
-            };
-            renderer
-                .list_text_small
-                .draw_text(&mut renderer.display_buffer, preview_str, text_rect, None, overflow);
+            draw_clipboard_row(
+                renderer,
+                &self.ui_icons,
+                row_rect,
+                &entries[entry_idx],
+                preview_str,
+                is_selected,
+            );
+            row_timer.finish_row();
         }
+        row_timer.print();
 
         // Show how long ago the selected entry was copied, and its size, in the footer
         // Note: These are worked out first, since `get_selected_entry` borrows all of `self`
