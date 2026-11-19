@@ -7,6 +7,7 @@ use history::CalcHistory;
 use imports::config::{calculator as calcconf, shared as sconf};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
+use imports::list_selection::ListSelection;
 use imports::renderer::Renderer;
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::Overflow;
@@ -158,6 +159,14 @@ impl Mode for CalculatorMode {
             text_rect,
             text_color,
         );
+    }
+
+    fn get_content_regions(&self) -> ContentRegions {
+        self.layout.content_region
+    }
+
+    fn get_list_selection(&self) -> ListSelection {
+        self.history.get_list_selection()
     }
 
     fn get_num_visible_rows(&self) -> usize {

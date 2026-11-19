@@ -387,6 +387,11 @@ impl AppList {
             .map(|&i| (i, &self.entries[i], &self.details[i]))
     }
 
+    /// A copy of the current selection & scroll state
+    pub fn get_list_selection(&self) -> ListSelection {
+        self.selection
+    }
+
     /// Moves the selection by `delta` rows (negative is up).
     /// Allows wrap-around on single row deltas, otherwise clamps to edges.
     /// Returns true if the selection actually changed.

@@ -160,24 +160,61 @@ impl Renderer {
 
     /// Draws the background of a single list entry
     /// This is either a selection highlight (for the selected row) or a divider line
+    /// Note: Either way the row is fully covered, so it can be re-drawn over whatever it looked like before
     pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
         let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
         if is_selected {
+            // Note: The highlight reaches into the dividers above & below the row
             self.draw_selected_region(Rect {
                 y: row_rect.y - div_thickness,
                 h: row_rect.h + 2 * div_thickness,
                 ..row_rect
             });
         } else {
-            // Only draw a divider if there's space (e.g. we're not on the last entry)
-            let draw_region_bot_y = self.layout.content.bottom() - sconf::LIST_INSET_Y - div_thickness;
-            if row_rect.bottom() < draw_region_bot_y {
-                let div_rect = Rect::new((row_rect.x, row_rect.bottom()), (row_rect.w, div_thickness))
-                    .inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
-                self.display_buffer
-                    .fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
-            }
+            // Clear the row and its own divider (below it), in case a highlight was there before
+            self.display_buffer.fill_rect(
+                Rect { h: row_rect.h + div_thickness, ..row_rect },
+                sconf::WINDOW_BG_BGRA,
+            );
+            self.draw_list_row_divider(row_rect);
         }
+    }
+
+    /// Re-draws the divider below `row_rect` from scratch (e.g. after a highlight on the row below covered it)
+    pub fn redraw_list_row_divider(&mut self, row_rect: Rect) {
+        let div_rect = Rect::new(
+            (row_rect.x, row_rect.bottom()),
+            (row_rect.w, sconf::LIST_DIVIDER_THICKNESS),
+        );
+        self.display_buffer.fill_rect(div_rect, sconf::WINDOW_BG_BGRA);
+        self.draw_list_row_divider(row_rect);
+    }
+
+    /// Clears the (empty) gap above the first row, e.g. after a highlight on that row reached into it
+    pub fn clear_list_top_gap(&mut self, first_row_rect: Rect) {
+        let gap_rect = Rect {
+            y: first_row_rect.y - sconf::LIST_DIVIDER_THICKNESS,
+            h: sconf::LIST_DIVIDER_THICKNESS,
+            ..first_row_rect
+        };
+        self.display_buffer.fill_rect(gap_rect, sconf::WINDOW_BG_BGRA);
+    }
+
+    /// Draws the divider line below `row_rect`, if there's space (e.g. we're not on the last entry)
+    fn draw_list_row_divider(&mut self, row_rect: Rect) {
+        let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
+        let draw_region_bot_y = self.layout.content.bottom() - sconf::LIST_INSET_Y - div_thickness;
+        if row_rect.bottom() < draw_region_bot_y {
+            let div_rect = Rect::new((row_rect.x, row_rect.bottom()), (row_rect.w, div_thickness))
+                .inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
+            self.display_buffer
+                .fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
+        }
+    }
+
+    /// Clears the footer back to its plain background (ready for new footer text)
+    pub fn clear_footer(&mut self) {
+        self.display_buffer.fill_rect(self.layout.footer, sconf::FOOTER_BG_BGRA);
     }
 
     /// Helper used to draw text into the footer

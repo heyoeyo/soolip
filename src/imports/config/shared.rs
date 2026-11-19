@@ -39,7 +39,7 @@ pub const BORDER_FG_FOCUSED_BGRA: [u8; 4] = [100, 170, 225, 255];
 pub const BORDER_FG_UNFOCUSED_BGRA: [u8; 4] = [125, 125, 125, 255];
 
 // Section dividers
-pub const DIVIDER_HEIGHT: i32 = 2;
+pub const DIVIDER_HEIGHT: i32 = 1;
 pub const DIVIDER_INSET_X: i32 = 0; // Stops the line short of the border on both sides
 pub const DIVIDER_BGRA: [u8; 4] = [0, 0, 0, 255];
 

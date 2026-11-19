@@ -679,6 +679,14 @@ impl Mode for ClipboardMode {
         }
     }
 
+    fn get_content_regions(&self) -> ContentRegions {
+        self.content_region
+    }
+
+    fn get_list_selection(&self) -> ListSelection {
+        self.selection
+    }
+
     fn get_num_visible_rows(&self) -> usize {
         let num_rows_below_scroll = self.order.len().saturating_sub(self.selection.get_scroll());
         num_rows_below_scroll.min(self.content_region.num_list_rows)

@@ -9,6 +9,7 @@ use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::atlas::{IconAtlas, build_icon_key};
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Rect};
+use imports::list_selection::ListSelection;
 use imports::renderer::Renderer;
 use imports::system_access::show_notification;
 use imports::text_rendering::Overflow;
@@ -148,6 +149,14 @@ impl Mode for AppSearchMode {
                 EnterAction::Stay
             }
         }
+    }
+
+    fn get_content_regions(&self) -> ContentRegions {
+        self.content_region
+    }
+
+    fn get_list_selection(&self) -> ListSelection {
+        self.apps_list.get_list_selection()
     }
 
     fn get_num_visible_rows(&self) -> usize {

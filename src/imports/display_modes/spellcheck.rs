@@ -114,6 +114,16 @@ impl Mode for SpellcheckMode {
         }
     }
 
+    fn get_content_regions(&self) -> ContentRegions {
+        self.content_region
+    }
+
+    fn get_list_selection(&self) -> ListSelection {
+        self.results
+            .as_ref()
+            .map_or_else(ListSelection::new_unselected, |results| results.selection)
+    }
+
     fn get_num_visible_rows(&self) -> usize {
         self.results.as_ref().map_or(0, |results| {
             results.get_visible_row_data(self.content_region.num_list_rows).count()

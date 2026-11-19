@@ -9,6 +9,7 @@ pub mod launcher_state;
 pub mod layout;
 pub mod list_selection;
 pub mod pixel_buffer;
+pub mod redraw;
 pub mod renderer;
 pub mod system_access;
 pub mod text_rendering;

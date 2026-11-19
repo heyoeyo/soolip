@@ -7,45 +7,47 @@
 /// From `None`, the list acts as if it is cut open there: a forward move counts from just before
 /// the first row and a backward move counts from just after the last, so a step down selects the
 /// first row and a step up selects the last. Moving never goes back to `None`, only `clear` does.
+#[derive(Clone, Copy)]
 pub struct ListSelection {
-    selected: Option<usize>,
-    scroll: usize, // First visible row
+    selected_idx: Option<usize>,
+    scroll_offset_idx: usize,
 }
 
 impl ListSelection {
     /// Starts with the first row selected
     pub fn new() -> Self {
-        Self { selected: Some(0), scroll: 0 }
+        Self { selected_idx: Some(0), scroll_offset_idx: 0 }
     }
 
     /// Starts with nothing selected
     pub fn new_unselected() -> Self {
-        Self { selected: None, scroll: 0 }
+        Self { selected_idx: None, scroll_offset_idx: 0 }
     }
 
+    /// Get current selected index
     pub fn get_selected(&self) -> Option<usize> {
-        self.selected
+        self.selected_idx
     }
 
-    /// The first visible row
+    /// Get index of first visible entry, due to scrolling
     pub fn get_scroll(&self) -> usize {
-        self.scroll
+        self.scroll_offset_idx
     }
 
     pub fn is_selected(&self, row_idx: usize) -> bool {
-        self.selected == Some(row_idx)
+        self.selected_idx == Some(row_idx)
     }
 
     /// Selects the first row and scrolls back to the top (e.g. after the list's contents were replaced)
     pub fn select_first(&mut self) {
-        self.selected = Some(0);
-        self.scroll = 0;
+        self.selected_idx = Some(0);
+        self.scroll_offset_idx = 0;
     }
 
     /// Deselects everything and scrolls back to the top
     pub fn clear(&mut self) {
-        self.selected = None;
-        self.scroll = 0;
+        self.selected_idx = None;
+        self.scroll_offset_idx = 0;
     }
 
     /// Keeps the selection on the same row after the list's contents changed (e.g. an item was deleted, so the next
@@ -57,10 +59,10 @@ impl ListSelection {
             self.select_first();
             return;
         }
-        if let Some(row_idx) = self.selected {
-            self.selected = Some(row_idx.min(count - 1));
+        if let Some(row_idx) = self.selected_idx {
+            self.selected_idx = Some(row_idx.min(count - 1));
         }
-        self.scroll = self.scroll.min(count.saturating_sub(visible_rows.max(1)));
+        self.scroll_offset_idx = self.scroll_offset_idx.min(count.saturating_sub(visible_rows.max(1)));
     }
 
     /// Moves the selection by `delta` rows (negative is up). Returns true if the selection changed.
@@ -69,7 +71,7 @@ impl ListSelection {
             return false;
         }
         let last_idx = count as isize - 1;
-        let target_idx = match self.selected {
+        let target_idx = match self.selected_idx {
             Some(row_idx) => row_idx as isize + delta,
             None if delta > 0 => delta - 1,
             None => count as isize + delta,
@@ -92,14 +94,14 @@ impl ListSelection {
 
     /// Selects `row_idx` and scrolls the minimum amount needed to show it. Returns true if it wasn't already selected.
     fn select_row(&mut self, row_idx: usize, visible_rows: usize) -> bool {
-        let changed = self.selected != Some(row_idx);
-        self.selected = Some(row_idx);
+        let changed = self.selected_idx != Some(row_idx);
+        self.selected_idx = Some(row_idx);
 
         let visible_count = visible_rows.max(1);
-        if row_idx < self.scroll {
-            self.scroll = row_idx;
-        } else if row_idx >= self.scroll + visible_count {
-            self.scroll = row_idx + 1 - visible_count;
+        if row_idx < self.scroll_offset_idx {
+            self.scroll_offset_idx = row_idx;
+        } else if row_idx >= self.scroll_offset_idx + visible_count {
+            self.scroll_offset_idx = row_idx + 1 - visible_count;
         }
         changed
     }

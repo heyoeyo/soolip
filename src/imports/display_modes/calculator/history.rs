@@ -111,6 +111,11 @@ impl CalcHistory {
         self.selection.clear();
     }
 
+    /// A copy of the current selection & scroll state
+    pub fn get_list_selection(&self) -> ListSelection {
+        self.selection
+    }
+
     /// The history rows that fit below the pinned preview, as (expression, result,
     /// whether it is the selected one). `num_rows` is how many history rows there is room for.
     pub fn get_visible_rows(&self, num_rows: usize) -> impl Iterator<Item = (&str, &str, bool)> {

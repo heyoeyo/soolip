@@ -1,4 +1,6 @@
 use crate::imports;
+use imports::layout::ContentRegions;
+use imports::list_selection::ListSelection;
 use imports::renderer::{DebugRowRenderTimer, InputBadge, Renderer};
 
 /// A way to indicate a selection change to the current active mode
@@ -69,6 +71,12 @@ pub trait Mode {
 
     /// Adjust selection of current mode. Returns true if anything changed (so a redraw is needed)
     fn change_selection(&mut self, request: SelectionChangeRequest) -> bool;
+
+    /// How the mode divides up the content area (where the header and list rows go)
+    fn get_content_regions(&self) -> ContentRegions;
+
+    /// A copy of the list's current selection & scroll state (compared against the state at the last draw)
+    fn get_list_selection(&self) -> ListSelection;
 
     /// Draws the mode's header (above the list), if it has one. By default there isn't one
     fn draw_header(&mut self, _renderer: &mut Renderer) {}
