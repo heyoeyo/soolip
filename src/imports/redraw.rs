@@ -8,6 +8,7 @@ use imports::renderer::{DebugRowRenderTimer, Renderer};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RedrawLevel {
     None,
+    Border,    // Only the focus border changed color
     Selection, // Only the selection moved (the list's contents are the same as at the last draw)
     Full,      // Anything else, e.g. new query, new mode, resize
 }

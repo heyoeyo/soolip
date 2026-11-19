@@ -132,25 +132,32 @@ impl Renderer {
 
         // Draw outer-mose (double) border
         let border_thickness = get_total_border_thickness();
+        self.display_buffer.draw_border(border_thickness, sconf::BORDER_BG_BGRA);
+        self.draw_focus_border(is_focused);
+    }
+
+    /// Draws the inset outline whose color follows window focus (on top of the outer border background)
+    /// Note: Only touches the outline's own pixels, so it can be re-drawn alone when focus changes
+    pub fn draw_focus_border(&mut self, is_focused: bool) {
+        if sconf::BORDER_FOCUS_WIDTH == 0 {
+            return;
+        }
         let border_color = if is_focused {
             sconf::BORDER_FG_FOCUSED_BGRA
         } else {
             sconf::BORDER_FG_UNFOCUSED_BGRA
         };
-        self.display_buffer.draw_border(border_thickness, sconf::BORDER_BG_BGRA);
-        if sconf::BORDER_FOCUS_WIDTH > 0 {
-            let focus_width = sconf::BORDER_FOCUS_WIDTH as i32;
-            let (disp_w, disp_h) = self.display_buffer.get_wh();
-            let fg_inset = ((border_thickness - focus_width) / 2).max(0);
-            let border_inset_rect = Rect {
-                x: fg_inset,
-                y: fg_inset,
-                w: disp_w - 2 * fg_inset,
-                h: disp_h - 2 * fg_inset,
-            };
-            self.display_buffer
-                .draw_rect_outline(border_inset_rect, focus_width, border_color);
-        }
+        let focus_width = sconf::BORDER_FOCUS_WIDTH as i32;
+        let (disp_w, disp_h) = self.display_buffer.get_wh();
+        let fg_inset = ((get_total_border_thickness() - focus_width) / 2).max(0);
+        let border_inset_rect = Rect {
+            x: fg_inset,
+            y: fg_inset,
+            w: disp_w - 2 * fg_inset,
+            h: disp_h - 2 * fg_inset,
+        };
+        self.display_buffer
+            .draw_rect_outline(border_inset_rect, focus_width, border_color);
     }
 
     /// Helper used to draw the highlight that indicates a selected row
@@ -219,9 +226,13 @@ impl Renderer {
 
     /// Helper used to draw text into the footer
     pub fn draw_footer_text(&mut self, text: &str, color_bgr: Option<[u8; 3]>, overflow: Overflow) {
-        let region = self.layout.footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
-        self.footer_text
-            .draw_text(&mut self.display_buffer, text, region, color_bgr, overflow);
+        self.footer_text.draw_text(
+            &mut self.display_buffer,
+            text,
+            self.layout.footer_left,
+            color_bgr,
+            overflow,
+        );
     }
 
     /// Prints how many glyphs each font size has cached, and their bitmap bytes, if enabled in the config.
@@ -243,16 +254,18 @@ impl Renderer {
         }
     }
 
-    /// Draws how long the frame took (since `redraw_start`) at the right of the footer, if enabled in the config.
+    /// Draws how long the frame took (since `redraw_start`) in the footer's diagnostic area, if enabled in the config.
+    /// Note: The area is cleared first, so this can be re-drawn alone over an older time
     pub fn draw_render_time(&mut self, redraw_start: Instant) {
         if imports::config::debug::SHOW_RENDER_TIME {
-            let footer_text_rect = self.layout.footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
+            self.display_buffer
+                .fill_rect(self.layout.footer_right, sconf::FOOTER_BG_BGRA);
             self.scratch_string.clear();
             let _ = write!(&mut self.scratch_string, "{}us", redraw_start.elapsed().as_micros());
             self.footer_text.draw_text_right(
                 &mut self.display_buffer,
                 &self.scratch_string,
-                footer_text_rect,
+                self.layout.footer_right,
                 Some(sconf::DIM_TXT_BGR),
                 Overflow::Clip,
             );

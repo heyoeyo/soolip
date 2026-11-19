@@ -83,7 +83,7 @@ impl LauncherState {
     pub fn set_focused(&mut self, focused: bool) {
         if self.is_focused != focused {
             self.is_focused = focused;
-            self.request_redraw(RedrawLevel::Full);
+            self.request_redraw(RedrawLevel::Border);
         }
     }
 
@@ -91,11 +91,17 @@ impl LauncherState {
         let redraw_start = Instant::now();
         let redraw_level = std::mem::replace(&mut self.redraw_level, RedrawLevel::None);
 
-        // First try to re-draw only selection changes
+        // First try to re-draw only the focus border, or only selection changes
+        // Note: Redraw level 'escalates' as needed (e.g. a full re-draw will override border-only redraws)
         let mut is_drawn = false;
-        if redraw_level == RedrawLevel::Selection {
-            if let Some(last_drawn_selection) = self.last_drawn_selection {
+        if let Some(last_drawn_selection) = self.last_drawn_selection {
+            if redraw_level == RedrawLevel::Border {
+                is_drawn = true;
+            } else if redraw_level == RedrawLevel::Selection {
                 is_drawn = redraw_selection_change(self.mode_data.get_mut(), &mut self.renderer, last_drawn_selection);
+            }
+            if is_drawn {
+                self.renderer.draw_focus_border(self.is_focused);
             }
         }
 

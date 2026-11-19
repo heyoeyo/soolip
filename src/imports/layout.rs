@@ -53,6 +53,14 @@ impl Rect {
             Rect::new((self.x, self.y + split_at_y), (self.w, self.h - split_at_y)),
         )
     }
+
+    /// Split the rectangle into 2 pieces, based on the given width of the first. Returns (left_rect, right_rect)
+    pub fn split_horizontal(&self, left_w: i32) -> (Rect, Rect) {
+        (
+            Rect::new((self.x, self.y), (left_w, self.h)),
+            Rect::new((self.x + left_w, self.y), (self.w - left_w, self.h)),
+        )
+    }
 }
 
 /// How a mode divides up the content area: an optional header across the top (unique to the mode), then the list.
@@ -86,6 +94,8 @@ pub struct Layout {
     pub content: Rect,
     pub bot_divider: Rect,
     pub footer: Rect,
+    pub footer_left: Rect,
+    pub footer_right: Rect,
 }
 
 impl Layout {
@@ -111,6 +121,10 @@ impl Layout {
             .inset_xy(sconf::DIVIDER_INSET_X, 0);
         let footer = Rect::new((shared_x, bot_divider.bottom()), (shared_w, sconf::FOOTER_HEIGHT));
 
+        // Split the footer (inside its padding) into the text area and the diagnostic area
+        let footer_inner = footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
+        let (footer_left, footer_right) = footer_inner.split_horizontal(footer_inner.w - sconf::FOOTER_DIAG_WIDTH);
+
         Self {
             size: (sconf::DISPLAY_WIDTH, footer.bottom() + border_thick),
             input,
@@ -118,6 +132,8 @@ impl Layout {
             content,
             bot_divider,
             footer,
+            footer_left,
+            footer_right,
         }
     }
 
