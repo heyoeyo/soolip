@@ -95,6 +95,9 @@ pub trait Mode {
     fn draw_all(&mut self, renderer: &mut Renderer) {
         self.draw_header(renderer);
 
+        // Note: Dividers go first, so rows' selection highlights are drawn over the dividers next to them
+        renderer.draw_list_dividers(&self.get_content_regions(), self.get_num_visible_rows());
+
         let mut row_timer = DebugRowRenderTimer::default();
         for slot in 0..self.get_num_visible_rows() {
             row_timer.start_row();

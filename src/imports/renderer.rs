@@ -5,8 +5,8 @@ use std::time::Instant;
 use crate::imports;
 use imports::config::shared as sconf;
 use imports::icons::loader::IconLoader;
-use imports::layout::{Layout, Rect, get_total_border_thickness};
-use imports::pixel_buffer::PixelBuffer;
+use imports::layout::{ContentRegions, Layout, Rect, get_total_border_thickness};
+use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
 use imports::text_rendering::{Overflow, TextBoxDrawer, load_font};
 use imports::user_input::UserTextInput;
 
@@ -37,6 +37,20 @@ pub struct Renderer {
     pub layout: Layout,
     pub icon_loader: IconLoader, // Shared by the modes, which each keep their own loaded icons
     scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
+    list_div_pixels: Vec<u8>,    // Re-used pixels for list entry dividers
+}
+
+/// Draws one list divider gap (the background with the hatched line inside the divider's inset) into a small
+/// separate buffer and returns its pixels, so a divider can be drawn later by copying instead of hatching again
+/// Note: Hatching is relative to the divider's own rectangle, so this looks the same wherever it's copied to
+fn build_divider_strip(gap_w: i32) -> Vec<u8> {
+    let gap_wh = (gap_w, sconf::LIST_DIVIDER_THICKNESS);
+    let pixels = MmapMut::map_anon((gap_wh.0 * gap_wh.1) as usize * BYTES_PER_PIXEL).expect("divider strip buffer");
+    let mut strip_buffer = PixelBuffer::new(pixels, gap_wh);
+    strip_buffer.fill(sconf::WINDOW_BG_BGRA);
+    let div_rect = Rect::new((0, 0), gap_wh).inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
+    strip_buffer.fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
+    strip_buffer.pixels.to_vec()
 }
 
 impl Renderer {
@@ -51,6 +65,7 @@ impl Renderer {
             layout,
             icon_loader: IconLoader::new(sconf::ICON_SIZE),
             scratch_string: String::with_capacity(64),
+            list_div_pixels: Vec::new(),
         }
     }
 
@@ -165,58 +180,59 @@ impl Renderer {
         self.display_buffer.fill_rect(region, sconf::LIST_SELECTED_BG_BGRA);
     }
 
-    /// Draws the background of a single list entry
-    /// This is either a selection highlight (for the selected row) or a divider line
-    /// Note: Either way the row is fully covered, so it can be re-drawn over whatever it looked like before
+    /// Draws the background of a single list entry: a selection highlight, or the plain background
+    /// Note: Only the row itself is cleared. A highlight also covers the dividers above & below the row, so
+    /// de-selecting a row means re-drawing those with `redraw_list_gap`
     pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
-        let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
         if is_selected {
-            // Note: The highlight reaches into the dividers above & below the row
+            let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
             self.draw_selected_region(Rect {
                 y: row_rect.y - div_thickness,
                 h: row_rect.h + 2 * div_thickness,
                 ..row_rect
             });
         } else {
-            // Clear the row and its own divider (below it), in case a highlight was there before
-            self.display_buffer.fill_rect(
-                Rect { h: row_rect.h + div_thickness, ..row_rect },
-                sconf::WINDOW_BG_BGRA,
-            );
-            self.draw_list_row_divider(row_rect);
+            self.display_buffer.fill_rect(row_rect, sconf::WINDOW_BG_BGRA);
         }
     }
 
-    /// Re-draws the divider below `row_rect` from scratch (e.g. after a highlight on the row below covered it)
-    pub fn redraw_list_row_divider(&mut self, row_rect: Rect) {
-        let div_rect = Rect::new(
-            (row_rect.x, row_rect.bottom()),
-            (row_rect.w, sconf::LIST_DIVIDER_THICKNESS),
-        );
-        self.display_buffer.fill_rect(div_rect, sconf::WINDOW_BG_BGRA);
-        self.draw_list_row_divider(row_rect);
+    /// Draws the dividers between the first `num_rows` rows (and below the last one, if there's space)
+    /// Note: Draw these before the rows, so any selection highlight is drawn over its neighboring dividers
+    pub fn draw_list_dividers(&mut self, regions: &ContentRegions, num_rows: usize) {
+        for gap_idx in 1..=num_rows {
+            if self.has_list_divider(regions, gap_idx) {
+                self.copy_list_divider(regions, gap_idx);
+            }
+        }
     }
 
-    /// Clears the (empty) gap above the first row, e.g. after a highlight on that row reached into it
-    pub fn clear_list_top_gap(&mut self, first_row_rect: Rect) {
-        let gap_rect = Rect {
-            y: first_row_rect.y - sconf::LIST_DIVIDER_THICKNESS,
-            h: sconf::LIST_DIVIDER_THICKNESS,
-            ..first_row_rect
-        };
-        self.display_buffer.fill_rect(gap_rect, sconf::WINDOW_BG_BGRA);
-    }
-
-    /// Draws the divider line below `row_rect`, if there's space (e.g. we're not on the last entry)
-    fn draw_list_row_divider(&mut self, row_rect: Rect) {
-        let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
-        let draw_region_bot_y = self.layout.content.bottom() - sconf::LIST_INSET_Y - div_thickness;
-        if row_rect.bottom() < draw_region_bot_y {
-            let div_rect = Rect::new((row_rect.x, row_rect.bottom()), (row_rect.w, div_thickness))
-                .inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
+    /// Re-draws the gap above row `gap_idx` from scratch: its divider if it has one, otherwise the plain background
+    /// This is for gaps that a selection highlight was drawn over
+    pub fn redraw_list_gap(&mut self, regions: &ContentRegions, gap_idx: usize, num_rows: usize) {
+        if (1..=num_rows).contains(&gap_idx) && self.has_list_divider(regions, gap_idx) {
+            self.copy_list_divider(regions, gap_idx);
+        } else {
             self.display_buffer
-                .fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
+                .fill_rect(regions.get_list_gap_rect(gap_idx), sconf::WINDOW_BG_BGRA);
         }
+    }
+
+    /// Whether the gap above row `gap_idx` should hold a divider line (there's space, e.g. it's not past the list's
+    /// end)
+    fn has_list_divider(&self, regions: &ContentRegions, gap_idx: usize) -> bool {
+        let draw_region_bot_y = self.layout.content.bottom() - sconf::LIST_INSET_Y - sconf::LIST_DIVIDER_THICKNESS;
+        regions.get_list_row_rect(gap_idx - 1).bottom() < draw_region_bot_y
+    }
+
+    /// Copies the pre-drawn divider (including the plain background around its line) over the gap above row `gap_idx`
+    fn copy_list_divider(&mut self, regions: &ContentRegions, gap_idx: usize) {
+        let gap_rect = regions.get_list_gap_rect(gap_idx);
+        let expected_len = (gap_rect.w * gap_rect.h) as usize * BYTES_PER_PIXEL;
+        if self.list_div_pixels.len() != expected_len {
+            self.list_div_pixels = build_divider_strip(gap_rect.w);
+        }
+        self.display_buffer
+            .copy_pixels_in(&self.list_div_pixels, gap_rect.w, (gap_rect.x, gap_rect.y));
     }
 
     /// Clears the footer back to its plain background (ready for new footer text)

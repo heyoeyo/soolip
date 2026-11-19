@@ -52,13 +52,10 @@ pub fn redraw_selection_change(
             row_timer.start_row();
             mode.draw_row(renderer, slot);
 
-            // The old highlight also covered the divider above the row (which belongs to the row above)
-            // Note: For the first row, that's just the empty gap above the list
-            if slot > 0 {
-                renderer.redraw_list_row_divider(regions.get_list_row_rect(slot - 1));
-            } else {
-                renderer.clear_list_top_gap(regions.get_list_row_rect(0));
-            }
+            // The old highlight also covered the dividers above & below the row
+            // Note: For the first row, the gap above is just the empty space above the list
+            renderer.redraw_list_gap(&regions, slot, num_visible_rows);
+            renderer.redraw_list_gap(&regions, slot + 1, num_visible_rows);
             row_timer.finish_row();
         }
         if let Some(slot) = new_slot {
@@ -176,6 +173,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn copied_dividers_match_hatching_each_one() {
+        let (mut renderer, mode) = make_renderer_and_mode(ListSelection::new());
+        let regions = mode.regions;
+        let num_rows = regions.num_list_rows;
+        renderer.draw_list_dividers(&regions, num_rows);
+
+        // Draw the same dividers the slow way
+        let (mut expected_renderer, _) = make_renderer_and_mode(ListSelection::new());
+        let max_bottom_y =
+            expected_renderer.layout.content.bottom() - sconf::LIST_INSET_Y - sconf::LIST_DIVIDER_THICKNESS;
+        for gap_idx in 1..=num_rows {
+            // Note: Dividers are only drawn where there's space for them
+            if regions.get_list_row_rect(gap_idx - 1).bottom() >= max_bottom_y {
+                continue;
+            }
+            let div_rect = regions
+                .get_list_gap_rect(gap_idx)
+                .inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
+            expected_renderer
+                .display_buffer
+                .fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
+        }
+
+        // Note: Every gap should have a divider here, otherwise this wouldn't be testing much
+        assert!(
+            renderer.display_buffer.pixels[..]
+                != make_renderer_and_mode(ListSelection::new()).0.display_buffer.pixels[..]
+        );
+        assert!(
+            renderer.display_buffer.pixels[..] == expected_renderer.display_buffer.pixels[..],
+            "copied dividers differ from hatched ones"
+        );
     }
 
     #[test]

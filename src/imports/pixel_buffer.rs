@@ -239,6 +239,28 @@ impl PixelBuffer {
         }
     }
 
+    /// Copies `src_bgra`, rows of fully opaque pixels that are `src_w` wide, with its top-left corner at `(x, y)`,
+    /// clipped to the buffer bounds. Unlike `draw_icon` this doesn't blend, so it replaces what was there
+    pub fn copy_pixels_in(&mut self, src_bgra: &[u8], src_w: i32, (x, y): (i32, i32)) {
+        assert!(src_w > 0, "source width must be positive");
+        let src_h = src_bgra.len() as i32 / (src_w * BPP_I32);
+        let x1 = x.max(0);
+        let x2 = (x + src_w).min(self.width);
+        let y1 = y.max(0);
+        let y2 = (y + src_h).min(self.height);
+        if x1 >= x2 || y1 >= y2 {
+            return;
+        }
+
+        let num_row_bytes = (x2 - x1) as usize * BYTES_PER_PIXEL;
+        for dst_y in y1..y2 {
+            let src_start = (((dst_y - y) * src_w + (x1 - x)) * BPP_I32) as usize;
+            let dst_start = ((dst_y * self.width + x1) * BPP_I32) as usize;
+            self.pixels[dst_start..dst_start + num_row_bytes]
+                .copy_from_slice(&src_bgra[src_start..src_start + num_row_bytes]);
+        }
+    }
+
     pub fn get_wh(&self) -> (i32, i32) {
         return (self.width, self.height);
     }
@@ -280,6 +302,26 @@ mod tests {
         // Fully off the buffer
         buffer.fill_rect(Rect::new((9, 9), (3, 3)), LINE_COLOR_BGRA);
         assert_eq!(get_rows(&buffer), [".....", "##...", "##..."]);
+    }
+
+    #[test]
+    fn copied_pixels_replace_whatever_was_there_and_are_clipped() {
+        // Two rows of 3 pixels, where '#' pixels are the line color and the others are zero
+        let on = LINE_COLOR_BGRA;
+        let off = [0u8; BYTES_PER_PIXEL];
+        let src: Vec<u8> = [on, off, on, off, on, off].concat();
+
+        let mut buffer = new_buffer(4, 3);
+        buffer.fill_rect(Rect::new((0, 0), (4, 3)), LINE_COLOR_BGRA);
+        buffer.copy_pixels_in(&src, 3, (1, 1));
+        assert_eq!(get_rows(&buffer), ["####", "##.#", "#.#."]);
+
+        // Partly off the left/top edge, and fully off the buffer
+        let mut clipped_buffer = new_buffer(4, 3);
+        clipped_buffer.copy_pixels_in(&src, 3, (-1, -1));
+        assert_eq!(get_rows(&clipped_buffer), ["#...", "....", "...."]);
+        clipped_buffer.copy_pixels_in(&src, 3, (9, 9));
+        assert_eq!(get_rows(&clipped_buffer), ["#...", "....", "...."]);
     }
 
     #[test]

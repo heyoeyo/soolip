@@ -81,6 +81,16 @@ impl ContentRegions {
             ..self.list_rect
         }
     }
+
+    /// The thin gap above the row at `row_index`, where a divider goes (so gap 0 is the empty space above the list,
+    /// and gap N is the divider between rows N-1 and N). A selected row's highlight reaches into the gaps on both sides
+    pub fn get_list_gap_rect(&self, row_index: usize) -> Rect {
+        Rect {
+            y: self.get_list_row_rect(row_index).y - sconf::LIST_DIVIDER_THICKNESS,
+            h: sconf::LIST_DIVIDER_THICKNESS,
+            ..self.list_rect
+        }
+    }
 }
 
 /// Where each part of the window goes. Built once from the config constants:
