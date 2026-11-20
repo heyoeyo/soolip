@@ -2,6 +2,7 @@ use memmap2::MmapMut;
 use std::time::Instant;
 
 use crate::imports;
+use imports::config::debug::ENABLE_ALWAYS_FULL_REDRAW;
 use imports::display_modes::{ActiveMode, DisplayModeData, EnterAction, SelectionChangeRequest, UiKind};
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
@@ -249,7 +250,7 @@ impl LauncherState {
         if query_changed {
             self.update_query();
         }
-        if needs_full_redraw {
+        if needs_full_redraw || ENABLE_ALWAYS_FULL_REDRAW {
             self.request_redraw(RedrawLevel::Full);
         } else if is_selection_moved {
             self.request_redraw(RedrawLevel::Selection);
