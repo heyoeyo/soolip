@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 // Window setting
-pub const DISPLAY_WIDTH: i32 = 750;
+pub const DISPLAY_WIDTH: i32 = 768;
 pub const NUM_ROWS: usize = 8;
 pub const WINDOW_BG_BGRA: [u8; 4] = [65, 65, 65, 255];
 pub const DEFAULT_REPEAT_DELAY: Duration = Duration::from_millis(400);
@@ -67,7 +67,7 @@ pub const LIST_DIVIDER_THICKNESS: i32 = 1;
 pub const LIST_DIVIDER_INSET_X: i32 = 10;
 
 // Shared footer settings
-pub const FOOTER_HEIGHT: i32 = 36;
-pub const FOOTER_PADDING_X: i32 = 20; // Space left and right of the footer text
+pub const FOOTER_HEIGHT: i32 = 32;
+pub const FOOTER_PADDING_X: i32 = LIST_INSET_X + LIST_ROW_PADDING_X;
 pub const FOOTER_DIAG_WIDTH: i32 = 6 * FOOTER_FONT_SIZE as i32;
 pub const FOOTER_BG_BGRA: [u8; 4] = [55, 55, 55, 255];

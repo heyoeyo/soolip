@@ -15,3 +15,11 @@ resvg = { version = "0.48.1", default-features = false }
 tempfile = "3"
 memmap2 = "0.9"
 ab_glyph = "0.2.32"
+
+[profile.release]
+#debug = 1
+#opt-level = 3        # Default. "s" optimizes for size, "z" for even smaller (can cost speed)
+#lto = true           # Optimizes across crates ("fat" LTO). Smaller and faster, but slower to compile
+#codegen-units = 1    # Better optimization, slower compile
+#panic = "abort"      # No unwinding tables or code. Panics end the program immediately
+#strip = true         # Removes symbols and debug info from the binary
