@@ -38,6 +38,7 @@ pub struct Renderer {
     pub icon_loader: IconLoader, // Shared by the modes, which each keep their own loaded icons
     scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
     list_div_pixels: Vec<u8>,    // Re-used pixels for list entry dividers
+    pub is_footer_text_blank: bool, // True if no footer text was drawn since the last clear (so it can be skipped)
 }
 
 /// Draws one list divider gap (the background with the hatched line inside the divider's inset) into a small
@@ -66,6 +67,7 @@ impl Renderer {
             icon_loader: IconLoader::new(sconf::ICON_SIZE),
             scratch_string: String::with_capacity(64),
             list_div_pixels: Vec::new(),
+            is_footer_text_blank: false,
         }
     }
 
@@ -88,6 +90,7 @@ impl Renderer {
         self.display_buffer
             .fill_rect(self.layout.bot_divider, sconf::DIVIDER_BGRA);
         self.display_buffer.fill_rect(self.layout.footer, sconf::FOOTER_BG_BGRA);
+        self.is_footer_text_blank = true;
 
         let (text, txt_color) = if user_input.is_empty() {
             (placeholder_str, Some(sconf::DIM_TXT_BGR))
@@ -236,12 +239,19 @@ impl Renderer {
     }
 
     /// Clears the footer back to its plain background (ready for new footer text)
+    /// Note: Does nothing if no footer text was drawn since the last clear. The diagnostic area isn't covered by
+    /// this, since the render time draws over its own background
     pub fn clear_footer(&mut self) {
+        if self.is_footer_text_blank {
+            return;
+        }
         self.display_buffer.fill_rect(self.layout.footer, sconf::FOOTER_BG_BGRA);
+        self.is_footer_text_blank = true;
     }
 
     /// Helper used to draw text into the footer
     pub fn draw_footer_text(&mut self, text: &str, color_bgr: Option<[u8; 3]>, overflow: Overflow) {
+        self.is_footer_text_blank = false;
         self.footer_text.draw_text(
             &mut self.display_buffer,
             text,

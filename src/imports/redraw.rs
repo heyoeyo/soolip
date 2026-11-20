@@ -172,9 +172,16 @@ mod tests {
         let pixels = MmapMut::map_anon((layout.size.0 * layout.size.1 * 4) as usize).unwrap();
         let regions = layout.get_content_regions(0);
         let mut renderer = Renderer::new(pixels, layout);
-        renderer.display_buffer.fill(sconf::WINDOW_BG_BGRA);
-        renderer.clear_footer();
+        reset_background(&mut renderer);
         (renderer, TestMode { regions, selection })
+    }
+
+    /// Fills the window & footer backgrounds directly in the buffer
+    /// Note: The footer's blank flag is also reset, since the buffer was changed behind the renderer's back
+    fn reset_background(renderer: &mut Renderer) {
+        renderer.display_buffer.fill(sconf::WINDOW_BG_BGRA);
+        renderer.is_footer_text_blank = false;
+        renderer.clear_footer();
     }
 
     /// Selection with `row_idx` selected and the list scrolled as little as needed to show it
@@ -266,8 +273,7 @@ mod tests {
             .iter()
             .map(|&row_idx| {
                 let selection = select(row_idx, visible_rows);
-                renderer.display_buffer.fill(sconf::WINDOW_BG_BGRA);
-                renderer.clear_footer();
+                reset_background(&mut renderer);
                 mode.selection = selection;
                 mode.draw_all(&mut renderer);
                 (selection, renderer.display_buffer.pixels.to_vec())
