@@ -261,6 +261,26 @@ impl PixelBuffer {
         }
     }
 
+    /// Copies a block of rows from one location to another in the same buffer. This has the effect of translating
+    /// some part of the buffer image up or down. The start and end locations can overlap.
+    pub fn copy_rows(&mut self, num_rows: i32, copy_from_y: i32, copy_to_y: i32) {
+        // Bail if we would copy out-of-bounds
+        if num_rows <= 0
+            || copy_from_y < 0
+            || copy_to_y < 0
+            || (copy_from_y + num_rows) > self.height
+            || (copy_to_y + num_rows) > self.height
+        {
+            return;
+        }
+
+        let row_bytes = (self.width * BPP_I32) as usize;
+        let src_start = copy_from_y as usize * row_bytes;
+        let num_bytes = num_rows as usize * row_bytes;
+        self.pixels
+            .copy_within(src_start..src_start + num_bytes, copy_to_y as usize * row_bytes);
+    }
+
     pub fn get_wh(&self) -> (i32, i32) {
         return (self.width, self.height);
     }
@@ -322,6 +342,33 @@ mod tests {
         assert_eq!(get_rows(&clipped_buffer), ["#...", "....", "...."]);
         clipped_buffer.copy_pixels_in(&src, 3, (9, 9));
         assert_eq!(get_rows(&clipped_buffer), ["#...", "....", "...."]);
+    }
+
+    #[test]
+    fn copied_rows_can_overlap_in_either_direction() {
+        // Rows of increasing brightness, so a row copied in the wrong order would show up as a wrong value
+        let mut buffer = new_buffer(2, 4);
+        for (y, row_bytes) in buffer.pixels.chunks_exact_mut(2 * BYTES_PER_PIXEL).enumerate() {
+            row_bytes.fill(y as u8 + 1);
+        }
+        let get_row_values = |buffer: &PixelBuffer| -> Vec<u8> {
+            buffer
+                .pixels
+                .chunks_exact(2 * BYTES_PER_PIXEL)
+                .map(|row| row[0])
+                .collect()
+        };
+
+        // Up by one row, then down by one row
+        buffer.copy_rows(3, 1, 0);
+        assert_eq!(get_row_values(&buffer), [2, 3, 4, 4]);
+        buffer.copy_rows(3, 0, 1);
+        assert_eq!(get_row_values(&buffer), [2, 2, 3, 4]);
+
+        // Out of bounds does nothing
+        buffer.copy_rows(3, 0, 2);
+        buffer.copy_rows(3, 2, 0);
+        assert_eq!(get_row_values(&buffer), [2, 2, 3, 4]);
     }
 
     #[test]
