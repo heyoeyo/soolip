@@ -45,8 +45,8 @@ pub fn redraw_selection_change(
     let old_slot = get_slot(last_drawn_selection.get_selected());
     let new_slot = get_slot(selection.get_selected());
 
-    // Always re-draw the header
-    mode.draw_header(renderer);
+    // Only re-draws the header if the selection change altered it
+    mode.redraw_header_if_changed(renderer);
 
     // If scrolled, slide the rows that are still visible and draw just the rows (and dividers) that were uncovered
     let mut row_timer = DebugRowRenderTimer::default();

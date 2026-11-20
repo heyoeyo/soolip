@@ -81,6 +81,10 @@ pub trait Mode {
     /// Draws the mode's header (above the list), if it has one. By default there isn't one
     fn draw_header(&mut self, _renderer: &mut Renderer) {}
 
+    /// Re-draws the header only if a selection change altered it (e.g. focus moving to the tabs), otherwise does
+    /// nothing. By default the header doesn't depend on the selection
+    fn redraw_header_if_changed(&mut self, _renderer: &mut Renderer) {}
+
     /// How many list rows currently have something to draw (never more than fit on screen)
     fn get_num_visible_rows(&self) -> usize;
 

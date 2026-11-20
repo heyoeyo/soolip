@@ -337,6 +337,7 @@ pub struct ClipboardMode {
     selection: ListSelection,        // Rows are positions in `order` (not indices into the entries)
     is_daemon_running: bool,         // Checked once at start-up, indicates if clipboard history is active
     is_query_focused: bool,          // Used to toggle text input vs tab control
+    is_header_changed: bool,         // Set when a selection change moved focus (header needs re-draw), see trait
     favorites_path: Option<PathBuf>, // Where favorites are saved (None if there's nowhere to save them)
     footer_buf: String,              // Scratch space for the footer's text (age and size), re-used on every draw
     query_lower_buf: String,         // Scratch space for the lowercase query while filtering
@@ -376,6 +377,7 @@ impl ClipboardMode {
             is_daemon_running: check_is_daemon_running(),
             active_tab: ClipboardTab::All,
             is_query_focused: false,
+            is_header_changed: false,
             order: Vec::with_capacity(cbconf::MAX_ENTRIES + 1),
             selection: ListSelection::new(),
             footer_buf: String::with_capacity(32),
@@ -588,6 +590,7 @@ impl Mode for ClipboardMode {
         if num_query_results > 0 {
             self.is_query_focused = false;
         }
+        self.is_header_changed |= is_focus_changed;
 
         let num_list_rows = self.content_region.num_list_rows;
         let is_selection_changed = match request {
@@ -609,6 +612,12 @@ impl Mode for ClipboardMode {
                 eprintln!("Failed to copy clipboard entry: {err}");
                 EnterAction::Stay
             }
+        }
+    }
+
+    fn redraw_header_if_changed(&mut self, renderer: &mut Renderer) {
+        if std::mem::take(&mut self.is_header_changed) {
+            self.draw_header(renderer);
         }
     }
 
