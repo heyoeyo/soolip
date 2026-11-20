@@ -1,6 +1,7 @@
 use crate::imports;
 use imports::layout::ContentRegions;
 use imports::list_selection::ListSelection;
+use imports::redraw::RedrawFlags;
 use imports::renderer::{DebugRowRenderTimer, InputBadge, Renderer};
 
 /// A way to indicate a selection change to the current active mode
@@ -25,8 +26,9 @@ pub trait Mode {
     /// happens. Note: Not called for the mode a window starts in, and may be called many times, so keep it idempotent
     fn on_mode_selected(&mut self) {}
 
-    /// The input text changed, or this mode was just switched to
-    fn on_query_changed(&mut self, query_str: &str);
+    /// Happens when the input query text is changed, or this mode was just switched to
+    /// Returns which parts of the mode's display would need to be re-drawn (not including the query itself)
+    fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags;
 
     /// Enter was pressed. By default nothing happens
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
@@ -69,8 +71,8 @@ pub trait Mode {
         false
     }
 
-    /// Adjust selection of current mode. Returns true if anything changed (so a redraw is needed)
-    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool;
+    /// Adjust selection of current mode. Returns what needs redrawing as a result
+    fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags;
 
     /// How the mode divides up the content area (where the header and list rows go)
     fn get_content_regions(&self) -> ContentRegions;
@@ -80,10 +82,6 @@ pub trait Mode {
 
     /// Draws the mode's header (above the list), if it has one. By default there isn't one
     fn draw_header(&mut self, _renderer: &mut Renderer) {}
-
-    /// Re-draws the header only if a selection change altered it (e.g. focus moving to the tabs), otherwise does
-    /// nothing. By default the header doesn't depend on the selection
-    fn redraw_header_if_changed(&mut self, _renderer: &mut Renderer) {}
 
     /// How many list rows currently have something to draw (never more than fit on screen)
     fn get_num_visible_rows(&self) -> usize;
@@ -95,10 +93,9 @@ pub trait Mode {
     /// Draws any text for the footer. By default there isn't any
     fn draw_footer(&mut self, _renderer: &mut Renderer) {}
 
-    /// Draws the header, all visible rows and the footer over the shared background
-    fn draw_all(&mut self, renderer: &mut Renderer) {
-        self.draw_header(renderer);
-
+    /// Draws the dividers and all visible rows
+    /// Note: Expects the list area to already be cleared (e.g. the shared background, or `clear_list_area`)
+    fn draw_list(&mut self, renderer: &mut Renderer) {
         // Note: Dividers go first, so rows' selection highlights are drawn over the dividers next to them
         renderer.draw_list_dividers(&self.get_content_regions(), self.get_num_visible_rows());
 
@@ -109,7 +106,12 @@ pub trait Mode {
             row_timer.finish_row();
         }
         row_timer.print();
+    }
 
+    /// Draws the header, all visible rows and the footer over the shared background
+    fn draw_all(&mut self, renderer: &mut Renderer) {
+        self.draw_header(renderer);
+        self.draw_list(renderer);
         self.draw_footer(renderer);
     }
 }

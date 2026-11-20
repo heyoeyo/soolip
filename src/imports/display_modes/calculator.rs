@@ -8,6 +8,7 @@ use imports::config::{calculator as calcconf, shared as sconf};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
+use imports::redraw::RedrawFlags;
 use imports::renderer::Renderer;
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::Overflow;
@@ -103,19 +104,23 @@ impl Mode for CalculatorMode {
         self.history.load_if_needed();
     }
 
-    fn on_query_changed(&mut self, query_str: &str) {
+    fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
         // Typing (or any other change to the query) hands selection back to the input row
         self.history.reset_selection();
         self.preview_state = CalcPreviewState::for_expression(query_str.trim());
+
+        // Note: The history list itself doesn't depend on the query, but its selection may have just been cleared
+        RedrawFlags::HEADER | RedrawFlags::SELECTION
     }
 
-    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
+    fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags {
         let num_rows = self.layout.content_region.num_list_rows;
-        match request {
+        let is_moved = match request {
             SelectionChangeRequest::JumpRows(delta) => self.history.move_selection(delta, num_rows),
             SelectionChangeRequest::ToStart => self.history.move_selection_to_start(num_rows),
             SelectionChangeRequest::ToEnd => self.history.move_selection_to_end(num_rows),
-        }
+        };
+        RedrawFlags::SELECTION.when(is_moved)
     }
 
     /// A selected history row is recalled; otherwise the live expression is saved.

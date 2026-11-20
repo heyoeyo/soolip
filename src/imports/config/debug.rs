@@ -1,7 +1,8 @@
 //! Debug settings
 
 pub const SHOW_RENDER_TIME: bool = true;
-pub const PRINT_ROW_TIMES: bool = true;
+pub const PRINT_ROW_TIMES: bool = false;
+pub const PRINT_REDRAW_FLAGS: bool = false;
 
 pub const PRINT_LOAD_TIMES: bool = false;
 pub const PRINT_GLYPH_CACHE_STATS: bool = false;

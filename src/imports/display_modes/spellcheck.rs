@@ -9,6 +9,7 @@ use imports::config::shared as sconf;
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
+use imports::redraw::RedrawFlags;
 use imports::renderer::Renderer;
 use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::Overflow;
@@ -30,6 +31,12 @@ pub struct SpellcheckMode {
 }
 
 impl SpellcheckMode {
+    /// The note to show in the footer, if there is one
+    fn get_footer_note(&self) -> Option<&str> {
+        let (is_note_ok, note_str) = self.results.as_ref()?.get_note();
+        is_note_ok.then_some(note_str)
+    }
+
     pub fn new(layout: &Layout) -> Self {
         Self {
             results: None,
@@ -74,7 +81,8 @@ impl Mode for SpellcheckMode {
         }
     }
 
-    fn on_query_changed(&mut self, query_str: &str) {
+    fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
+        let old_note_str = self.get_footer_note().map(str::to_owned);
         self.results = spell_query_word(query_str).map(|word| {
             let start = Instant::now();
             let check = self.check_word(word);
@@ -83,18 +91,26 @@ impl Mode for SpellcheckMode {
             }
             SpellcheckResults::from_check(word, check)
         });
+
+        // Note: The footer only shows a note in some cases, so it's often the same as before
+        let mut redraw_flags = RedrawFlags::LIST_AREA;
+        if old_note_str.as_deref() != self.get_footer_note() {
+            redraw_flags |= RedrawFlags::FOOTER;
+        }
+        redraw_flags
     }
 
-    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
+    fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags {
         let Some(results) = &mut self.results else {
-            return false;
+            return RedrawFlags::NONE;
         };
         let num_rows = self.content_region.num_list_rows;
-        match request {
+        let is_moved = match request {
             SelectionChangeRequest::JumpRows(delta) => results.move_selection(delta, num_rows),
             SelectionChangeRequest::ToStart => results.move_selection_to_start(num_rows),
             SelectionChangeRequest::ToEnd => results.move_selection_to_end(num_rows),
-        }
+        };
+        RedrawFlags::SELECTION.when(is_moved)
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
@@ -142,13 +158,8 @@ impl Mode for SpellcheckMode {
     }
 
     fn draw_footer(&mut self, renderer: &mut Renderer) {
-        let Some(results) = &self.results else {
-            return;
-        };
-
         // Draw note text if needed
-        let (is_note_ok, note_str) = results.get_note();
-        if is_note_ok {
+        if let Some(note_str) = self.get_footer_note() {
             renderer.draw_footer_text(note_str, Some(sconf::DIM_TXT_BGR), Overflow::EllipsisRight);
         }
     }

@@ -251,6 +251,17 @@ impl Renderer {
             .copy_pixels_in(&self.list_div_pixels, gap_rect.w, (gap_rect.x, gap_rect.y));
     }
 
+    /// Clears everything under the header (the list's rows, dividers and insets) back to the window background
+    pub fn clear_list_area(&mut self, regions: &ContentRegions) {
+        let list_area_y = regions.header_rect.bottom();
+        let list_area = Rect {
+            y: list_area_y,
+            h: self.layout.content.bottom() - list_area_y,
+            ..self.layout.content
+        };
+        self.display_buffer.fill_rect(list_area, sconf::WINDOW_BG_BGRA);
+    }
+
     /// Clears the footer back to its plain background (ready for new footer text)
     /// Note: Does nothing if no footer text was drawn since the last clear. The diagnostic area isn't covered by
     /// this, since the render time draws over its own background

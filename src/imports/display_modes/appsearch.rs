@@ -10,6 +10,7 @@ use imports::icons::atlas::{IconAtlas, build_icon_key};
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Rect};
 use imports::list_selection::ListSelection;
+use imports::redraw::RedrawFlags;
 use imports::renderer::Renderer;
 use imports::system_access::show_notification;
 use imports::text_rendering::Overflow;
@@ -124,17 +125,19 @@ impl Mode for AppSearchMode {
         false
     }
 
-    fn on_query_changed(&mut self, query_str: &str) {
+    fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
         self.apps_list.order_by_query(query_str);
+        RedrawFlags::LIST_AREA | RedrawFlags::FOOTER
     }
 
-    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
+    fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags {
         let num_rows = self.content_region.num_list_rows;
-        match request {
+        let is_moved = match request {
             SelectionChangeRequest::JumpRows(delta) => self.apps_list.move_selection(delta, num_rows),
             SelectionChangeRequest::ToStart => self.apps_list.move_selection_to_start(num_rows),
             SelectionChangeRequest::ToEnd => self.apps_list.move_selection_to_end(num_rows),
-        }
+        };
+        RedrawFlags::SELECTION.when(is_moved)
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {

@@ -2,7 +2,7 @@ use memmap2::MmapMut;
 use std::time::Instant;
 
 use crate::imports;
-use imports::config::debug::ENABLE_ALWAYS_FULL_REDRAW;
+use imports::config::debug::{ENABLE_ALWAYS_FULL_REDRAW, PRINT_REDRAW_FLAGS};
 use imports::display_modes::{ActiveMode, DisplayModeData, EnterAction, SelectionChangeRequest, UiKind};
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
@@ -91,17 +91,38 @@ impl LauncherState {
     pub fn redraw(&mut self) {
         let redraw_start = Instant::now();
         let redraw_flags = std::mem::take(&mut self.redraw_flags);
+        if PRINT_REDRAW_FLAGS {
+            println!("REDRAW: {:?}", redraw_flags);
+        }
 
-        // First try to re-draw only the parts that changed (the focus border, query or selection)
+        // First try to re-draw only the parts that changed
         // Note: A full redraw flag overrides the others. With no flags at all (e.g. first draw) a full redraw is done
         let mut is_drawn = false;
         if let Some(last_drawn_selection) = self.last_drawn_selection {
             if redraw_flags.is_partial() {
+                // Mode's list: all rows re-done if the contents changed, otherwise just the selection changes
+                // Note: The selection redraw also does the header & footer
+                let mode = self.mode_data.get_mut();
+                let mut is_footer_drawn = false;
                 is_drawn = true;
-                if redraw_flags.contains(RedrawFlags::SELECTION) {
-                    is_drawn =
-                        redraw_selection_change(self.mode_data.get_mut(), &mut self.renderer, last_drawn_selection);
+                if redraw_flags.contains(RedrawFlags::LIST_AREA) {
+                    self.renderer.clear_list_area(&mode.get_content_regions());
+                    mode.draw_list(&mut self.renderer);
+                } else if redraw_flags.contains(RedrawFlags::SELECTION) {
+                    is_drawn = redraw_selection_change(mode, &mut self.renderer, last_drawn_selection);
+                    is_footer_drawn = is_drawn;
                 }
+
+                // Header & footer
+                if is_drawn && redraw_flags.contains(RedrawFlags::HEADER) {
+                    mode.draw_header(&mut self.renderer);
+                }
+                if is_drawn && redraw_flags.contains(RedrawFlags::FOOTER) && !is_footer_drawn {
+                    self.renderer.clear_footer();
+                    mode.draw_footer(&mut self.renderer);
+                }
+
+                // Query box & border
                 if is_drawn && redraw_flags.contains(RedrawFlags::QUERY) {
                     self.draw_query_area();
                 }
@@ -149,7 +170,7 @@ impl LauncherState {
         // happens once after the match
         let mut query_changed = false;
         let mut needs_full_redraw = false;
-        let mut is_selection_moved = false;
+        let mut selection_redraw_flags = RedrawFlags::NONE;
         let mut is_caret_moved = false;
 
         let user_input = &mut self.user_input;
@@ -166,19 +187,19 @@ impl LauncherState {
             },
             KeyAction::AltEnter => needs_full_redraw = self.mode_data.get_mut().on_alt_enter(user_input.as_str()),
             KeyAction::ScrollRows(delta) => {
-                is_selection_moved = self
+                selection_redraw_flags = self
                     .mode_data
                     .get_mut()
                     .change_selection(SelectionChangeRequest::JumpRows(*delta));
             }
             KeyAction::ScrollToStart => {
-                is_selection_moved = self
+                selection_redraw_flags = self
                     .mode_data
                     .get_mut()
                     .change_selection(SelectionChangeRequest::ToStart)
             }
             KeyAction::ScrollToEnd => {
-                is_selection_moved = self.mode_data.get_mut().change_selection(SelectionChangeRequest::ToEnd)
+                selection_redraw_flags = self.mode_data.get_mut().change_selection(SelectionChangeRequest::ToEnd)
             }
             KeyAction::InsertText(text) => match self.mode_data.switch_mode_from_trigger(text) {
                 Some(is_mode_changed) => {
@@ -188,15 +209,12 @@ impl LauncherState {
                 None => {
                     user_input.insert_str(text);
                     query_changed = true;
-                    needs_full_redraw = true;
                 }
             },
             KeyAction::Paste => match paste_from_clipboard() {
                 // Note: Pasting bypasses the mode trigger check, so pasting '=' or '?' doesn't switch modes
                 Ok(text) => {
-                    let is_changed = user_input.insert_pasted_str(&text);
-                    query_changed = is_changed;
-                    needs_full_redraw = is_changed;
+                    query_changed = user_input.insert_pasted_str(&text);
                 }
                 Err(err) => eprintln!("Failed to paste from clipboard: {err}"),
             },
@@ -205,24 +223,15 @@ impl LauncherState {
                     // Backspace on an empty input returns to search mode
                     if self.mode_data.set_mode(ActiveMode::AppSearch) {
                         query_changed = true;
+                        needs_full_redraw = true;
                     }
                 } else {
                     query_changed = user_input.backspace();
                 }
-                needs_full_redraw = query_changed;
             }
-            KeyAction::DeleteCharRight => {
-                query_changed = user_input.delete();
-                needs_full_redraw = query_changed;
-            }
-            KeyAction::DeleteWordLeft => {
-                query_changed = user_input.delete_word_left();
-                needs_full_redraw = query_changed;
-            }
-            KeyAction::DeleteWordRight => {
-                query_changed = user_input.delete_word_right();
-                needs_full_redraw = query_changed;
-            }
+            KeyAction::DeleteCharRight => query_changed = user_input.delete(),
+            KeyAction::DeleteWordLeft => query_changed = user_input.delete_word_left(),
+            KeyAction::DeleteWordRight => query_changed = user_input.delete_word_right(),
             KeyAction::MoveCharLeft | KeyAction::MoveCharRight => {
                 let delta = if matches!(action, KeyAction::MoveCharLeft) {
                     -1
@@ -264,18 +273,14 @@ impl LauncherState {
             }
         }
 
+        // Note: The mode says which of its parts the new query changed. Anything that also switched mode is a full
+        // redraw
+        let mut redraw_flags = selection_redraw_flags | RedrawFlags::QUERY.when(is_caret_moved);
         if query_changed {
-            self.update_query();
+            redraw_flags |= RedrawFlags::QUERY | self.update_query();
         }
-        let mut redraw_flags = RedrawFlags::NONE;
         if needs_full_redraw || ENABLE_ALWAYS_FULL_REDRAW {
             redraw_flags |= RedrawFlags::FULL;
-        }
-        if is_selection_moved {
-            redraw_flags |= RedrawFlags::SELECTION;
-        }
-        if is_caret_moved {
-            redraw_flags |= RedrawFlags::QUERY;
         }
         if !redraw_flags.is_empty() {
             self.request_redraw(redraw_flags);
@@ -294,8 +299,9 @@ impl LauncherState {
         }
     }
 
-    fn update_query(&mut self) {
+    /// Tells the active mode about the new query. Returns which parts of the mode's display changed as a result
+    fn update_query(&mut self) -> RedrawFlags {
         let query_str = self.user_input.as_str();
-        self.mode_data.get_mut().on_query_changed(query_str);
+        self.mode_data.get_mut().on_query_changed(query_str)
     }
 }

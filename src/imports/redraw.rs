@@ -12,8 +12,11 @@ impl RedrawFlags {
     pub const NONE: Self = Self(0);
     pub const BORDER: Self = Self(1);
     pub const QUERY: Self = Self(2);
-    pub const SELECTION: Self = Self(4);
-    pub const FULL: Self = Self(8);
+    pub const FOOTER: Self = Self(4);
+    pub const HEADER: Self = Self(8);
+    pub const SELECTION: Self = Self(16);
+    pub const LIST_AREA: Self = Self(64);
+    pub const FULL: Self = Self(128);
 
     pub fn is_empty(self) -> bool {
         self.0 == 0
@@ -22,6 +25,17 @@ impl RedrawFlags {
     /// True if something is flagged, but nothing that needs a full redraw (so parts can be redrawn individually)
     pub fn is_partial(self) -> bool {
         !self.is_empty() && !self.contains(Self::FULL)
+    }
+
+    /// Helper used to select a flag if some condition is true
+    /// Allows for nicer syntax, like:
+    ///   let flags = HEADER.when(need_header_redraw) | FULL.when(need_full_redraw);
+    /// Instead of:
+    ///   let mut flags = RedrawFlags::None;
+    ///   if need_header_redraw { flags |= HEADER; }
+    ///   if need_full_redraw { flags |= FULL; }
+    pub fn when(self, condition: bool) -> Self {
+        if condition { self } else { Self::NONE }
     }
 
     pub fn contains(self, other: Self) -> bool {
@@ -40,6 +54,39 @@ impl std::ops::BitOr for RedrawFlags {
 impl std::ops::BitOrAssign for RedrawFlags {
     fn bitor_assign(&mut self, other: Self) {
         self.0 |= other.0;
+    }
+}
+
+impl std::fmt::Debug for RedrawFlags {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut set = f.debug_set();
+
+        if self.is_empty() {
+            set.entry(&format_args!("NONE"));
+        } else {
+            if self.contains(RedrawFlags::BORDER) {
+                set.entry(&format_args!("BORDER"));
+            }
+            if self.contains(RedrawFlags::QUERY) {
+                set.entry(&format_args!("QUERY"));
+            }
+            if self.contains(RedrawFlags::FOOTER) {
+                set.entry(&format_args!("FOOTER"));
+            }
+            if self.contains(RedrawFlags::HEADER) {
+                set.entry(&format_args!("HEADER"));
+            }
+            if self.contains(RedrawFlags::SELECTION) {
+                set.entry(&format_args!("SELECTION"));
+            }
+            if self.contains(RedrawFlags::LIST_AREA) {
+                set.entry(&format_args!("LIST_AREA"));
+            }
+            if self.contains(RedrawFlags::FULL) {
+                set.entry(&format_args!("FULL"));
+            }
+        }
+        set.finish()
     }
 }
 
@@ -74,9 +121,6 @@ pub fn redraw_selection_change(
     };
     let old_slot = get_slot(last_drawn_selection.get_selected());
     let new_slot = get_slot(selection.get_selected());
-
-    // Only re-draws the header if the selection change altered it
-    mode.redraw_header_if_changed(renderer);
 
     // If scrolled, slide the rows that are still visible and draw just the rows (and dividers) that were uncovered
     let mut row_timer = DebugRowRenderTimer::default();
@@ -160,10 +204,12 @@ mod tests {
     }
 
     impl Mode for TestMode {
-        fn on_query_changed(&mut self, _query_str: &str) {}
+        fn on_query_changed(&mut self, _query_str: &str) -> RedrawFlags {
+            RedrawFlags::NONE
+        }
 
-        fn change_selection(&mut self, _request: SelectionChangeRequest) -> bool {
-            false
+        fn change_selection(&mut self, _request: SelectionChangeRequest) -> RedrawFlags {
+            RedrawFlags::NONE
         }
 
         fn get_content_regions(&self) -> ContentRegions {

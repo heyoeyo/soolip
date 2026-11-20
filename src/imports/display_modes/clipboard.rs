@@ -12,6 +12,7 @@ use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::instance_lock::check_is_daemon_running;
 use imports::layout::{ContentRegions, Rect};
 use imports::list_selection::ListSelection;
+use imports::redraw::RedrawFlags;
 use imports::renderer::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::Overflow;
@@ -337,7 +338,6 @@ pub struct ClipboardMode {
     selection: ListSelection,        // Rows are positions in `order` (not indices into the entries)
     is_daemon_running: bool,         // Checked once at start-up, indicates if clipboard history is active
     is_query_focused: bool,          // Used to toggle text input vs tab control
-    is_header_changed: bool,         // Set when a selection change moved focus (header needs re-draw), see trait
     favorites_path: Option<PathBuf>, // Where favorites are saved (None if there's nowhere to save them)
     footer_buf: String,              // Scratch space for the footer's text (age and size), re-used on every draw
     query_lower_buf: String,         // Scratch space for the lowercase query while filtering
@@ -377,7 +377,6 @@ impl ClipboardMode {
             is_daemon_running: check_is_daemon_running(),
             active_tab: ClipboardTab::All,
             is_query_focused: false,
-            is_header_changed: false,
             order: Vec::with_capacity(cbconf::MAX_ENTRIES + 1),
             selection: ListSelection::new(),
             footer_buf: String::with_capacity(32),
@@ -491,11 +490,19 @@ impl ClipboardMode {
 }
 
 impl Mode for ClipboardMode {
-    fn on_query_changed(&mut self, query_str: &str) {
+    fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
         // Note: Typing, pasting or deleting all end up here. They hand focus to the query, unless the query was just
         // emptied (there's nothing left to edit), which hands focus to the tabs
+        let was_query_focused = self.is_query_focused;
         self.is_query_focused = !query_str.is_empty();
         self.order_by_query(query_str);
+
+        // Note: The tabs are only drawn differently when focus moved
+        let mut redraw_flags = RedrawFlags::LIST_AREA | RedrawFlags::FOOTER;
+        if self.is_query_focused != was_query_focused {
+            redraw_flags |= RedrawFlags::HEADER;
+        }
+        redraw_flags
     }
 
     fn get_input_badge(&self) -> Option<InputBadge> {
@@ -581,16 +588,15 @@ impl Mode for ClipboardMode {
         true
     }
 
-    fn change_selection(&mut self, request: SelectionChangeRequest) -> bool {
+    fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags {
         // Note: Navigating the list (up/down, page up/down, ctrl+home/end) also hands focus to the tabs, so left/right
-        // can switch tabs while browsing. This needs a redraw even if the selection itself can't move (e.g. a single
-        // row). An empty list leaves focus alone though, so the user can keep editing a query that has no matches
+        // can switch tabs while browsing. This needs a header redraw even if the selection itself can't move (e.g. a
+        // single row). An empty list leaves focus alone though, so the user can keep editing a query with no matches
         let num_query_results = self.order.len();
         let is_focus_changed = self.is_query_focused && num_query_results > 0;
         if num_query_results > 0 {
             self.is_query_focused = false;
         }
-        self.is_header_changed |= is_focus_changed;
 
         let num_list_rows = self.content_region.num_list_rows;
         let is_selection_changed = match request {
@@ -598,7 +604,7 @@ impl Mode for ClipboardMode {
             SelectionChangeRequest::ToStart => self.selection.move_to_start(num_query_results, num_list_rows),
             SelectionChangeRequest::ToEnd => self.selection.move_to_end(num_query_results, num_list_rows),
         };
-        is_focus_changed || is_selection_changed
+        RedrawFlags::HEADER.when(is_focus_changed) | RedrawFlags::SELECTION.when(is_selection_changed)
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
@@ -612,12 +618,6 @@ impl Mode for ClipboardMode {
                 eprintln!("Failed to copy clipboard entry: {err}");
                 EnterAction::Stay
             }
-        }
-    }
-
-    fn redraw_header_if_changed(&mut self, renderer: &mut Renderer) {
-        if std::mem::take(&mut self.is_header_changed) {
-            self.draw_header(renderer);
         }
     }
 
@@ -744,9 +744,9 @@ impl Mode for ClipboardMode {
 #[cfg(test)]
 mod tests {
     use super::{
-        CBUiIcons, ClipboardMode, ClipboardStore, ContentRegions, Mode, StoreKind, cbconf, write_age_and_size,
-        write_large_text_preview_str, write_lowercase, write_multi_path_preview_str, write_path_preview_str,
-        write_small_text_preview_str, write_url_preview_str,
+        CBUiIcons, ClipboardMode, ClipboardStore, ContentRegions, Mode, RedrawFlags, StoreKind, cbconf,
+        write_age_and_size, write_large_text_preview_str, write_lowercase, write_multi_path_preview_str,
+        write_path_preview_str, write_small_text_preview_str, write_url_preview_str,
     };
     use crate::imports::layout::Layout;
 
@@ -1117,13 +1117,17 @@ mod tests {
         // Scrolling the list hands focus to the tabs (and needs a redraw for that, even with nothing to scroll)
         mode.on_query_changed("a");
         assert!(mode.is_query_focused);
-        assert!(mode.change_selection(super::SelectionChangeRequest::JumpRows(1)));
+        let redraw_flags = mode.change_selection(super::SelectionChangeRequest::JumpRows(1));
+        assert!(redraw_flags.contains(RedrawFlags::HEADER));
         assert!(!mode.is_query_focused);
 
         // With no matches there's nothing to scroll, so focus stays on the query
         mode.on_query_changed("no stub entry has this text");
         assert!(mode.order.is_empty());
-        assert!(!mode.change_selection(super::SelectionChangeRequest::JumpRows(1)));
+        assert!(
+            mode.change_selection(super::SelectionChangeRequest::JumpRows(1))
+                .is_empty()
+        );
         assert!(mode.is_query_focused);
 
         // With text in the query, arrows are left to the caret
