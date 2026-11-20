@@ -3,14 +3,44 @@ use imports::display_modes::Mode;
 use imports::list_selection::ListSelection;
 use imports::renderer::{DebugRowRenderTimer, Renderer};
 
-/// How much of the window needs to be redrawn. Ordered by how much work it is, so combining
-/// several requests (e.g. a burst of key presses between frames) is just taking the max.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RedrawLevel {
-    None,
-    Border,    // Only the focus border changed color
-    Selection, // Only the selection moved (the list's contents are the same as at the last draw)
-    Full,      // Anything else, e.g. new query, new mode, resize
+/// Which parts of the window need to be redrawn. Combining several requests (e.g. a burst of key presses between
+/// frames) is just a bitwise or. Nothing set means no partial redraw is known to work, so it's treated as a full one.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct RedrawFlags(u8);
+
+impl RedrawFlags {
+    pub const NONE: Self = Self(0);
+    pub const BORDER: Self = Self(1);
+    pub const QUERY: Self = Self(2);
+    pub const SELECTION: Self = Self(4);
+    pub const FULL: Self = Self(8);
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// True if something is flagged, but nothing that needs a full redraw (so parts can be redrawn individually)
+    pub fn is_partial(self) -> bool {
+        !self.is_empty() && !self.contains(Self::FULL)
+    }
+
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+impl std::ops::BitOr for RedrawFlags {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+impl std::ops::BitOrAssign for RedrawFlags {
+    fn bitor_assign(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
 }
 
 /// Redraws only the parts of the frames altered by selection changes. For example, when an entry is

@@ -7,7 +7,7 @@ use imports::display_modes::{ActiveMode, DisplayModeData, EnterAction, Selection
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
 use imports::list_selection::ListSelection;
-use imports::redraw::{RedrawLevel, redraw_selection_change};
+use imports::redraw::{RedrawFlags, redraw_selection_change};
 use imports::renderer::Renderer;
 use imports::system_access::{paste_from_clipboard, spawn_self};
 use imports::user_input::UserTextInput;
@@ -20,7 +20,7 @@ pub struct LauncherState {
     mode_data: DisplayModeData,
     ui_kind: UiKind,
     renderer: Renderer,
-    redraw_level: RedrawLevel,
+    redraw_flags: RedrawFlags,
     last_drawn_selection: Option<ListSelection>,
     is_focused: bool,
     is_ui_switch_requested: bool, // True once we've launched the other UI (so a held key doesn't launch it repeatedly)
@@ -38,7 +38,7 @@ impl LauncherState {
             mode_data,
             ui_kind,
             renderer,
-            redraw_level: RedrawLevel::None,
+            redraw_flags: RedrawFlags::NONE,
             last_drawn_selection: None,
             is_focused: false,
             is_ui_switch_requested: false,
@@ -75,7 +75,7 @@ impl LauncherState {
     /// Called when the compositor signals the previous frame was presented.
     pub fn on_compositor_frame_done(&mut self) {
         self.window.on_frame_done();
-        if self.redraw_level != RedrawLevel::None {
+        if !self.redraw_flags.is_empty() {
             self.redraw();
         }
     }
@@ -84,25 +84,30 @@ impl LauncherState {
     pub fn set_focused(&mut self, focused: bool) {
         if self.is_focused != focused {
             self.is_focused = focused;
-            self.request_redraw(RedrawLevel::Border);
+            self.request_redraw(RedrawFlags::BORDER);
         }
     }
 
     pub fn redraw(&mut self) {
         let redraw_start = Instant::now();
-        let redraw_level = std::mem::replace(&mut self.redraw_level, RedrawLevel::None);
+        let redraw_flags = std::mem::take(&mut self.redraw_flags);
 
-        // First try to re-draw only the focus border, or only selection changes
-        // Note: Redraw level 'escalates' as needed (e.g. a full re-draw will override border-only redraws)
+        // First try to re-draw only the parts that changed (the focus border, query or selection)
+        // Note: A full redraw flag overrides the others. With no flags at all (e.g. first draw) a full redraw is done
         let mut is_drawn = false;
         if let Some(last_drawn_selection) = self.last_drawn_selection {
-            if redraw_level == RedrawLevel::Border {
+            if redraw_flags.is_partial() {
                 is_drawn = true;
-            } else if redraw_level == RedrawLevel::Selection {
-                is_drawn = redraw_selection_change(self.mode_data.get_mut(), &mut self.renderer, last_drawn_selection);
-            }
-            if is_drawn {
-                self.renderer.draw_focus_border(self.is_focused);
+                if redraw_flags.contains(RedrawFlags::SELECTION) {
+                    is_drawn =
+                        redraw_selection_change(self.mode_data.get_mut(), &mut self.renderer, last_drawn_selection);
+                }
+                if is_drawn && redraw_flags.contains(RedrawFlags::QUERY) {
+                    self.draw_query_area();
+                }
+                if is_drawn {
+                    self.renderer.draw_focus_border(self.is_focused);
+                }
             }
         }
 
@@ -129,6 +134,15 @@ impl LauncherState {
         self.window.present();
     }
 
+    /// Re-draws just the query box (icon, text, caret and badge)
+    fn draw_query_area(&mut self) {
+        // Note: The badge is fetched first because the mode indicator borrows from the mode data
+        let input_badge = self.mode_data.get_mut().get_input_badge();
+        let (mode_indicator, mode_placeholder) = self.mode_data.get_render_data();
+        self.renderer
+            .draw_query_area(&self.user_input, mode_indicator, mode_placeholder, input_badge);
+    }
+
     /// Carries out one action (from a key press or one repeat of it).
     pub fn apply_action(&mut self, action: &KeyAction) {
         // Each arm only flags what its action requires, and the follow-up work
@@ -136,6 +150,7 @@ impl LauncherState {
         let mut query_changed = false;
         let mut needs_full_redraw = false;
         let mut is_selection_moved = false;
+        let mut is_caret_moved = false;
 
         let user_input = &mut self.user_input;
         match action {
@@ -218,18 +233,20 @@ impl LauncherState {
                 // Let the mode try to handle movement. A 'None' result means the mode does nothing,
                 // in which case we fall back to a special case of mode cycling on empty inputs,
                 // then finally just regular text input caret movement
-                needs_full_redraw = match self.mode_data.get_mut().on_horizontal_arrow(delta, user_input.as_str()) {
-                    Some(is_handled_redraw) => is_handled_redraw,
-                    None if user_input.is_empty() => self.mode_data.cycle_mode(delta, user_input.as_str()),
-                    None if delta < 0 => user_input.move_left(),
-                    None => user_input.move_right(),
-                };
+                match self.mode_data.get_mut().on_horizontal_arrow(delta, user_input.as_str()) {
+                    Some(is_handled_redraw) => needs_full_redraw = is_handled_redraw,
+                    None if user_input.is_empty() => {
+                        needs_full_redraw = self.mode_data.cycle_mode(delta, user_input.as_str())
+                    }
+                    None if delta < 0 => is_caret_moved = user_input.move_left(),
+                    None => is_caret_moved = user_input.move_right(),
+                }
             }
             KeyAction::CycleMode(delta) => needs_full_redraw = self.mode_data.cycle_mode(*delta, user_input.as_str()),
-            KeyAction::MoveWordLeft => needs_full_redraw = user_input.move_word_left(),
-            KeyAction::MoveWordRight => needs_full_redraw = user_input.move_word_right(),
-            KeyAction::MoveToStart => needs_full_redraw = user_input.home(),
-            KeyAction::MoveToEnd => needs_full_redraw = user_input.end(),
+            KeyAction::MoveWordLeft => is_caret_moved = user_input.move_word_left(),
+            KeyAction::MoveWordRight => is_caret_moved = user_input.move_word_right(),
+            KeyAction::MoveToStart => is_caret_moved = user_input.home(),
+            KeyAction::MoveToEnd => is_caret_moved = user_input.end(),
             KeyAction::Tab => needs_full_redraw = self.mode_data.get_mut().on_tab(user_input.as_str()),
             KeyAction::Save => needs_full_redraw = self.mode_data.get_mut().on_save(user_input.as_str()),
             KeyAction::Hide => needs_full_redraw = self.mode_data.get_mut().on_hide(user_input.as_str()),
@@ -250,10 +267,18 @@ impl LauncherState {
         if query_changed {
             self.update_query();
         }
+        let mut redraw_flags = RedrawFlags::NONE;
         if needs_full_redraw || ENABLE_ALWAYS_FULL_REDRAW {
-            self.request_redraw(RedrawLevel::Full);
-        } else if is_selection_moved {
-            self.request_redraw(RedrawLevel::Selection);
+            redraw_flags |= RedrawFlags::FULL;
+        }
+        if is_selection_moved {
+            redraw_flags |= RedrawFlags::SELECTION;
+        }
+        if is_caret_moved {
+            redraw_flags |= RedrawFlags::QUERY;
+        }
+        if !redraw_flags.is_empty() {
+            self.request_redraw(redraw_flags);
         }
     }
 
@@ -261,9 +286,9 @@ impl LauncherState {
     /// frame. Otherwise (still waiting for the first configure, or a frame is in
     /// flight) the later `on_configure`/frame callback does the draw, which batches
     /// bursts of input into one redraw per displayed frame. Requests made in the
-    /// meantime are combined, keeping the one that needs the most redrawing.
-    fn request_redraw(&mut self, level: RedrawLevel) {
-        self.redraw_level = self.redraw_level.max(level);
+    /// meantime are combined (all the flagged parts get redrawn).
+    fn request_redraw(&mut self, flags: RedrawFlags) {
+        self.redraw_flags |= flags;
         if self.window.can_present() {
             self.redraw();
         }

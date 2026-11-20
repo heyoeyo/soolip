@@ -83,14 +83,32 @@ impl Renderer {
     ) {
         self.display_buffer.fill(sconf::WINDOW_BG_BGRA);
 
-        // Text box background: a full-width band of rows near the top.
-        self.display_buffer.fill_rect(self.layout.input, sconf::INPUT_BG_BGRA);
         self.display_buffer
             .fill_rect(self.layout.top_divider, sconf::DIVIDER_BGRA);
         self.display_buffer
             .fill_rect(self.layout.bot_divider, sconf::DIVIDER_BGRA);
         self.display_buffer.fill_rect(self.layout.footer, sconf::FOOTER_BG_BGRA);
         self.is_footer_text_blank = true;
+
+        self.draw_query_area(user_input, mode_indicator, placeholder_str, input_badge);
+
+        // Draw outer-mose (double) border
+        let border_thickness = get_total_border_thickness();
+        self.display_buffer.draw_border(border_thickness, sconf::BORDER_BG_BGRA);
+        self.draw_focus_border(is_focused);
+    }
+
+    /// Draws the input box (background, mode indicator, query text or placeholder, caret and badge)
+    /// Note: Only touches pixels inside the input box, so it can be re-drawn alone (e.g. when the caret moves)
+    pub fn draw_query_area(
+        &mut self,
+        user_input: &UserTextInput,
+        mode_indicator: ModeIndicator<'_>,
+        placeholder_str: &str,
+        input_badge: Option<InputBadge>,
+    ) {
+        // Text box background: a full-width band of rows near the top.
+        self.display_buffer.fill_rect(self.layout.input, sconf::INPUT_BG_BGRA);
 
         let (text, txt_color) = if user_input.is_empty() {
             (placeholder_str, Some(sconf::DIM_TXT_BGR))
@@ -147,11 +165,6 @@ impl Renderer {
                 Some(badge.txt_color_bgr),
             );
         }
-
-        // Draw outer-mose (double) border
-        let border_thickness = get_total_border_thickness();
-        self.display_buffer.draw_border(border_thickness, sconf::BORDER_BG_BGRA);
-        self.draw_focus_border(is_focused);
     }
 
     /// Draws the inset outline whose color follows window focus (on top of the outer border background)
