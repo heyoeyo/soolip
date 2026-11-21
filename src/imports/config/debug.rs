@@ -11,3 +11,6 @@ pub const PRINT_DAEMON_MSGS: bool = false;
 
 pub const OPEN_CLIPBOARD_BY_DEFAULT: bool = false;
 pub const ENABLE_ALWAYS_FULL_REDRAW: bool = false;
+
+pub const EXIT_AFTER_FIRST_FRAME_COMMIT: bool = false;
+pub const EXIT_AFTER_FIRST_FRAME_DISPLAYED: bool = false; // Includes compositor!

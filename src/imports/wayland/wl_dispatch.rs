@@ -25,7 +25,7 @@ use zwlr_layer_shell_v1::ZwlrLayerShellV1;
 use zwlr_layer_surface_v1::{Event as LayerSurfaceEvent, ZwlrLayerSurfaceV1};
 
 use crate::imports;
-use crate::imports::launcher_state::LauncherState;
+use imports::launcher_state::LauncherState;
 
 // For clarity
 const KEYPRESSED: WEnum<KeyState> = WEnum::Value(KeyState::Pressed);
@@ -41,6 +41,9 @@ impl Dispatch<WlCallback, ()> for LauncherState {
         _: &QueueHandle<Self>,
     ) {
         if let wl_callback::Event::Done { .. } = event {
+            if imports::config::debug::EXIT_AFTER_FIRST_FRAME_DISPLAYED {
+                std::process::exit(0);
+            }
             state.on_compositor_frame_done();
         }
     }

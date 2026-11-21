@@ -19,9 +19,10 @@ use wl_compositor::WlCompositor;
 use wl_shm::WlShm;
 use wl_surface::WlSurface;
 
-use crate::imports::config::shared as sconf;
-use crate::imports::launcher_state::LauncherState;
-use crate::imports::layout::Rect;
+use crate::imports;
+use imports::config::shared as sconf;
+use imports::launcher_state::LauncherState;
+use imports::layout::Rect;
 
 /// The protocol objects that give the surface its role. Held so they live as long as the app.
 #[allow(unused)]
@@ -104,6 +105,10 @@ impl WaylandWindow {
             self.surface.damage_buffer(rect.x, rect.y, rect.w, rect.h);
         }
         self.surface.commit();
+
+        if imports::config::debug::EXIT_AFTER_FIRST_FRAME_COMMIT {
+            std::process::exit(0);
+        }
     }
 }
 
