@@ -102,15 +102,9 @@ impl Renderer {
     }
 
     /// Clears the frame, then draws everything that looks the same in every mode: the window background,
-    /// the dividers, the footer band, the input box (glyph, text/placeholder, caret and badge) and the border.
-    pub fn draw_shared_background(
-        &mut self,
-        user_input: &UserTextInput,
-        mode_indicator: ModeIndicator<'_>,
-        placeholder_str: &str,
-        input_badge: Option<InputBadge>,
-        is_focused: bool,
-    ) {
+    /// the dividers, the footer band and the border.
+    /// Note: The input box is left for `draw_query_area`, since it depends on the mode & user input
+    pub fn draw_shared_background(&mut self, is_focused: bool) {
         self.display_buffer.fill(sconf::WINDOW_BG_BGRA);
         self.add_full_damage();
 
@@ -120,8 +114,6 @@ impl Renderer {
             .fill_rect(self.layout.bot_divider, sconf::DIVIDER_BGRA);
         self.display_buffer.fill_rect(self.layout.footer, sconf::FOOTER_BG_BGRA);
         self.is_footer_text_blank = true;
-
-        self.draw_query_area(user_input, mode_indicator, placeholder_str, input_badge);
 
         // Draw outer-mose (double) border
         let border_thickness = get_total_border_thickness();

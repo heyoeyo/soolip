@@ -134,16 +134,8 @@ impl LauncherState {
 
         // Re-draw full display if needed
         if !is_drawn {
-            // Note: The badge is fetched first because the mode indicator borrows from the mode data
-            let input_badge = self.mode_data.get_mut().get_input_badge();
-            let (mode_indicator, mode_placeholder) = self.mode_data.get_render_data();
-            self.renderer.draw_shared_background(
-                &self.user_input,
-                mode_indicator,
-                mode_placeholder,
-                input_badge,
-                self.is_focused,
-            );
+            self.renderer.draw_shared_background(self.is_focused);
+            self.draw_query_area();
             self.mode_data.get_mut().draw_all(&mut self.renderer);
         }
 
