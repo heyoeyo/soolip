@@ -101,23 +101,20 @@ impl LauncherState {
         if let Some(last_drawn_selection) = self.last_drawn_selection {
             if redraw_flags.is_partial() {
                 // Mode's list: all rows re-done if the contents changed, otherwise just the selection changes
-                // Note: The selection redraw also does the header & footer
                 let mode = self.mode_data.get_mut();
-                let mut is_footer_drawn = false;
                 is_drawn = true;
                 if redraw_flags.contains(RedrawFlags::LIST_AREA) {
                     self.renderer.clear_list_area(&mode.get_content_regions());
                     mode.draw_list(&mut self.renderer);
                 } else if redraw_flags.contains(RedrawFlags::SELECTION) {
                     is_drawn = redraw_selection_change(mode, &mut self.renderer, last_drawn_selection);
-                    is_footer_drawn = is_drawn;
                 }
 
                 // Header & footer
                 if is_drawn && redraw_flags.contains(RedrawFlags::HEADER) {
                     mode.draw_header(&mut self.renderer);
                 }
-                if is_drawn && redraw_flags.contains(RedrawFlags::FOOTER) && !is_footer_drawn {
+                if is_drawn && redraw_flags.contains(RedrawFlags::FOOTER) {
                     self.renderer.clear_footer();
                     mode.draw_footer(&mut self.renderer);
                 }

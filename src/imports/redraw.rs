@@ -180,9 +180,6 @@ pub fn redraw_selection_change(
     }
     row_timer.print();
 
-    // Always re-draw the footer
-    renderer.clear_footer();
-    mode.draw_footer(renderer);
     true
 }
 

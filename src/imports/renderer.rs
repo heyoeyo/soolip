@@ -262,14 +262,15 @@ impl Renderer {
         self.display_buffer.fill_rect(list_area, sconf::WINDOW_BG_BGRA);
     }
 
-    /// Clears the footer back to its plain background (ready for new footer text)
+    /// Clears the footer's text area back to its plain background (ready for new footer text)
     /// Note: Does nothing if no footer text was drawn since the last clear. The diagnostic area isn't covered by
     /// this, since the render time draws over its own background
     pub fn clear_footer(&mut self) {
         if self.is_footer_text_blank {
             return;
         }
-        self.display_buffer.fill_rect(self.layout.footer, sconf::FOOTER_BG_BGRA);
+        self.display_buffer
+            .fill_rect(self.layout.footer_left, sconf::FOOTER_BG_BGRA);
         self.is_footer_text_blank = true;
     }
 

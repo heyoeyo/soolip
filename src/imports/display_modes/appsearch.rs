@@ -142,7 +142,7 @@ impl Mode for AppSearchMode {
             SelectionChangeRequest::ToStart => self.apps_list.move_selection_to_start(num_rows),
             SelectionChangeRequest::ToEnd => self.apps_list.move_selection_to_end(num_rows),
         };
-        RedrawFlags::SELECTION.when(is_moved)
+        (RedrawFlags::SELECTION | RedrawFlags::FOOTER).when(is_moved)
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {

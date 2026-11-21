@@ -611,7 +611,8 @@ impl Mode for ClipboardMode {
             SelectionChangeRequest::ToStart => self.selection.move_to_start(num_query_results, num_list_rows),
             SelectionChangeRequest::ToEnd => self.selection.move_to_end(num_query_results, num_list_rows),
         };
-        RedrawFlags::HEADER.when(is_focus_changed) | RedrawFlags::SELECTION.when(is_selection_changed)
+        RedrawFlags::HEADER.when(is_focus_changed)
+            | (RedrawFlags::SELECTION | RedrawFlags::FOOTER).when(is_selection_changed)
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
