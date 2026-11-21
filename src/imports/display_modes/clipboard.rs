@@ -15,7 +15,7 @@ use imports::list_selection::ListSelection;
 use imports::redraw::RedrawFlags;
 use imports::renderer::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
-use imports::text_rendering::Overflow;
+use imports::text_rendering::{Overflow, pick_text_color};
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 use ui_icons::{CBUiIcons, UiIconData};
 
@@ -49,9 +49,16 @@ fn draw_clipboard_row(
         EntryKind::Path => Overflow::EllipsisLeft,
         _ => Overflow::EllipsisRight,
     };
-    renderer
-        .list_text_small
-        .draw_text(&mut renderer.display_buffer, preview_str, text_rect, None, overflow);
+
+    // Draw entry text in selected/unselected color
+    let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
+    renderer.list_text_small.draw_text(
+        &mut renderer.display_buffer,
+        preview_str,
+        text_rect,
+        txt_color,
+        overflow,
+    );
 }
 
 const EMPTY_FAVORITES_HINT_STR: &str = "Use Ctrl+S to save entries to favorites";
@@ -665,10 +672,9 @@ impl Mode for ClipboardMode {
             }
 
             // Draw tab text label or icon (tinted to match text)
-            let txt_color_bgr = (!is_tab_selected).then_some(sconf::DIM_TXT_BGR);
+            let txt_color = pick_text_color(sconf::QUERY_TXT_BGR, sconf::DIM_TXT_BGR, is_tab_selected);
             match tab.get_icon(&self.ui_icons) {
                 Some(icon) => {
-                    let tint_bgr = txt_color_bgr.unwrap_or_else(|| renderer.list_text.get_color_bgr());
                     let icon_size_px = icon.get_size_px();
                     let icon_pos = (
                         tab_rect.x + (tab_rect.w - icon_size_px) / 2,
@@ -676,13 +682,13 @@ impl Mode for ClipboardMode {
                     );
                     renderer
                         .display_buffer
-                        .draw_icon_tinted(icon.get_pixels(), icon_size_px, icon_pos, tint_bgr);
+                        .draw_icon_tinted(icon.get_pixels(), icon_size_px, icon_pos, txt_color);
                 }
                 None => renderer.list_text.draw_text_center(
                     &mut renderer.display_buffer,
                     tab.get_label(),
                     tab_rect,
-                    txt_color_bgr,
+                    txt_color,
                 ),
             }
         }
@@ -729,14 +735,10 @@ impl Mode for ClipboardMode {
         if let Some((age_secs, num_bytes)) = selected_info {
             self.footer_buf.clear();
             write_age_and_size(&mut self.footer_buf, age_secs, num_bytes);
-            renderer.draw_footer_text(&self.footer_buf, Some(sconf::DIM_TXT_BGR), Overflow::Clip);
+            renderer.draw_footer_text(&self.footer_buf, sconf::DIM_TXT_BGR, Overflow::Clip);
         } else if self.active_tab == ClipboardTab::Favorite && self.favorites_list.store.get_entries().is_empty() {
             // When we have no favorites, show a message explaining how to add one
-            renderer.draw_footer_text(
-                EMPTY_FAVORITES_HINT_STR,
-                Some(sconf::DIM_TXT_BGR),
-                Overflow::EllipsisRight,
-            );
+            renderer.draw_footer_text(EMPTY_FAVORITES_HINT_STR, sconf::DIM_TXT_BGR, Overflow::EllipsisRight);
         }
     }
 }

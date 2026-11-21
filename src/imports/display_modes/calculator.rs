@@ -11,7 +11,7 @@ use imports::list_selection::ListSelection;
 use imports::redraw::RedrawFlags;
 use imports::renderer::Renderer;
 use imports::system_access::copy_to_clipboard;
-use imports::text_rendering::Overflow;
+use imports::text_rendering::{Overflow, pick_text_color};
 use parser::evaluate;
 use preview::CalcPreviewState;
 
@@ -78,14 +78,15 @@ fn draw_history_row(renderer: &mut Renderer, row_rect: Rect, expr_str: &str, res
     // Draw equals sign to indicate separation between expression & results
     renderer
         .list_text_small
-        .draw_text_center(&mut renderer.display_buffer, "=", equals_rect, Some(sconf::DIM_TXT_BGR));
+        .draw_text_center(&mut renderer.display_buffer, "=", equals_rect, sconf::DIM_TXT_BGR);
 
     // Draw expression on the left (truncate if too long)
+    let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     renderer.list_text_small.draw_text(
         &mut renderer.display_buffer,
         expr_str,
         expr_rect,
-        None,
+        txt_color,
         Overflow::EllipsisRight,
     );
 
@@ -94,7 +95,7 @@ fn draw_history_row(renderer: &mut Renderer, row_rect: Rect, expr_str: &str, res
         &mut renderer.display_buffer,
         result_str,
         result_rect,
-        None,
+        txt_color,
         Overflow::EllipsisRight,
     );
 }
@@ -157,12 +158,16 @@ impl Mode for CalculatorMode {
 
         // Draw text
         let text_rect = self.layout.preview_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-        let text_color = self.preview_state.is_invalid().then_some(sconf::DIM_TXT_BGR);
+        let txt_color = pick_text_color(
+            sconf::DIM_TXT_BGR,
+            sconf::QUERY_TXT_BGR,
+            self.preview_state.is_invalid(),
+        );
         renderer.list_text.draw_text_center(
             &mut renderer.display_buffer,
             self.preview_state.get_preview_text(),
             text_rect,
-            text_color,
+            txt_color,
         );
     }
 

@@ -192,7 +192,7 @@ mod tests {
     use imports::config::shared as sconf;
     use imports::display_modes::SelectionChangeRequest;
     use imports::layout::{ContentRegions, Layout};
-    use imports::text_rendering::Overflow;
+    use imports::text_rendering::{Overflow, pick_text_color};
     use memmap2::MmapMut;
 
     const NUM_TEST_ROWS: usize = 30; // More than fit, so there is room to scroll
@@ -228,14 +228,16 @@ mod tests {
 
         fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
             let row_idx = self.selection.get_scroll() + slot;
+            let is_selected = self.selection.is_selected(row_idx);
             let row_rect = self.regions.get_list_row_rect(slot);
-            renderer.draw_list_row_background(row_rect, self.selection.is_selected(row_idx));
+            renderer.draw_list_row_background(row_rect, is_selected);
             let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
+            let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
             renderer.list_text.draw_text(
                 &mut renderer.display_buffer,
                 &format!("test row {row_idx}"),
                 text_rect,
-                None,
+                txt_color,
                 Overflow::Clip,
             );
         }

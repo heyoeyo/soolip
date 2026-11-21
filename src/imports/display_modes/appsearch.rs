@@ -13,7 +13,7 @@ use imports::list_selection::ListSelection;
 use imports::redraw::RedrawFlags;
 use imports::renderer::Renderer;
 use imports::system_access::show_notification;
-use imports::text_rendering::Overflow;
+use imports::text_rendering::{Overflow, pick_text_color};
 use launch::launch;
 
 /// Draws one app entry (background/divider, icon, name and type indicator) inside `list_row_rect`.
@@ -39,10 +39,15 @@ fn draw_app_row(
     );
 
     // Draw app name (to the right of the icon)
+    let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     let name_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
-    renderer
-        .list_text
-        .draw_text(&mut renderer.display_buffer, &app.name, name_rect, None, Overflow::Clip);
+    renderer.list_text.draw_text(
+        &mut renderer.display_buffer,
+        &app.name,
+        name_rect,
+        txt_color,
+        Overflow::Clip,
+    );
 
     // Draw app type indicator (e.g. flatpak/terminal) if needed on far right
     if appconf::INDICATE_APP_TYPES {
@@ -51,7 +56,7 @@ fn draw_app_row(
                 &mut renderer.display_buffer,
                 app_type,
                 name_rect,
-                Some(sconf::DIM_TXT_BGR),
+                sconf::DIM_TXT_BGR,
                 Overflow::Clip,
             );
         }
@@ -181,7 +186,7 @@ impl Mode for AppSearchMode {
         // Draw comment text into footer
         if let Some((_, _, details)) = self.apps_list.get_selection() {
             if let Some(comment) = &details.comment {
-                renderer.draw_footer_text(comment, Some(sconf::DIM_TXT_BGR), Overflow::EllipsisRight);
+                renderer.draw_footer_text(comment, sconf::DIM_TXT_BGR, Overflow::EllipsisRight);
             }
         }
     }

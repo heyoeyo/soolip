@@ -12,15 +12,17 @@ use imports::list_selection::ListSelection;
 use imports::redraw::RedrawFlags;
 use imports::renderer::Renderer;
 use imports::system_access::{copy_to_clipboard, show_notification};
-use imports::text_rendering::Overflow;
+use imports::text_rendering::{Overflow, pick_text_color};
 
 /// Draws one suggestion (background/divider and centered text) inside `row_rect`
 fn draw_spellcheck_row(renderer: &mut Renderer, row_rect: Rect, text_str: &str, is_selected: bool) {
     let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
     renderer.draw_list_row_background(row_rect, is_selected);
+
+    let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     renderer
         .list_text
-        .draw_text_center(&mut renderer.display_buffer, text_str, text_rect, None);
+        .draw_text_center(&mut renderer.display_buffer, text_str, text_rect, txt_color);
 }
 
 /// Spell-check mode: suggestions for the last word typed, where Enter copies the selected one.
@@ -160,7 +162,7 @@ impl Mode for SpellcheckMode {
     fn draw_footer(&mut self, renderer: &mut Renderer) {
         // Draw note text if needed
         if let Some(note_str) = self.get_footer_note() {
-            renderer.draw_footer_text(note_str, Some(sconf::DIM_TXT_BGR), Overflow::EllipsisRight);
+            renderer.draw_footer_text(note_str, sconf::DIM_TXT_BGR, Overflow::EllipsisRight);
         }
     }
 }

@@ -8,6 +8,16 @@ pub const DEFAULT_REPEAT_DELAY: Duration = Duration::from_millis(400);
 pub const DEFAULT_REPEAT_INTERVAL: Duration = Duration::from_millis(100);
 pub const WINDOWED: bool = false;
 
+// Shared text colors
+pub const ACCENT_BGR: [u8; 3] = [100, 170, 225];
+pub const DIM_TXT_BGR: [u8; 3] = [150, 150, 150];
+pub const QUERY_TXT_BGR: [u8; 3] = [255, 255, 255];
+pub const SELECTED_TXT_BGR: [u8; 3] = ACCENT_BGR;
+pub const UNSELECTED_TXT_BGR: [u8; 3] = QUERY_TXT_BGR;
+pub const PLACEHOLDER_TXT_BGR: [u8; 3] = DIM_TXT_BGR;
+pub const MODE_INDICATOR_BGR: [u8; 3] = DIM_TXT_BGR;
+pub const CARET_BGRA: [u8; 4] = [QUERY_TXT_BGR[0], QUERY_TXT_BGR[1], QUERY_TXT_BGR[2], 255];
+
 // Cli args
 pub const OPEN_AS_LAUNCHER_ARG: &str = "--launcher";
 pub const OPEN_AS_CLIPBOARD_ARG: &str = "--clipboard";
@@ -35,7 +45,7 @@ pub const MODE_ICON_GAP: i32 = 12; // Space between the mode icon and the input 
 pub const BORDER_FOCUS_WIDTH: u8 = 1;
 pub const BORDER_BG_THICKNESS: u8 = 1;
 pub const BORDER_BG_BGRA: [u8; 4] = [0, 0, 0, 255];
-pub const BORDER_FG_FOCUSED_BGRA: [u8; 4] = [100, 170, 225, 255];
+pub const BORDER_FG_FOCUSED_BGRA: [u8; 4] = [ACCENT_BGR[0], ACCENT_BGR[1], ACCENT_BGR[2], 255];
 pub const BORDER_FG_UNFOCUSED_BGRA: [u8; 4] = [125, 125, 125, 255];
 
 // Section dividers
@@ -47,8 +57,6 @@ pub const DIVIDER_BGRA: [u8; 4] = [0, 0, 0, 255];
 pub const INPUT_PADDING_X: i32 = 20;
 pub const INPUT_HEIGHT: i32 = 64;
 pub const INPUT_BG_BGRA: [u8; 4] = [65, 65, 65, 255];
-pub const DIM_TXT_BGR: [u8; 3] = [150, 150, 150];
-pub const CARET_BGRA: [u8; 4] = [255, 255, 255, 255];
 
 // Small tag drawn at the far right of the input box (e.g. 'off' when the clipboard daemon isn't running)
 pub const INPUT_BADGE_HEIGHT: i32 = 22;

@@ -6,7 +6,6 @@ use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use crate::imports::layout::Rect;
 use crate::imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
 
-const DEFAULT_COLOR_BGR: [u8; 3] = [255, 255, 255];
 const ELLIPSIS_STR: &str = "...";
 
 const ASCII_FIRST: u32 = 32; // Space, the first printable ASCII char
@@ -172,22 +171,16 @@ impl FittedText<'_> {
 /// pass an already-inset rectangle (see `Rect::pad_x`).
 pub struct TextBoxDrawer {
     font: FontConfig,
-    color_bgr: [u8; 3],
 }
 
 impl TextBoxDrawer {
     pub fn new(font: FontConfig) -> Self {
-        Self { font, color_bgr: DEFAULT_COLOR_BGR }
+        Self { font }
     }
 
     /// (cached glyph count, bitmap bytes) for this drawer's glyph cache
     pub fn get_cache_stats(&self) -> (usize, usize) {
         self.font.get_cache_stats()
-    }
-
-    /// The color used for text when no color is given to the draw methods
-    pub fn get_color_bgr(&self) -> [u8; 3] {
-        self.color_bgr
     }
 
     pub fn new_from_font(font: Rc<FontRef<'static>>, size: f32) -> Self {
@@ -280,7 +273,7 @@ impl TextBoxDrawer {
         buffer: &mut PixelBuffer,
         text: &str,
         rect: Rect,
-        color_bgr: Option<[u8; 3]>,
+        color_bgr: [u8; 3],
         overflow: Overflow,
     ) {
         let fitted = self.get_fitted_text(text, rect.w, overflow);
@@ -291,7 +284,7 @@ impl TextBoxDrawer {
 
     /// Like `draw_text`, but the text is centered horizontally in `rect`. Text wider
     /// than `rect` starts at the left edge instead of overflowing on both sides.
-    pub fn draw_text_center(&mut self, buffer: &mut PixelBuffer, text: &str, rect: Rect, color_bgr: Option<[u8; 3]>) {
+    pub fn draw_text_center(&mut self, buffer: &mut PixelBuffer, text: &str, rect: Rect, color_bgr: [u8; 3]) {
         let text_w = self.text_width(text).round() as i32;
         let rect = Rect {
             x: rect.x + ((rect.w - text_w) / 2).max(0),
@@ -307,15 +300,14 @@ impl TextBoxDrawer {
         buffer: &mut PixelBuffer,
         text: &str,
         rect: Rect,
-        color_bgr: Option<[u8; 3]>,
+        color_bgr: [u8; 3],
         overflow: Overflow,
     ) {
         let fitted = self.get_fitted_text(text, rect.w, overflow);
         self.draw_fitted(buffer, &fitted, rect, color_bgr);
     }
 
-    fn draw_fitted(&mut self, buffer: &mut PixelBuffer, fitted: &FittedText, rect: Rect, color_bgr: Option<[u8; 3]>) {
-        let txt_color = color_bgr.unwrap_or(self.color_bgr);
+    fn draw_fitted(&mut self, buffer: &mut PixelBuffer, fitted: &FittedText, rect: Rect, color_bgr: [u8; 3]) {
         let (buf_w, buf_h) = buffer.get_wh();
         let baseline = self.baseline(rect.h);
 
@@ -360,7 +352,7 @@ impl TextBoxDrawer {
 
                     // Fully opaque pixels are just the text color (same result as the blend below)
                     if alpha_u8 == 255 {
-                        dst[..3].copy_from_slice(&txt_color);
+                        dst[..3].copy_from_slice(&color_bgr);
                         continue;
                     }
 
@@ -369,13 +361,18 @@ impl TextBoxDrawer {
                     let inv_a_u32 = (255 - alpha_u8) as u32;
                     for channel in 0..3 {
                         let bg = dst[channel] as u32;
-                        let fg = txt_color[channel] as u32;
+                        let fg = color_bgr[channel] as u32;
                         dst[channel] = ((bg * inv_a_u32 + fg * alpha_u32) / 255) as u8;
                     }
                 }
             }
         }
     }
+}
+
+/// Helper used to choose between two (bgr) colors based on a boolean state
+pub fn pick_text_color(color_a: [u8; 3], color_b: [u8; 3], use_color_a: bool) -> [u8; 3] {
+    if use_color_a { color_a } else { color_b }
 }
 
 #[cfg(test)]

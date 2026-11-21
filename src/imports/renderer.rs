@@ -111,9 +111,9 @@ impl Renderer {
         self.display_buffer.fill_rect(self.layout.input, sconf::INPUT_BG_BGRA);
 
         let (text, txt_color) = if user_input.is_empty() {
-            (placeholder_str, Some(sconf::DIM_TXT_BGR))
+            (placeholder_str, sconf::PLACEHOLDER_TXT_BGR)
         } else {
-            (user_input.as_str(), None)
+            (user_input.as_str(), sconf::QUERY_TXT_BGR)
         };
 
         // Draw indicator icon for current mode (next to query input)
@@ -125,7 +125,7 @@ impl Renderer {
                     &mut self.display_buffer,
                     glyph_str,
                     glyph_rect,
-                    Some(sconf::DIM_TXT_BGR),
+                    sconf::MODE_INDICATOR_BGR,
                 );
             }
             ModeIndicator::Icon { pixels, size_px } => {
@@ -162,7 +162,7 @@ impl Renderer {
                 &mut self.display_buffer,
                 badge.text_str,
                 badge_rect,
-                Some(badge.txt_color_bgr),
+                badge.txt_color_bgr,
             );
         }
     }
@@ -274,7 +274,7 @@ impl Renderer {
     }
 
     /// Helper used to draw text into the footer
-    pub fn draw_footer_text(&mut self, text: &str, color_bgr: Option<[u8; 3]>, overflow: Overflow) {
+    pub fn draw_footer_text(&mut self, text: &str, color_bgr: [u8; 3], overflow: Overflow) {
         self.is_footer_text_blank = false;
         self.footer_text.draw_text(
             &mut self.display_buffer,
@@ -316,7 +316,7 @@ impl Renderer {
                 &mut self.display_buffer,
                 &self.scratch_string,
                 self.layout.footer_right,
-                Some(sconf::DIM_TXT_BGR),
+                sconf::DIM_TXT_BGR,
                 Overflow::Clip,
             );
         }
