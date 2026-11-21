@@ -113,6 +113,7 @@ impl LauncherState {
                 // Header & footer
                 if is_drawn && redraw_flags.contains(RedrawFlags::HEADER) {
                     mode.draw_header(&mut self.renderer);
+                    self.renderer.add_damage(mode.get_content_regions().header_rect);
                 }
                 if is_drawn && redraw_flags.contains(RedrawFlags::FOOTER) {
                     self.renderer.clear_footer();
@@ -149,7 +150,8 @@ impl LauncherState {
 
         self.renderer.draw_render_time(redraw_start);
         self.renderer.print_glyph_cache_stats();
-        self.window.present();
+        self.window.present(self.renderer.get_damage_rects());
+        self.renderer.clear_damage();
     }
 
     /// Re-draws just the query box (icon, text, caret and badge)

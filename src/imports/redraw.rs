@@ -180,6 +180,8 @@ pub fn redraw_selection_change(
     }
     row_timer.print();
 
+    // Note: Coarse for now. The whole list area is damaged, rather than just the rows & gaps that changed
+    renderer.add_list_area_damage(&regions);
     true
 }
 
@@ -257,6 +259,24 @@ mod tests {
         renderer.display_buffer.fill(sconf::WINDOW_BG_BGRA);
         renderer.is_footer_text_blank = false;
         renderer.clear_footer();
+    }
+
+    /// Asserts every pixel that differs between `old_pixels` and the renderer's buffer is inside its damage rects
+    /// Note: This is the dangerous failure mode of damage tracking (changed pixels that never reach the screen)
+    fn assert_changes_are_damaged(renderer: &Renderer, old_pixels: &[u8], context_str: &str) {
+        let width = renderer.layout.size.0 as usize;
+        let damage_rects = renderer.get_damage_rects();
+        let new_pixels = &renderer.display_buffer.pixels[..];
+        for (pixel_idx, (old_px, new_px)) in old_pixels.chunks_exact(4).zip(new_pixels.chunks_exact(4)).enumerate() {
+            let (x, y) = ((pixel_idx % width) as i32, (pixel_idx / width) as i32);
+            let is_damaged = damage_rects
+                .iter()
+                .any(|rect| x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom());
+            assert!(
+                old_px == new_px || is_damaged,
+                "changed pixel ({x}, {y}) is outside the damage when moving {context_str}"
+            );
+        }
     }
 
     /// Selection with `row_idx` selected and the list scrolled as little as needed to show it
@@ -361,6 +381,7 @@ mod tests {
                 let num_scrolled = new_selection.get_scroll().abs_diff(old_selection.get_scroll());
 
                 renderer.display_buffer.pixels.copy_from_slice(old_pixels);
+                renderer.clear_damage();
                 mode.selection = *new_selection;
                 let is_partial = redraw_selection_change(&mut mode, &mut renderer, *old_selection);
 
@@ -380,6 +401,7 @@ mod tests {
                     renderer.display_buffer.pixels[..] == expected_pixels[..],
                     "pixels differ after moving selection from {old_row_idx} to {new_row_idx}"
                 );
+                assert_changes_are_damaged(&renderer, old_pixels, &format!("{old_row_idx} to {new_row_idx}"));
             }
         }
         assert!(

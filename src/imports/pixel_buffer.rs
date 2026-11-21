@@ -66,21 +66,7 @@ impl PixelBuffer {
 
     /// Draws an unfilled box along the inside edge of `rect`, clipped to the buffer bounds.
     pub fn draw_rect_outline(&mut self, rect: Rect, thickness: i32, color_bgra: [u8; BYTES_PER_PIXEL]) {
-        // Note: A thickness over half the size would make the strips overlap, which is harmless (just a filled box)
-        let thickness = thickness.max(0);
-        let side_h = (rect.h - 2 * thickness).max(0); // Side strips sit between the top and bottom ones
-        for strip in [
-            Rect { h: thickness, ..rect },
-            Rect { y: rect.bottom() - thickness, h: thickness, ..rect },
-            Rect { y: rect.y + thickness, w: thickness, h: side_h, ..rect },
-            Rect {
-                x: rect.right() - thickness,
-                y: rect.y + thickness,
-                w: thickness,
-                h: side_h,
-                ..rect
-            },
-        ] {
+        for strip in rect.get_outline_strips(thickness) {
             self.fill_rect(strip, color_bgra);
         }
     }

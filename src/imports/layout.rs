@@ -61,6 +61,26 @@ impl Rect {
             Rect::new((self.x + left_w, self.y), (self.w - left_w, self.h)),
         )
     }
+
+    /// The 4 non-overlapping strips (top, bottom, left, right) that make up an outline `thickness` wide along the
+    /// inside edge of the rectangle
+    /// Note: A thickness over half the size would make the strips overlap, which is harmless (just a filled box)
+    pub fn get_outline_strips(&self, thickness: i32) -> [Rect; 4] {
+        let thickness = thickness.max(0);
+        let side_h = (self.h - 2 * thickness).max(0); // Side strips sit between the top and bottom ones
+        [
+            Rect { h: thickness, ..*self },
+            Rect { y: self.bottom() - thickness, h: thickness, ..*self },
+            Rect { y: self.y + thickness, w: thickness, h: side_h, ..*self },
+            Rect {
+                x: self.right() - thickness,
+                y: self.y + thickness,
+                w: thickness,
+                h: side_h,
+                ..*self
+            },
+        ]
+    }
 }
 
 /// How a mode divides up the content area: an optional header across the top (unique to the mode), then the list.

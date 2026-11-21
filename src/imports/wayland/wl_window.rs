@@ -21,6 +21,7 @@ use wl_surface::WlSurface;
 
 use crate::imports::config::shared as sconf;
 use crate::imports::launcher_state::LauncherState;
+use crate::imports::layout::Rect;
 
 /// The protocol objects that give the surface its role. Held so they live as long as the app.
 #[allow(unused)]
@@ -40,7 +41,6 @@ pub struct WaylandWindow {
     surface: WlSurface,
     buffer: WlBuffer,
     qh: QueueHandle<LauncherState>,
-    size: (i32, i32),
     _shell: ShellRole,
     /// Set once the first `configure` is acked; before that, attaching a buffer is a protocol error.
     configured: bool,
@@ -68,7 +68,6 @@ impl WaylandWindow {
             surface,
             buffer,
             qh: qh.clone(),
-            size,
             _shell: shell,
             configured: false,
             frame_pending: false,
@@ -94,13 +93,16 @@ impl WaylandWindow {
     }
 
     /// Shows the buffer's current contents. Must not be called before the first
-    /// `configure` has been acked.
-    pub fn present(&mut self) {
+    /// `configure` has been acked. `damage_rects` are the parts of the buffer that changed since the last present
+    /// Note: Anything changed but missing from the damage may not update on screen
+    pub fn present(&mut self, damage_rects: &[Rect]) {
         self.frame_pending = true;
         // The frame request takes effect with the commit below, so it must come first.
         self.surface.frame(&self.qh, ());
         self.surface.attach(Some(&self.buffer), 0, 0);
-        self.surface.damage_buffer(0, 0, self.size.0, self.size.1);
+        for rect in damage_rects {
+            self.surface.damage_buffer(rect.x, rect.y, rect.w, rect.h);
+        }
         self.surface.commit();
     }
 }

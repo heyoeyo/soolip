@@ -39,6 +39,8 @@ pub struct Renderer {
     scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
     list_div_pixels: Vec<u8>,    // Re-used pixels for list entry dividers
     pub is_footer_text_blank: bool, // True if no footer text was drawn since the last clear (so it can be skipped)
+    damage_rects: Vec<Rect>,     // Parts of the buffer changed since the last present
+    is_full_damage: bool,        // True once the whole buffer is damaged (so `damage_rects` is just that one rect)
 }
 
 /// Draws one list divider gap (the background with the hatched line inside the divider's inset) into a small
@@ -68,7 +70,35 @@ impl Renderer {
             scratch_string: String::with_capacity(64),
             list_div_pixels: Vec::new(),
             is_footer_text_blank: false,
+            damage_rects: Vec::with_capacity(8),
+            is_full_damage: false,
         }
+    }
+
+    /// Marks a part of the buffer as changed, so the compositor knows to re-read it on the next present
+    /// Note: Pixels written without being damaged may not show up on screen. Over-damaging is always safe
+    pub fn add_damage(&mut self, rect: Rect) {
+        if !self.is_full_damage {
+            self.damage_rects.push(rect);
+        }
+    }
+
+    /// Marks the whole buffer as changed (replacing any smaller rects, which it covers)
+    pub fn add_full_damage(&mut self) {
+        self.damage_rects.clear();
+        self.damage_rects.push(Rect::new((0, 0), self.layout.size));
+        self.is_full_damage = true;
+    }
+
+    /// The parts of the buffer changed since the last `clear_damage`
+    pub fn get_damage_rects(&self) -> &[Rect] {
+        &self.damage_rects
+    }
+
+    /// Forgets the recorded damage (call once it's been handed to the compositor)
+    pub fn clear_damage(&mut self) {
+        self.damage_rects.clear();
+        self.is_full_damage = false;
     }
 
     /// Clears the frame, then draws everything that looks the same in every mode: the window background,
@@ -82,6 +112,7 @@ impl Renderer {
         is_focused: bool,
     ) {
         self.display_buffer.fill(sconf::WINDOW_BG_BGRA);
+        self.add_full_damage();
 
         self.display_buffer
             .fill_rect(self.layout.top_divider, sconf::DIVIDER_BGRA);
@@ -109,6 +140,7 @@ impl Renderer {
     ) {
         // Text box background: a full-width band of rows near the top.
         self.display_buffer.fill_rect(self.layout.input, sconf::INPUT_BG_BGRA);
+        self.add_damage(self.layout.input);
 
         let (text, txt_color) = if user_input.is_empty() {
             (placeholder_str, sconf::PLACEHOLDER_TXT_BGR)
@@ -187,8 +219,12 @@ impl Renderer {
             w: disp_w - 2 * fg_inset,
             h: disp_h - 2 * fg_inset,
         };
-        self.display_buffer
-            .draw_rect_outline(border_inset_rect, focus_width, border_color);
+
+        // Note: Damaged as the outline's 4 strips, since the area inside it is unchanged
+        for strip in border_inset_rect.get_outline_strips(focus_width) {
+            self.display_buffer.fill_rect(strip, border_color);
+            self.add_damage(strip);
+        }
     }
 
     /// Helper used to draw the highlight that indicates a selected row
@@ -253,13 +289,25 @@ impl Renderer {
 
     /// Clears everything under the header (the list's rows, dividers and insets) back to the window background
     pub fn clear_list_area(&mut self, regions: &ContentRegions) {
+        let list_area = self.get_list_area_rect(regions);
+        self.display_buffer.fill_rect(list_area, sconf::WINDOW_BG_BGRA);
+        self.add_damage(list_area);
+    }
+
+    /// Marks everything under the header as changed (for list redraws, which draw rows directly into the buffer)
+    pub fn add_list_area_damage(&mut self, regions: &ContentRegions) {
+        let list_area = self.get_list_area_rect(regions);
+        self.add_damage(list_area);
+    }
+
+    /// Everything under the header (the list's rows, dividers and insets)
+    fn get_list_area_rect(&self, regions: &ContentRegions) -> Rect {
         let list_area_y = regions.header_rect.bottom();
-        let list_area = Rect {
+        Rect {
             y: list_area_y,
             h: self.layout.content.bottom() - list_area_y,
             ..self.layout.content
-        };
-        self.display_buffer.fill_rect(list_area, sconf::WINDOW_BG_BGRA);
+        }
     }
 
     /// Clears the footer's text area back to its plain background (ready for new footer text)
@@ -271,12 +319,14 @@ impl Renderer {
         }
         self.display_buffer
             .fill_rect(self.layout.footer_left, sconf::FOOTER_BG_BGRA);
+        self.add_damage(self.layout.footer_left);
         self.is_footer_text_blank = true;
     }
 
     /// Helper used to draw text into the footer
     pub fn draw_footer_text(&mut self, text: &str, color_bgr: [u8; 3], overflow: Overflow) {
         self.is_footer_text_blank = false;
+        self.add_damage(self.layout.footer_left);
         self.footer_text.draw_text(
             &mut self.display_buffer,
             text,
@@ -311,6 +361,7 @@ impl Renderer {
         if imports::config::debug::SHOW_RENDER_TIME {
             self.display_buffer
                 .fill_rect(self.layout.footer_right, sconf::FOOTER_BG_BGRA);
+            self.add_damage(self.layout.footer_right);
             self.scratch_string.clear();
             let _ = write!(&mut self.scratch_string, "{}us", redraw_start.elapsed().as_micros());
             self.footer_text.draw_text_right(
