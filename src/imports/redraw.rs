@@ -171,17 +171,21 @@ pub fn redraw_selection_change(
             renderer.redraw_list_gap(&regions, slot, num_visible_rows);
             renderer.redraw_list_gap(&regions, slot + 1, num_visible_rows);
             row_timer.finish_row();
+            renderer.add_list_row_damage(&regions, slot);
         }
         if let Some(slot) = new_slot {
             row_timer.start_row();
             mode.draw_row(renderer, slot);
             row_timer.finish_row();
+            renderer.add_list_row_damage(&regions, slot);
         }
     }
     row_timer.print();
 
-    // Note: Coarse for now. The whole list area is damaged, rather than just the rows & gaps that changed
-    renderer.add_list_area_damage(&regions);
+    // Note: A scroll moves nearly every row, so that damages the whole list area
+    if scroll_delta != 0 {
+        renderer.add_list_area_damage(&regions);
+    }
     true
 }
 
@@ -301,8 +305,15 @@ mod tests {
                 // Draw the old selection, then redraw just the change
                 let (mut renderer, mut mode) = make_renderer_and_mode(old_selection);
                 mode.draw_all(&mut renderer);
+                let old_pixels = renderer.display_buffer.pixels.to_vec();
+                renderer.clear_damage();
                 mode.selection = new_selection;
                 assert!(redraw_selection_change(&mut mode, &mut renderer, old_selection));
+                assert_changes_are_damaged(
+                    &renderer,
+                    &old_pixels,
+                    &format!("{:?} to {new_row_idx}", old_selection.get_selected()),
+                );
 
                 // Draw the new selection from scratch
                 let (mut expected_renderer, mut expected_mode) = make_renderer_and_mode(new_selection);

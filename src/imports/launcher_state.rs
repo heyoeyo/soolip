@@ -120,11 +120,13 @@ impl LauncherState {
                     mode.draw_footer(&mut self.renderer);
                 }
 
-                // Query box & border
+                // Query box
                 if is_drawn && redraw_flags.contains(RedrawFlags::QUERY) {
                     self.draw_query_area();
                 }
-                if is_drawn {
+
+                // Outer-most border (used to indicate focus)
+                if is_drawn && redraw_flags.contains(RedrawFlags::BORDER) {
                     self.renderer.draw_focus_border(self.is_focused);
                 }
             }

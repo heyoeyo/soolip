@@ -300,6 +300,17 @@ impl Renderer {
         self.add_damage(list_area);
     }
 
+    /// Marks the row in visible slot `slot` as changed, along with the gaps above & below it (which a selection
+    /// highlight reaches into)
+    pub fn add_list_row_damage(&mut self, regions: &ContentRegions, slot: usize) {
+        let gap_above_rect = regions.get_list_gap_rect(slot);
+        let gap_below_rect = regions.get_list_gap_rect(slot + 1);
+        self.add_damage(Rect {
+            h: gap_below_rect.bottom() - gap_above_rect.y,
+            ..gap_above_rect
+        });
+    }
+
     /// Everything under the header (the list's rows, dividers and insets)
     fn get_list_area_rect(&self, regions: &ContentRegions) -> Rect {
         let list_area_y = regions.header_rect.bottom();
