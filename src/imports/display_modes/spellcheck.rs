@@ -6,11 +6,11 @@ use std::time::Instant;
 use crate::imports;
 use imports::config as conf;
 use imports::config::shared as sconf;
-use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
+use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
 use imports::redraw::RedrawFlags;
-use imports::renderer::Renderer;
+use imports::renderer::{ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
 
@@ -130,6 +130,14 @@ impl Mode for SpellcheckMode {
                 EnterAction::Stay
             }
         }
+    }
+
+    fn get_mode_indicator(&self) -> ModeIndicator<'_> {
+        ModeIndicator::Glyph(ActiveMode::Spellcheck.get_trigger())
+    }
+
+    fn get_placeholder(&self) -> &'static str {
+        conf::spellcheck::PLACEHOLDER_TEXT
     }
 
     fn get_content_regions(&self) -> ContentRegions {

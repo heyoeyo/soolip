@@ -5,13 +5,13 @@ use crate::imports;
 use app_list::{AppEntry, AppList, print_desktop_entry_info};
 use imports::caching::appsearch_cache;
 use imports::config::{appsearch as appconf, shared as sconf};
-use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
+use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::atlas::{IconAtlas, build_icon_key};
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::redraw::RedrawFlags;
-use imports::renderer::Renderer;
+use imports::renderer::{ModeIndicator, Renderer};
 use imports::system_access::show_notification;
 use imports::text_rendering::{Overflow, pick_text_color};
 use launch::launch;
@@ -157,6 +157,14 @@ impl Mode for AppSearchMode {
                 EnterAction::Stay
             }
         }
+    }
+
+    fn get_mode_indicator(&self) -> ModeIndicator<'_> {
+        ModeIndicator::Glyph(ActiveMode::AppSearch.get_trigger())
+    }
+
+    fn get_placeholder(&self) -> &'static str {
+        appconf::PLACEHOLDER_TEXT
     }
 
     fn get_content_regions(&self) -> ContentRegions {

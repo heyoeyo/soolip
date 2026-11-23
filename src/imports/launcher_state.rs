@@ -122,7 +122,7 @@ impl LauncherState {
 
                 // Query box
                 if is_drawn && redraw_flags.contains(RedrawFlags::QUERY) {
-                    self.draw_query_area();
+                    mode.draw_query_area(&mut self.renderer, &self.user_input);
                 }
 
                 // Outer-most border (used to indicate focus)
@@ -135,8 +135,7 @@ impl LauncherState {
         // Re-draw full display if needed
         if !is_drawn {
             self.renderer.draw_shared_background(self.is_focused);
-            self.draw_query_area();
-            self.mode_data.get_mut().draw_all(&mut self.renderer);
+            self.mode_data.get_mut().draw_all(&mut self.renderer, &self.user_input);
         }
 
         // Remember what the list looked like, so the next selection change can be compared against it
@@ -146,15 +145,6 @@ impl LauncherState {
         self.renderer.print_glyph_cache_stats();
         self.window.present(self.renderer.get_damage_rects());
         self.renderer.clear_damage();
-    }
-
-    /// Re-draws just the query box (icon, text, caret and badge)
-    fn draw_query_area(&mut self) {
-        // Note: The badge is fetched first because the mode indicator borrows from the mode data
-        let input_badge = self.mode_data.get_mut().get_input_badge();
-        let (mode_indicator, mode_placeholder) = self.mode_data.get_render_data();
-        self.renderer
-            .draw_query_area(&self.user_input, mode_indicator, mode_placeholder, input_badge);
     }
 
     /// Carries out one action (from a key press or one repeat of it).

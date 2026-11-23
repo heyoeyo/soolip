@@ -5,11 +5,11 @@ mod preview;
 use crate::imports;
 use history::CalcHistory;
 use imports::config::{calculator as calcconf, shared as sconf};
-use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
+use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
 use imports::redraw::RedrawFlags;
-use imports::renderer::Renderer;
+use imports::renderer::{ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::{Overflow, pick_text_color};
 use parser::evaluate;
@@ -169,6 +169,14 @@ impl Mode for CalculatorMode {
             text_rect,
             txt_color,
         );
+    }
+
+    fn get_mode_indicator(&self) -> ModeIndicator<'_> {
+        ModeIndicator::Glyph(ActiveMode::Calculator.get_trigger())
+    }
+
+    fn get_placeholder(&self) -> &'static str {
+        calcconf::PLACEHOLDER_TEXT
     }
 
     fn get_content_regions(&self) -> ContentRegions {

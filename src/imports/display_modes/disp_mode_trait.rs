@@ -2,7 +2,8 @@ use crate::imports;
 use imports::layout::ContentRegions;
 use imports::list_selection::ListSelection;
 use imports::redraw::RedrawFlags;
-use imports::renderer::{DebugRowRenderTimer, InputBadge, Renderer};
+use imports::renderer::{DebugRowRenderTimer, InputBadge, ModeIndicator, Renderer};
+use imports::user_input::UserTextInput;
 
 /// A way to indicate a selection change to the current active mode
 pub enum SelectionChangeRequest {
@@ -39,6 +40,12 @@ pub trait Mode {
     fn on_alt_enter(&mut self, _query_str: &str) -> bool {
         false
     }
+
+    /// The glyph or icon shown at the left of the input box, to indicate which mode is active
+    fn get_mode_indicator(&self) -> ModeIndicator<'_>;
+
+    /// Text shown in the input box while it's empty
+    fn get_placeholder(&self) -> &'static str;
 
     /// A small tag to show at the right of the input box. By default there isn't one
     fn get_input_badge(&self) -> Option<InputBadge> {
@@ -80,6 +87,16 @@ pub trait Mode {
     /// A copy of the list's current selection & scroll state (compared against the state at the last draw)
     fn get_list_selection(&self) -> ListSelection;
 
+    /// Draws the query box (mode indicator, query text or placeholder, caret and badge)
+    fn draw_query_area(&self, renderer: &mut Renderer, user_input: &UserTextInput) {
+        renderer.draw_query_area(
+            user_input,
+            self.get_mode_indicator(),
+            self.get_placeholder(),
+            self.get_input_badge(),
+        );
+    }
+
     /// Draws the mode's header (above the list), if it has one. By default there isn't one
     fn draw_header(&mut self, _renderer: &mut Renderer) {}
 
@@ -108,8 +125,9 @@ pub trait Mode {
         row_timer.print();
     }
 
-    /// Draws the header, all visible rows and the footer over the shared background
-    fn draw_all(&mut self, renderer: &mut Renderer) {
+    /// Draws the query box, header, all visible rows and the footer over the shared background
+    fn draw_all(&mut self, renderer: &mut Renderer, user_input: &UserTextInput) {
+        self.draw_query_area(renderer, user_input);
         self.draw_header(renderer);
         self.draw_list(renderer);
         self.draw_footer(renderer);

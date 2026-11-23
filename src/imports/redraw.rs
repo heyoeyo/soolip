@@ -195,7 +195,9 @@ mod tests {
     use imports::config::shared as sconf;
     use imports::display_modes::SelectionChangeRequest;
     use imports::layout::{ContentRegions, Layout};
+    use imports::renderer::ModeIndicator;
     use imports::text_rendering::{Overflow, pick_text_color};
+    use imports::user_input::UserTextInput;
     use memmap2::MmapMut;
 
     const NUM_TEST_ROWS: usize = 30; // More than fit, so there is room to scroll
@@ -213,6 +215,14 @@ mod tests {
 
         fn change_selection(&mut self, _request: SelectionChangeRequest) -> RedrawFlags {
             RedrawFlags::NONE
+        }
+
+        fn get_mode_indicator(&self) -> ModeIndicator<'_> {
+            ModeIndicator::Glyph("T")
+        }
+
+        fn get_placeholder(&self) -> &'static str {
+            "test placeholder"
         }
 
         fn get_content_regions(&self) -> ContentRegions {
@@ -304,7 +314,7 @@ mod tests {
 
                 // Draw the old selection, then redraw just the change
                 let (mut renderer, mut mode) = make_renderer_and_mode(old_selection);
-                mode.draw_all(&mut renderer);
+                mode.draw_all(&mut renderer, &UserTextInput::new());
                 let old_pixels = renderer.display_buffer.pixels.to_vec();
                 renderer.clear_damage();
                 mode.selection = new_selection;
@@ -317,7 +327,7 @@ mod tests {
 
                 // Draw the new selection from scratch
                 let (mut expected_renderer, mut expected_mode) = make_renderer_and_mode(new_selection);
-                expected_mode.draw_all(&mut expected_renderer);
+                expected_mode.draw_all(&mut expected_renderer, &UserTextInput::new());
 
                 assert!(
                     renderer.display_buffer.pixels[..] == expected_renderer.display_buffer.pixels[..],
@@ -381,7 +391,7 @@ mod tests {
                 let selection = select(row_idx, visible_rows);
                 reset_background(&mut renderer);
                 mode.selection = selection;
-                mode.draw_all(&mut renderer);
+                mode.draw_all(&mut renderer, &UserTextInput::new());
                 (selection, renderer.display_buffer.pixels.to_vec())
             })
             .collect();

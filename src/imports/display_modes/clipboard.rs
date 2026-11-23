@@ -365,10 +365,6 @@ impl ClipboardMode {
         )
     }
 
-    pub fn get_mode_indicator(&self) -> ModeIndicator<'_> {
-        self.ui_icons.get_mode_indicator()
-    }
-
     pub fn from_stores(
         history_store: ClipboardStore,
         favorites_store: ClipboardStore,
@@ -510,6 +506,14 @@ impl Mode for ClipboardMode {
             redraw_flags |= RedrawFlags::HEADER;
         }
         redraw_flags
+    }
+
+    fn get_mode_indicator(&self) -> ModeIndicator<'_> {
+        self.ui_icons.get_mode_indicator()
+    }
+
+    fn get_placeholder(&self) -> &'static str {
+        cbconf::PLACEHOLDER_TEXT
     }
 
     fn get_input_badge(&self) -> Option<InputBadge> {

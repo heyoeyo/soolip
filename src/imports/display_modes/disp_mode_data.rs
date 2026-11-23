@@ -5,7 +5,7 @@ use imports::display_modes::calculator::CalculatorMode;
 use imports::display_modes::clipboard::ClipboardMode;
 use imports::display_modes::spellcheck::SpellcheckMode;
 use imports::display_modes::{EnterAction, Mode};
-use imports::renderer::{ModeIndicator, Renderer};
+use imports::renderer::Renderer;
 
 /// Which UI a window process shows, chosen when it starts
 #[derive(Clone, Copy, PartialEq)]
@@ -57,15 +57,6 @@ impl ActiveMode {
         }
     }
 
-    /// Text shown in the empty input box
-    pub fn get_placeholder(self) -> &'static str {
-        match self {
-            ActiveMode::AppSearch => conf::appsearch::PLACEHOLDER_TEXT,
-            ActiveMode::Spellcheck => conf::spellcheck::PLACEHOLDER_TEXT,
-            ActiveMode::Calculator => conf::calculator::PLACEHOLDER_TEXT,
-        }
-    }
-
     pub fn from_trigger(text: &str) -> Option<ActiveMode> {
         Self::ALL.into_iter().find(|mode| mode.get_trigger() == text)
     }
@@ -98,17 +89,6 @@ impl DisplayModeData {
                 active_mode: ActiveMode::AppSearch,
             }),
             UiKind::Clipboard => DisplayModeData::Clipboard { mode: ClipboardMode::new(renderer) },
-        }
-    }
-
-    /// Returns: active_mode_indicator, active_placeholder_string
-    pub fn get_render_data(&self) -> (ModeIndicator<'_>, &'static str) {
-        match self {
-            DisplayModeData::Launcher(modes) => (
-                ModeIndicator::Glyph(modes.active_mode.get_trigger()),
-                modes.active_mode.get_placeholder(),
-            ),
-            DisplayModeData::Clipboard { mode } => (mode.get_mode_indicator(), conf::clipboard::PLACEHOLDER_TEXT),
         }
     }
 
