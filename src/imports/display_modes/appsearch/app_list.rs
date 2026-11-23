@@ -7,6 +7,7 @@ use crate::imports;
 use imports::caching::appsearch_cache::{self, IconSlots};
 use imports::config as conf;
 use imports::list_selection::ListSelection;
+use imports::string_column::StringColumn;
 use imports::xdg_pathing as xdg;
 
 /// How an app is launched/packaged
@@ -56,13 +57,20 @@ impl AppRuntimeType {
     }
 }
 
-/// The hot part of an application: what drawing and filtering touch for many apps
-/// at a time. Everything else lives in the parallel `AppDetails`, at the same index.
+/// The part of an application that drawing and filtering use. Only used while parsing and for the cache file:
+/// `AppList` stores these fields as separate columns instead (see there).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppEntry {
-    pub name: String,       // Name that appears in menu
-    pub name_lower: String, // Lowercase copy of name, for filtering by keystroke
+    pub display_name: String, // Name that appears in menu
+    pub name_lower: String,   // Lowercase copy of name, for filtering by keystroke
     pub generic_name_lower: String,
+    pub runtime_type: AppRuntimeType,
+}
+
+/// What drawing needs for one app (borrowed from the `AppList` columns).
+#[derive(Debug, Clone, Copy)]
+pub struct AppRow<'a> {
+    pub display_name: &'a str,
     pub runtime_type: AppRuntimeType,
 }
 
@@ -186,8 +194,8 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
         return None;
     }
 
-    let name = name?;
-    let name_lower = name.to_lowercase();
+    let display_name = name?;
+    let name_lower = display_name.to_lowercase();
     let exec = exec?;
 
     // Flag applications by launch type
@@ -210,12 +218,7 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
         AppRuntimeType::Normal
     };
 
-    let app_data = AppEntry {
-        name,
-        name_lower,
-        generic_name_lower: generic_name_lower,
-        runtime_type,
-    };
+    let app_data = AppEntry { display_name, name_lower, generic_name_lower, runtime_type };
     let app_details = AppDetails { id: id.to_string(), exec, comment };
     Some(ParsedEntry { entry: app_data, details: app_details, icon_name: icon_str })
 }
@@ -293,14 +296,20 @@ fn load_from_app_directories(has_terminal: bool, app_dirs: &[PathBuf]) -> Vec<Pa
 }
 
 /// All installed apps plus the current view of them: which ones match the
-/// query and in what order. `entries` and `details` are parallel (index `i` is the
-/// same app in both), and `order` only ever holds valid indices into them, because
-/// all of these fields are private and only changed through these methods.
+/// query and in what order. The per-app columns (`display_names` through `details`) are parallel
+/// (index `i` is the same app in all of them), and `order` only ever holds valid indices into them,
+/// because all of these fields are private and only changed through these methods.
+///
+/// Each path only reads the columns it needs: drawing uses `display_names` & `runtime_types`,
+/// filtering uses `names_lower`, `generics_lower` & `runtime_types`, and launching uses `details`.
 pub struct AppList {
-    entries: Vec<AppEntry>,
+    display_names: StringColumn,
+    names_lower: StringColumn,
+    generics_lower: StringColumn,
+    runtime_types: Vec<AppRuntimeType>,
     details: Vec<AppDetails>,
-    order: Vec<usize>,             // Indices into `entries` matching the query, best match first
-    selection: ListSelection,      // Rows are positions in `order` (not indices into `entries`)
+    order: Vec<usize>,             // App indices matching the query, best match first
+    selection: ListSelection,      // Rows are positions in `order` (not app indices)
     tier_scratch: [Vec<usize>; 4], // Reused by `order_by_query`: matches grouped by how well they match
     query_lower_scratch: String,   // Reused by `order_by_query`: lowercase copy of the query
 }
@@ -359,20 +368,29 @@ impl AppList {
         (list, icon_names, icon_slots)
     }
 
-    /// Splits the parsed apps into the parallel vecs, keeping their order.
+    /// Splits the parsed apps into the parallel columns, keeping their order.
     /// The returned icon names follow that same order.
     fn from_parsed(parsed: Vec<ParsedEntry>) -> (Self, Vec<Option<String>>) {
         let num_apps = parsed.len();
-        let mut entries = Vec::with_capacity(num_apps);
+        let mut display_names = StringColumn::with_capacity(num_apps);
+        let mut names_lower = StringColumn::with_capacity(num_apps);
+        let mut generics_lower = StringColumn::with_capacity(num_apps);
+        let mut runtime_types = Vec::with_capacity(num_apps);
         let mut details = Vec::with_capacity(num_apps);
         let mut icon_names = Vec::with_capacity(num_apps);
         for p in parsed {
-            entries.push(p.entry);
+            display_names.push(p.entry.display_name);
+            names_lower.push(p.entry.name_lower);
+            generics_lower.push(p.entry.generic_name_lower);
+            runtime_types.push(p.entry.runtime_type);
             details.push(p.details);
             icon_names.push(p.icon_name);
         }
         let mut list = Self {
-            entries,
+            display_names,
+            names_lower,
+            generics_lower,
+            runtime_types,
             details,
             order: Vec::with_capacity(num_apps),
             selection: ListSelection::new(),
@@ -392,8 +410,8 @@ impl AppList {
     /// their order, best first: names starting with the query come before names
     /// that merely contain it, which come before apps matched only by their generic
     /// name, which come before apps matched only by the start of their runtime type
-    /// keyword (e.g. "flatpak"). Each group keeps the order of `entries`, so an alphabetical
-    /// `entries` gives alphabetical results. An empty query matches all.
+    /// keyword (e.g. "flatpak"). Each group keeps the apps' own order, so an alphabetical
+    /// app list gives alphabetical results. An empty query matches all.
     ///
     /// Each app is checked once and put in the best group it qualifies for. `order`, the
     /// group buffers and the lowercase query are cleared first but keep their capacity, so this rarely reallocates.
@@ -411,9 +429,9 @@ impl AppList {
         self.order.clear();
         self.selection.select_first();
 
-        // Empty query: everything matches, in entry order
+        // Empty query: everything matches, in the apps' own order
         if query.is_empty() {
-            self.order.extend(0..self.entries.len());
+            self.order.extend(0..self.names_lower.get_len());
             return;
         }
 
@@ -421,17 +439,17 @@ impl AppList {
         for group in &mut self.tier_scratch {
             group.clear();
         }
-        for (i, app) in self.entries.iter().enumerate() {
-            let tier = if app.name_lower.starts_with(&query) {
+        for i in 0..self.names_lower.get_len() {
+            let name_lower = self.names_lower.get(i);
+            let tier = if name_lower.starts_with(query) {
                 0
-            } else if app.name_lower.contains(&query) {
+            } else if name_lower.contains(query) {
                 1
-            } else if app.generic_name_lower.contains(&query) {
+            } else if self.generics_lower.get(i).contains(query) {
                 2
-            } else if app
-                .runtime_type
+            } else if self.runtime_types[i]
                 .get_search_keyword()
-                .is_some_and(|keyword| keyword.starts_with(&query))
+                .is_some_and(|keyword| keyword.starts_with(query))
             {
                 3
             } else {
@@ -446,13 +464,19 @@ impl AppList {
         }
     }
 
-    /// The currently highlighted app (its index, then both halves), or `None` when
+    /// The app at `app_idx`, as needed for drawing
+    fn get_row(&self, app_idx: usize) -> AppRow<'_> {
+        AppRow {
+            display_name: self.display_names.get(app_idx),
+            runtime_type: self.runtime_types[app_idx],
+        }
+    }
+
+    /// The currently highlighted app (its index, then its drawing and launching data), or `None` when
     /// nothing matches the query. The index identifies the app in other per-app data, like icons.
-    pub fn get_selection(&self) -> Option<(usize, &AppEntry, &AppDetails)> {
+    pub fn get_selection(&self) -> Option<(usize, AppRow<'_>, &AppDetails)> {
         let row_idx = self.selection.get_selected()?;
-        self.order
-            .get(row_idx)
-            .map(|&i| (i, &self.entries[i], &self.details[i]))
+        self.order.get(row_idx).map(|&i| (i, self.get_row(i), &self.details[i]))
     }
 
     /// A copy of the current selection & scroll state
@@ -478,13 +502,13 @@ impl AppList {
     /// Up to `visible_rows` matching entries starting at the scroll position,
     /// best match first, each with its app index (for per-app data like icons) and
     /// whether it is the selected one.
-    pub fn get_visible_entries(&self, visible_rows: usize) -> impl Iterator<Item = (usize, &AppEntry, bool)> {
+    pub fn get_visible_entries(&self, visible_rows: usize) -> impl Iterator<Item = (usize, AppRow<'_>, bool)> {
         self.order
             .iter()
             .enumerate()
             .skip(self.selection.get_scroll())
             .take(visible_rows)
-            .map(|(row, &i)| (i, &self.entries[i], self.selection.is_selected(row)))
+            .map(|(row, &i)| (i, self.get_row(i), self.selection.is_selected(row)))
     }
 }
 
@@ -507,7 +531,7 @@ mod tests {
             app_with_icon("C", Some("a")),
         ]);
         assert_eq!(names, [Some("a".to_string()), None, Some("a".to_string())]);
-        assert_eq!(list.entries.len(), names.len());
+        assert_eq!(list.display_names.get_len(), names.len());
     }
 
     const TERMINAL_APP: &str = "[Desktop Entry]\nType=Application\nName=Htop\nExec=htop -d 5\nTerminal=true\n";
@@ -517,7 +541,7 @@ mod tests {
         let app = parse_desktop_entry("htop", TERMINAL_APP, true).unwrap();
         assert_eq!(app.details.exec, "htop -d 5");
         assert_eq!(app.entry.runtime_type, AppRuntimeType::Terminal);
-        assert_eq!(app.entry.name, "Htop");
+        assert_eq!(app.entry.display_name, "Htop");
         assert_eq!(app.entry.name_lower, "htop");
     }
 
@@ -541,7 +565,7 @@ mod tests {
             let app = parse_desktop_entry("firefox", contents, has_terminal).unwrap();
             assert_eq!(app.details.exec, "firefox");
             assert_eq!(app.entry.runtime_type, AppRuntimeType::Normal);
-            assert_eq!(app.entry.name, "Firefox");
+            assert_eq!(app.entry.display_name, "Firefox");
         }
     }
 
@@ -554,7 +578,7 @@ mod tests {
     fn matches(list: &mut AppList, query: &str) -> Vec<String> {
         list.order_by_query(query);
         list.get_visible_entries(100)
-            .map(|(_, app, _)| app.name.clone())
+            .map(|(_, app, _)| app.display_name.to_string())
             .collect()
     }
 
@@ -581,7 +605,7 @@ mod tests {
             app_named("Flatbed", None),
             app_named("Plain", Some("flat thing")),
         ]);
-        assert_eq!(list.entries[1].runtime_type, AppRuntimeType::AppImage);
+        assert_eq!(list.runtime_types[1], AppRuntimeType::AppImage);
         // Name prefix, then generic name, then runtime type keyword
         assert_eq!(matches(&mut list, "fla"), ["Flatbed", "Plain", "Zed"]);
         assert_eq!(matches(&mut list, "APPI"), ["Tool"]);

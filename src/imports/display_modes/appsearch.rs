@@ -2,7 +2,7 @@ pub mod app_list;
 mod launch;
 
 use crate::imports;
-use app_list::{AppEntry, AppList, AppRuntimeType, print_desktop_entry_info};
+use app_list::{AppList, AppRow, AppRuntimeType, print_desktop_entry_info};
 use imports::caching::appsearch_cache;
 use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
@@ -23,7 +23,7 @@ fn draw_app_row(
     icons: &mut IconAtlas,
     list_row_rect: Rect,
     app_index: usize,
-    app: &AppEntry,
+    app: AppRow,
     is_selected: bool,
 ) {
     // Get inset region for drawing icon & text (+ divider line)
@@ -43,7 +43,7 @@ fn draw_app_row(
     let name_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
     renderer.list_text.draw_text(
         &mut renderer.display_buffer,
-        &app.name,
+        app.display_name,
         name_rect,
         txt_color,
         Overflow::Clip,
@@ -108,12 +108,12 @@ impl AppSearchMode {
     pub fn debug_desktop_entry(&self, icon_loader: &mut IconLoader) {
         if let Some((app_index, app, details)) = self.apps_list.get_selection() {
             println!();
-            println!("--- {} ---", app.name);
+            println!("--- {} ---", app.display_name);
             let desktop_path = print_desktop_entry_info(&details.id);
             self.icons.print_info(app_index, icon_loader);
             let path_text =
                 desktop_path.map_or_else(|| "desktop file not found".to_string(), |p| p.display().to_string());
-            show_notification(&app.name, &path_text, 15000);
+            show_notification(&app.display_name, &path_text, 15000);
         }
     }
 }
@@ -123,9 +123,9 @@ impl Mode for AppSearchMode {
         // Reports the 'exec' command for the selected application
         if let Some((_, app, details)) = self.apps_list.get_selection() {
             println!();
-            println!("{} exec:", app.name);
+            println!("{} exec:", app.display_name);
             println!("{}", details.exec);
-            show_notification(&app.name, &details.exec, 10000);
+            show_notification(&app.display_name, &details.exec, 10000);
         }
         false
     }
@@ -153,7 +153,7 @@ impl Mode for AppSearchMode {
             Ok(()) => EnterAction::Exit,
             // Stay open so a broken entry doesn't make the launcher vanish silently.
             Err(err) => {
-                eprintln!("Failed to launch {}: {err}", app.name);
+                eprintln!("Failed to launch {}: {err}", app.display_name);
                 EnterAction::Stay
             }
         }

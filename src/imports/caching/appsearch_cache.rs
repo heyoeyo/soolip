@@ -321,7 +321,7 @@ fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> 
 }
 
 fn read_entry(reader: &mut ByteReader<'_>) -> Option<ParsedEntry> {
-    let name = reader.read_str()?.to_string();
+    let display_name = reader.read_str()?.to_string();
     let name_lower = reader.read_str()?.to_string();
     let generic_name_lower = reader.read_str()?.to_string();
     let runtime_type = AppRuntimeType::from_u8(reader.read_u8()?)?;
@@ -330,14 +330,14 @@ fn read_entry(reader: &mut ByteReader<'_>) -> Option<ParsedEntry> {
     let comment = reader.read_opt_str()?.map(str::to_string);
     let icon_name = reader.read_opt_str()?.map(str::to_string);
     Some(ParsedEntry {
-        entry: AppEntry { name, name_lower, generic_name_lower, runtime_type },
+        entry: AppEntry { display_name, name_lower, generic_name_lower, runtime_type },
         details: AppDetails { id, exec, comment },
         icon_name,
     })
 }
 
 fn write_entry(out_bytes: &mut Vec<u8>, parsed: &ParsedEntry) {
-    write_str(out_bytes, &parsed.entry.name);
+    write_str(out_bytes, &parsed.entry.display_name);
     write_str(out_bytes, &parsed.entry.name_lower);
     write_str(out_bytes, &parsed.entry.generic_name_lower);
     out_bytes.push(parsed.entry.runtime_type.to_u8());
@@ -363,7 +363,7 @@ mod tests {
     fn make_entry(name: &str, is_full: bool) -> ParsedEntry {
         ParsedEntry {
             entry: AppEntry {
-                name: name.to_string(),
+                display_name: name.to_string(),
                 name_lower: format!("{} terminal", name.to_lowercase()),
                 generic_name_lower: if is_full {
                     "web browser".to_string()
