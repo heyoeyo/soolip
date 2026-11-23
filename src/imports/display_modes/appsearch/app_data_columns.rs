@@ -1,5 +1,5 @@
 use crate::imports;
-use imports::display_modes::appsearch::app_list::{AppDetailsBorrow, AppRow, AppRuntimeType, ParsedEntry};
+use imports::display_modes::appsearch::app_list::{AppDetails, AppRow, AppRuntimeType, ParsedEntry};
 use imports::string_column::StringColumn;
 
 /// The most apps that can be held, since `AppList` stores app indices as `u16`
@@ -37,12 +37,12 @@ impl AppDataColumns {
         let (mut id_bytes, mut exec_bytes, mut comment_bytes) = (0, 0, 0);
         let mut icon_bytes = 0;
         for p in &parsed {
-            display_bytes += p.entry.display_name.len();
-            name_bytes += p.entry.name_lower.len();
-            generic_bytes += p.entry.generic_name_lower.len();
-            id_bytes += p.details.id.len();
-            exec_bytes += p.details.exec.len();
-            comment_bytes += p.details.comment.len();
+            display_bytes += p.display_name.len();
+            name_bytes += p.name_lower.len();
+            generic_bytes += p.generic_name_lower.len();
+            id_bytes += p.id.len();
+            exec_bytes += p.exec.len();
+            comment_bytes += p.comment.len();
             icon_bytes += p.icon_name.as_deref().map_or(0, str::len);
         }
 
@@ -57,13 +57,13 @@ impl AppDataColumns {
             icon_names: StringColumn::with_capacity(num_apps, icon_bytes),
         };
         for p in parsed {
-            columns.display_names.push(&p.entry.display_name);
-            columns.names_lower.push(&p.entry.name_lower);
-            columns.generics_lower.push(&p.entry.generic_name_lower);
-            columns.runtime_types.push(p.entry.runtime_type);
-            columns.ids.push(&p.details.id);
-            columns.execs.push(&p.details.exec);
-            columns.comments.push(&p.details.comment);
+            columns.display_names.push(&p.display_name);
+            columns.names_lower.push(&p.name_lower);
+            columns.generics_lower.push(&p.generic_name_lower);
+            columns.runtime_types.push(p.runtime_type);
+            columns.ids.push(&p.id);
+            columns.execs.push(&p.exec);
+            columns.comments.push(&p.comment);
             // Note: A missing icon is stored as empty text (the parser never keeps an empty `Icon=` value)
             columns.icon_names.push(p.icon_name.as_deref().unwrap_or(""));
         }
@@ -149,8 +149,8 @@ impl AppDataColumns {
     }
 
     /// The app at `app_idx`, as needed for launching and the footer
-    pub fn get_details(&self, app_idx: usize) -> AppDetailsBorrow<'_> {
-        AppDetailsBorrow {
+    pub fn get_details(&self, app_idx: usize) -> AppDetails<'_> {
+        AppDetails {
             id: self.ids.get(app_idx),
             exec: self.execs.get(app_idx),
             comment: self.comments.get(app_idx),

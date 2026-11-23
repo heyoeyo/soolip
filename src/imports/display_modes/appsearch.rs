@@ -108,7 +108,7 @@ impl AppSearchMode {
 
     /// Prints (and shows a notification of) where the selected app's desktop file is
     pub fn debug_desktop_entry(&self, icon_loader: &mut IconLoader) {
-        if let Some((_, app, details)) = self.apps_list.get_selection() {
+        if let Some((app, details)) = self.apps_list.get_selection() {
             println!();
             println!("--- {} ---", app.display_name);
             let desktop_path = print_desktop_entry_info(details.id);
@@ -123,7 +123,7 @@ impl AppSearchMode {
 impl Mode for AppSearchMode {
     fn on_alt_enter(&mut self, _query_str: &str) -> bool {
         // Reports the 'exec' command for the selected application
-        if let Some((_, app, details)) = self.apps_list.get_selection() {
+        if let Some((app, details)) = self.apps_list.get_selection() {
             println!();
             println!("{} exec:", app.display_name);
             println!("{}", details.exec);
@@ -148,7 +148,7 @@ impl Mode for AppSearchMode {
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
-        let Some((_, app, details)) = self.apps_list.get_selection() else {
+        let Some((app, details)) = self.apps_list.get_selection() else {
             return EnterAction::Stay;
         };
         match launch(details, app.runtime_type == AppRuntimeType::Terminal) {
@@ -192,7 +192,7 @@ impl Mode for AppSearchMode {
 
     fn draw_footer(&mut self, renderer: &mut Renderer) {
         // Draw comment text into footer
-        if let Some((_, _, details)) = self.apps_list.get_selection() {
+        if let Some((_, details)) = self.apps_list.get_selection() {
             if !details.comment.is_empty() {
                 renderer.draw_footer_text(details.comment, sconf::DIM_TXT_BGR, Overflow::EllipsisRight);
             }

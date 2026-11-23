@@ -8,7 +8,7 @@
 //! decides what the entries and icons would be (see `build_app_key`). The file is only used if the key built at
 //! start-up matches the saved one exactly, so any change (e.g. a new app) just starts a fresh file.
 //!
-//! Layout (all numbers little-endian, see `binary_io` for the string encoding):
+//! Layout (all numbers little-endian):
 //! - Header (`HEADER_LEN` bytes): magic, format version (u32), bytes per icon (u32), entry count (u32), key length
 //!   (u32), app section length (u32), then the text length in bytes (u32) of each string column
 //! - Key: the text described above
@@ -380,35 +380,31 @@ mod tests {
         open_app_cache, parse_file_bytes,
     };
     use crate::imports::display_modes::appsearch::app_data_columns::AppDataColumns;
-    use crate::imports::display_modes::appsearch::app_list::{AppDetails, AppEntry, AppRuntimeType, ParsedEntry};
+    use crate::imports::display_modes::appsearch::app_list::{AppRuntimeType, ParsedEntry};
 
     const KEY_STR: &str = "parser=1;terminal=true;dirs=/a@1.0";
     const BYTES_PER_ICON: usize = 4;
 
     fn make_entry(name: &str, is_full: bool) -> ParsedEntry {
         ParsedEntry {
-            entry: AppEntry {
-                display_name: name.to_string(),
-                name_lower: format!("{} terminal", name.to_lowercase()),
-                generic_name_lower: if is_full {
-                    "web browser".to_string()
-                } else {
-                    String::new()
-                },
-                runtime_type: if is_full {
-                    AppRuntimeType::Terminal
-                } else {
-                    AppRuntimeType::Normal
-                },
+            display_name: name.to_string(),
+            name_lower: name.to_lowercase(),
+            generic_name_lower: if is_full {
+                "web browser".to_string()
+            } else {
+                String::new()
             },
-            details: AppDetails {
-                id: format!("org.example.{name}"),
-                exec: format!("{name} --flag"),
-                comment: if is_full {
-                    "Does a thing, with ünicode".to_string()
-                } else {
-                    String::new()
-                },
+            runtime_type: if is_full {
+                AppRuntimeType::Terminal
+            } else {
+                AppRuntimeType::Normal
+            },
+            id: format!("org.example.{name}"),
+            exec: format!("{name} --flag"),
+            comment: if is_full {
+                "Does a thing, with ünicode".to_string()
+            } else {
+                String::new()
             },
             icon_name: is_full.then(|| format!("{name}-icon")),
         }

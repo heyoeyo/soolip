@@ -57,17 +57,7 @@ impl AppRuntimeType {
     }
 }
 
-/// The part of an application that drawing and filtering use. Only used while parsing and for the cache file:
-/// `AppList` stores these fields as separate columns instead (see there).
-#[derive(Debug, Clone, PartialEq)]
-pub struct AppEntry {
-    pub display_name: String, // Name that appears in menu
-    pub name_lower: String,   // Lowercase copy of name, for filtering by keystroke
-    pub generic_name_lower: String,
-    pub runtime_type: AppRuntimeType,
-}
-
-/// What drawing needs for one app (borrowed from the `AppList` columns).
+/// What drawing needs for one app (borrowed from the `AppDataColumns`).
 #[derive(Debug, Clone, Copy)]
 pub struct AppRow<'a> {
     pub display_name: &'a str,
@@ -75,30 +65,26 @@ pub struct AppRow<'a> {
     pub icon_name: Option<&'a str>, // Theme icon name or path (`None` if the app has no icon)
 }
 
-/// The cold part of an application, read for one app at a time (launching, footer, debug info).
-/// Only used while parsing and for the cache file: `AppList` stores these fields as separate columns instead.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AppDetails {
-    pub id: String,
-    pub exec: String,
-    pub comment: String,
-}
-
-/// What launching, the footer and debug info need for one app (borrowed from the `AppList` columns).
+/// What launching, the footer and debug info need for one app (borrowed from the `AppDataColumns`).
 #[derive(Debug, Clone, Copy)]
-pub struct AppDetailsBorrow<'a> {
+pub struct AppDetails<'a> {
     pub id: &'a str,
     pub exec: &'a str,
     pub comment: &'a str, // Empty if the app has none
 }
 
-/// Everything parsed from one `.desktop` file, before it's split into `AppEntry`
-/// and `AppDetails`. Kept whole until after sorting so the two halves can't get out of step.
-#[derive(Debug, PartialEq)]
+/// Everything parsed from one `.desktop` file. Only used while scanning: the apps are kept whole so they can be
+/// sorted, then split into the `AppDataColumns` (which is what the list and the cache file actually hold).
+#[derive(Debug)]
 pub struct ParsedEntry {
-    pub entry: AppEntry,
-    pub details: AppDetails,
-    pub icon_name: Option<String>,
+    pub display_name: String,       // Name that appears in menu
+    pub name_lower: String,         // Lowercase copy of name, for filtering by keystroke
+    pub generic_name_lower: String, // Empty if there is none
+    pub runtime_type: AppRuntimeType,
+    pub id: String,
+    pub exec: String,
+    pub comment: String,           // Empty if there is none
+    pub icon_name: Option<String>, // Theme icon name or path
 }
 
 /// Directories that may contain `applications/*.desktop`, highest priority first
@@ -227,9 +213,16 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
         AppRuntimeType::Normal
     };
 
-    let app_data = AppEntry { display_name, name_lower, generic_name_lower, runtime_type };
-    let app_details = AppDetails { id: id.to_string(), exec, comment };
-    Some(ParsedEntry { entry: app_data, details: app_details, icon_name: icon_str })
+    Some(ParsedEntry {
+        display_name,
+        name_lower,
+        generic_name_lower,
+        runtime_type,
+        id: id.to_string(),
+        exec,
+        comment,
+        icon_name: icon_str,
+    })
 }
 
 /// Cleans up a `Comment=` value (trimmed, no trailing '.') and caps it at `MAX_COMMENT_CHARS`.
@@ -294,7 +287,7 @@ fn load_from_app_directories(has_terminal: bool, app_dirs: &[PathBuf]) -> Vec<Pa
         }
     }
 
-    apps.sort_by(|a, b| a.entry.name_lower.cmp(&b.entry.name_lower));
+    apps.sort_by(|a, b| a.name_lower.cmp(&b.name_lower));
     if conf::debug::PRINT_LOAD_TIMES {
         println!("Parsed app entries in {} us", t1.elapsed().as_micros());
     }
@@ -444,17 +437,13 @@ impl AppList {
         }
     }
 
-    /// The currently highlighted app (its index, then its drawing and launching data), or `None` when
-    /// nothing matches the query. The index identifies the app in other per-app data, like icons.
-    pub fn get_selection(&self) -> Option<(usize, AppRow<'_>, AppDetailsBorrow<'_>)> {
+    /// The currently highlighted app (its drawing data, then its launching data), or `None` when
+    /// nothing matches the query
+    pub fn get_selection(&self) -> Option<(AppRow<'_>, AppDetails<'_>)> {
         let row_idx = self.selection.get_selected()?;
         self.order.get(row_idx).map(|&i| {
             let app_idx = i as usize;
-            (
-                app_idx,
-                self.app_data.get_row(app_idx),
-                self.app_data.get_details(app_idx),
-            )
+            (self.app_data.get_row(app_idx), self.app_data.get_details(app_idx))
         })
     }
 
@@ -533,10 +522,10 @@ mod tests {
     #[test]
     fn terminal_apps_are_flagged_without_changing_the_searchable_name() {
         let app = parse_desktop_entry("htop", TERMINAL_APP, true).unwrap();
-        assert_eq!(app.details.exec, "htop -d 5");
-        assert_eq!(app.entry.runtime_type, AppRuntimeType::Terminal);
-        assert_eq!(app.entry.display_name, "Htop");
-        assert_eq!(app.entry.name_lower, "htop");
+        assert_eq!(app.exec, "htop -d 5");
+        assert_eq!(app.runtime_type, AppRuntimeType::Terminal);
+        assert_eq!(app.display_name, "Htop");
+        assert_eq!(app.name_lower, "htop");
     }
 
     #[test]
@@ -548,8 +537,8 @@ mod tests {
     fn terminal_key_before_exec_still_works() {
         let contents = "[Desktop Entry]\nType=Application\nTerminal=true\nName=Htop\nExec=htop\n";
         let app = parse_desktop_entry("htop", contents, true).unwrap();
-        assert_eq!(app.details.exec, "htop");
-        assert_eq!(app.entry.runtime_type, AppRuntimeType::Terminal);
+        assert_eq!(app.exec, "htop");
+        assert_eq!(app.runtime_type, AppRuntimeType::Terminal);
     }
 
     #[test]
@@ -557,9 +546,9 @@ mod tests {
         let contents = "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox %u\n";
         for has_terminal in [true, false] {
             let app = parse_desktop_entry("firefox", contents, has_terminal).unwrap();
-            assert_eq!(app.details.exec, "firefox");
-            assert_eq!(app.entry.runtime_type, AppRuntimeType::Normal);
-            assert_eq!(app.entry.display_name, "Firefox");
+            assert_eq!(app.exec, "firefox");
+            assert_eq!(app.runtime_type, AppRuntimeType::Normal);
+            assert_eq!(app.display_name, "Firefox");
         }
     }
 
@@ -613,12 +602,9 @@ mod tests {
         let with = "[Desktop Entry]\nType=Application\nName=A\nExec=a\nComment=Does things.\n";
         let empty = "[Desktop Entry]\nType=Application\nName=A\nExec=a\nComment=\n";
         let missing = "[Desktop Entry]\nType=Application\nName=A\nExec=a\n";
-        assert_eq!(
-            parse_desktop_entry("a", with, false).unwrap().details.comment,
-            "Does things"
-        );
-        assert_eq!(parse_desktop_entry("a", empty, false).unwrap().details.comment, "");
-        assert_eq!(parse_desktop_entry("a", missing, false).unwrap().details.comment, "");
+        assert_eq!(parse_desktop_entry("a", with, false).unwrap().comment, "Does things");
+        assert_eq!(parse_desktop_entry("a", empty, false).unwrap().comment, "");
+        assert_eq!(parse_desktop_entry("a", missing, false).unwrap().comment, "");
     }
 
     #[test]
@@ -628,8 +614,8 @@ mod tests {
             parse_desktop_entry("first", with, false).unwrap(),
             app_named("B", None),
         ]);
-        let (app_idx, row, details) = list.get_selection().unwrap();
-        assert_eq!((app_idx, row.display_name), (0, "A"));
+        let (row, details) = list.get_selection().unwrap();
+        assert_eq!(row.display_name, "A");
         assert_eq!(
             (details.id, details.exec, details.comment),
             ("first", "a --x", "Does things")
