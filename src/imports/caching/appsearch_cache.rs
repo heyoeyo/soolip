@@ -13,8 +13,8 @@
 //!   (u32), app section length (u32)
 //! - Key: the text described above
 //! - Slot states: one byte per entry (`STATE_NOT_LOADED`, `STATE_LOADED` or `STATE_MISSING`)
-//! - Apps: the entries in list order. Each is the strings: name, lowercase name, lowercase generic name, type indicator
-//!   (optional), id, exec, comment (optional), icon name (optional), then one byte for 'needs terminal'
+//! - Apps: the entries in list order. Each is: name, lowercase name and lowercase generic name (strings), the runtime
+//!   type (one byte), then id, exec and comment (strings, the comment empty if there is none) and icon name (optional)
 //! - Pixels: `bytes per icon` for each entry, in entry order (the pixels of slots that aren't loaded are zeros)
 
 use std::fs::{self, File};
@@ -32,7 +32,7 @@ use imports::config::appsearch as appconf;
 use imports::display_modes::appsearch::app_list::{AppDetails, AppEntry, AppRuntimeType, ParsedEntry};
 
 const MAGIC: [u8; 5] = *b"LOIP\n";
-const FORMAT_VERSION: u32 = 3; // Increase whenever the layout of the file changes
+const FORMAT_VERSION: u32 = 4; // Increase whenever the layout of the file changes
 const PARSER_VERSION: u32 = 2; // Increase whenever `parse_desktop_entry` changes what it produces from a file
 const HEADER_LEN: usize = MAGIC.len() + 5 * size_of::<u32>();
 const MIN_ENTRY_LEN: usize = 7 * 4 + 1; // Seven strings (each at least a 4 byte length) and the runtime type byte
@@ -327,7 +327,7 @@ fn read_entry(reader: &mut ByteReader<'_>) -> Option<ParsedEntry> {
     let runtime_type = AppRuntimeType::from_u8(reader.read_u8()?)?;
     let id = reader.read_str()?.to_string();
     let exec = reader.read_str()?.to_string();
-    let comment = reader.read_opt_str()?.map(str::to_string);
+    let comment = reader.read_str()?.to_string();
     let icon_name = reader.read_opt_str()?.map(str::to_string);
     Some(ParsedEntry {
         entry: AppEntry { display_name, name_lower, generic_name_lower, runtime_type },
@@ -343,7 +343,7 @@ fn write_entry(out_bytes: &mut Vec<u8>, parsed: &ParsedEntry) {
     out_bytes.push(parsed.entry.runtime_type.to_u8());
     write_str(out_bytes, &parsed.details.id);
     write_str(out_bytes, &parsed.details.exec);
-    write_opt_str(out_bytes, parsed.details.comment.as_deref());
+    write_str(out_bytes, &parsed.details.comment);
     write_opt_str(out_bytes, parsed.icon_name.as_deref());
 }
 
@@ -379,7 +379,11 @@ mod tests {
             details: AppDetails {
                 id: format!("org.example.{name}"),
                 exec: format!("{name} --flag"),
-                comment: is_full.then(|| "Does a thing, with ünicode".to_string()),
+                comment: if is_full {
+                    "Does a thing, with ünicode".to_string()
+                } else {
+                    String::new()
+                },
             },
             icon_name: is_full.then(|| format!("{name}-icon")),
         }
@@ -416,14 +420,17 @@ mod tests {
         let file_bytes = make_test_file_bytes(&[]);
         assert_eq!(parse_file_bytes(&file_bytes, KEY_STR, BYTES_PER_ICON).unwrap().0, []);
 
-        // An empty string and a missing string are different things, and have to stay that way
-        let mut entry = make_entry("Delta", false);
-        entry.details.comment = Some(String::new());
-        entry.icon_name = None;
-        let file_bytes = make_test_file_bytes(std::slice::from_ref(&entry));
+        // An empty icon name and a missing one are different things, and have to stay that way
+        let mut empty_icon = make_entry("Delta", false);
+        empty_icon.icon_name = Some(String::new());
+        let mut no_icon = make_entry("Epsilon", false);
+        no_icon.icon_name = None;
+        let entries = [empty_icon, no_icon];
+        let file_bytes = make_test_file_bytes(&entries);
         let parsed = parse_file_bytes(&file_bytes, KEY_STR, BYTES_PER_ICON).unwrap().0;
-        assert_eq!(parsed[0].details.comment, Some(String::new()));
-        assert_eq!(parsed[0].icon_name, None);
+        assert_eq!(parsed[0].details.comment, "");
+        assert_eq!(parsed[0].icon_name, Some(String::new()));
+        assert_eq!(parsed[1].icon_name, None);
     }
 
     #[test]

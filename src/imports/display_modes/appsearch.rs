@@ -109,11 +109,11 @@ impl AppSearchMode {
         if let Some((app_index, app, details)) = self.apps_list.get_selection() {
             println!();
             println!("--- {} ---", app.display_name);
-            let desktop_path = print_desktop_entry_info(&details.id);
+            let desktop_path = print_desktop_entry_info(details.id);
             self.icons.print_info(app_index, icon_loader);
             let path_text =
                 desktop_path.map_or_else(|| "desktop file not found".to_string(), |p| p.display().to_string());
-            show_notification(&app.display_name, &path_text, 15000);
+            show_notification(app.display_name, &path_text, 15000);
         }
     }
 }
@@ -125,7 +125,7 @@ impl Mode for AppSearchMode {
             println!();
             println!("{} exec:", app.display_name);
             println!("{}", details.exec);
-            show_notification(&app.display_name, &details.exec, 10000);
+            show_notification(app.display_name, details.exec, 10000);
         }
         false
     }
@@ -193,8 +193,8 @@ impl Mode for AppSearchMode {
     fn draw_footer(&mut self, renderer: &mut Renderer) {
         // Draw comment text into footer
         if let Some((_, _, details)) = self.apps_list.get_selection() {
-            if let Some(comment) = &details.comment {
-                renderer.draw_footer_text(comment, sconf::DIM_TXT_BGR, Overflow::EllipsisRight);
+            if !details.comment.is_empty() {
+                renderer.draw_footer_text(details.comment, sconf::DIM_TXT_BGR, Overflow::EllipsisRight);
             }
         }
     }

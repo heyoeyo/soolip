@@ -74,13 +74,21 @@ pub struct AppRow<'a> {
     pub runtime_type: AppRuntimeType,
 }
 
-/// The cold part of an application, read for one app at a time (launching,
-/// footer, debug info).
+/// The cold part of an application, read for one app at a time (launching, footer, debug info).
+/// Only used while parsing and for the cache file: `AppList` stores these fields as separate columns instead.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppDetails {
     pub id: String,
-    pub exec: String,            // Execution command (as written in the desktop file, minus field codes)
-    pub comment: Option<String>, // One-line description
+    pub exec: String,
+    pub comment: String,
+}
+
+/// What launching, the footer and debug info need for one app (borrowed from the `AppList` columns).
+#[derive(Debug, Clone, Copy)]
+pub struct AppDetailsBorrow<'a> {
+    pub id: &'a str,
+    pub exec: &'a str,
+    pub comment: &'a str, // Empty if the app has none
 }
 
 /// Everything parsed from one `.desktop` file, before it's split into `AppEntry`
@@ -153,7 +161,7 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
     let mut in_main_group = false;
     let mut name = None;
     let mut exec = None;
-    let mut comment = None;
+    let mut comment = String::new();
     let mut generic_name_lower = String::new();
     let mut icon_str = None;
     let mut is_application = false;
@@ -224,16 +232,13 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
 }
 
 /// Cleans up a `Comment=` value (trimmed, no trailing '.') and caps it at `MAX_COMMENT_CHARS`.
-/// Returns `None` if nothing is left.
-fn parse_comment(value: &str) -> Option<String> {
+/// Returns an empty string if nothing is left.
+fn parse_comment(value: &str) -> String {
     let value = value.trim().trim_end_matches('.');
-    if value.is_empty() {
-        return None;
-    }
     // Note: the capacity is in bytes, so it's only exact for ASCII, but it never over-allocates past the cap
     let mut comment = String::with_capacity(value.len().min(conf::appsearch::MAX_COMMENT_CHARS));
     comment.extend(value.chars().take(conf::appsearch::MAX_COMMENT_CHARS));
-    Some(comment)
+    comment
 }
 
 /// Removes field codes such as `%u` / `%F` from an `Exec` line (they stand in
@@ -299,18 +304,21 @@ fn load_from_app_directories(has_terminal: bool, app_dirs: &[PathBuf]) -> Vec<Pa
 const MAX_APPS: usize = u16::MAX as usize;
 
 /// All installed apps plus the current view of them: which ones match the
-/// query and in what order. The per-app columns (`display_names` through `details`) are parallel
+/// query and in what order. The per-app columns (`display_names` through `comments`) are parallel
 /// (index `i` is the same app in all of them), and `order` only ever holds valid indices into them,
 /// because all of these fields are private and only changed through these methods.
 ///
 /// Each path only reads the columns it needs: drawing uses `display_names` & `runtime_types`,
-/// filtering uses `names_lower`, `generics_lower` & `runtime_types`, and launching uses `details`.
+/// filtering uses `names_lower`, `generics_lower` & `runtime_types`, and launching uses `ids` & `execs`
+/// (and the footer `comments`).
 pub struct AppList {
     display_names: StringColumn,
     names_lower: StringColumn,
     generics_lower: StringColumn,
     runtime_types: Vec<AppRuntimeType>,
-    details: Vec<AppDetails>,
+    ids: StringColumn,
+    execs: StringColumn,
+    comments: StringColumn,      // Empty for apps without a comment
     order: Vec<u16>,             // App indices matching the query, best match first
     selection: ListSelection,    // Rows are positions in `order` (not app indices)
     tier_scratch: [Vec<u16>; 4], // Reused by `order_by_query`: matches grouped by how well they match
@@ -381,14 +389,18 @@ impl AppList {
         let mut names_lower = StringColumn::with_capacity(num_apps);
         let mut generics_lower = StringColumn::with_capacity(num_apps);
         let mut runtime_types = Vec::with_capacity(num_apps);
-        let mut details = Vec::with_capacity(num_apps);
+        let mut ids = StringColumn::with_capacity(num_apps);
+        let mut execs = StringColumn::with_capacity(num_apps);
+        let mut comments = StringColumn::with_capacity(num_apps);
         let mut icon_names = Vec::with_capacity(num_apps);
         for p in parsed {
             display_names.push(&p.entry.display_name);
             names_lower.push(&p.entry.name_lower);
             generics_lower.push(&p.entry.generic_name_lower);
             runtime_types.push(p.entry.runtime_type);
-            details.push(p.details);
+            ids.push(&p.details.id);
+            execs.push(&p.details.exec);
+            comments.push(&p.details.comment);
             icon_names.push(p.icon_name);
         }
         let mut list = Self {
@@ -396,7 +408,9 @@ impl AppList {
             names_lower,
             generics_lower,
             runtime_types,
-            details,
+            ids,
+            execs,
+            comments,
             order: Vec::with_capacity(num_apps),
             selection: ListSelection::new(),
             tier_scratch: Default::default(),
@@ -478,13 +492,22 @@ impl AppList {
         }
     }
 
+    /// The app at `app_idx`, as needed for launching and the footer
+    fn get_details(&self, app_idx: usize) -> AppDetailsBorrow<'_> {
+        AppDetailsBorrow {
+            id: self.ids.get(app_idx),
+            exec: self.execs.get(app_idx),
+            comment: self.comments.get(app_idx),
+        }
+    }
+
     /// The currently highlighted app (its index, then its drawing and launching data), or `None` when
     /// nothing matches the query. The index identifies the app in other per-app data, like icons.
-    pub fn get_selection(&self) -> Option<(usize, AppRow<'_>, &AppDetails)> {
+    pub fn get_selection(&self) -> Option<(usize, AppRow<'_>, AppDetailsBorrow<'_>)> {
         let row_idx = self.selection.get_selected()?;
         self.order.get(row_idx).map(|&i| {
             let app_idx = i as usize;
-            (app_idx, self.get_row(app_idx), &self.details[app_idx])
+            (app_idx, self.get_row(app_idx), self.get_details(app_idx))
         })
     }
 
@@ -626,17 +649,30 @@ mod tests {
     }
 
     #[test]
-    fn comment_is_kept_and_empty_comment_is_none() {
-        let with = "[Desktop Entry]\nType=Application\nName=A\nExec=a\nComment=Does things\n";
+    fn comment_is_kept_and_missing_or_empty_comment_is_blank() {
+        let with = "[Desktop Entry]\nType=Application\nName=A\nExec=a\nComment=Does things.\n";
         let empty = "[Desktop Entry]\nType=Application\nName=A\nExec=a\nComment=\n";
+        let missing = "[Desktop Entry]\nType=Application\nName=A\nExec=a\n";
         assert_eq!(
-            parse_desktop_entry("a", with, false)
-                .unwrap()
-                .details
-                .comment
-                .as_deref(),
-            Some("Does things")
+            parse_desktop_entry("a", with, false).unwrap().details.comment,
+            "Does things"
         );
-        assert_eq!(parse_desktop_entry("a", empty, false).unwrap().details.comment, None);
+        assert_eq!(parse_desktop_entry("a", empty, false).unwrap().details.comment, "");
+        assert_eq!(parse_desktop_entry("a", missing, false).unwrap().details.comment, "");
+    }
+
+    #[test]
+    fn selection_details_come_from_the_columns() {
+        let with = "[Desktop Entry]\nType=Application\nName=A\nExec=a --x %u\nComment=Does things\n";
+        let (list, _) = AppList::from_parsed(vec![
+            parse_desktop_entry("first", with, false).unwrap(),
+            app_named("B", None),
+        ]);
+        let (app_idx, row, details) = list.get_selection().unwrap();
+        assert_eq!((app_idx, row.display_name), (0, "A"));
+        assert_eq!(
+            (details.id, details.exec, details.comment),
+            ("first", "a --x", "Does things")
+        );
     }
 }

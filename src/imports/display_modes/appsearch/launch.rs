@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use crate::imports;
 use imports::config as conf;
 
-use super::app_list::AppDetails;
+use super::app_list::AppDetailsBorrow;
 
 /// Splits an `Exec` string into arguments using the Desktop Entry quoting
 /// rules: arguments are separated by unquoted whitespace, and a double-quoted
@@ -65,10 +65,10 @@ fn sanitize_unit_part(part: &str) -> String {
 /// The `systemd-run` arguments that put the app in its own transient scope
 /// (cgroup), named per the XDG convention `app-<launcher>-<appid>-<random>.scope`.
 /// An empty prefix would launch the app directly instead.
-fn systemd_prefix(app: &AppDetails) -> Vec<String> {
+fn systemd_prefix(app: AppDetailsBorrow) -> Vec<String> {
     let unit = format!(
         "app-launcher-{}-{}.scope",
-        sanitize_unit_part(&app.id),
+        sanitize_unit_part(app.id),
         std::process::id()
     );
     vec![
@@ -86,7 +86,7 @@ fn systemd_prefix(app: &AppDetails) -> Vec<String> {
 /// Starts `app` detached from the launcher and returns without waiting for it.
 /// `Ok` only means the process was spawned; if the app itself fails later, we
 /// won't see it. (Spawning is where a missing `systemd-run`/binary shows up.)
-pub fn launch(app: &AppDetails, needs_terminal: bool) -> io::Result<()> {
+pub fn launch(app: AppDetailsBorrow, needs_terminal: bool) -> io::Result<()> {
     let mut argv = systemd_prefix(app);
     if needs_terminal {
         // Note: terminal apps are only loaded when a terminal is configured, so this is normally `Some`
@@ -94,7 +94,7 @@ pub fn launch(app: &AppDetails, needs_terminal: bool) -> io::Result<()> {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no terminal command configured"))?;
         argv.extend(split_exec(terminal_exec));
     }
-    argv.extend(split_exec(&app.exec));
+    argv.extend(split_exec(app.exec));
 
     let (program, args) = argv
         .split_first()
