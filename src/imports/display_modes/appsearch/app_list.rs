@@ -385,13 +385,26 @@ impl AppList {
     fn from_parsed(parsed: Vec<ParsedEntry>) -> (Self, Vec<Option<String>>) {
         let num_apps = parsed.len();
         assert!(num_apps <= MAX_APPS, "too many apps: {num_apps} (max {MAX_APPS})");
-        let mut display_names = StringColumn::with_capacity(num_apps);
-        let mut names_lower = StringColumn::with_capacity(num_apps);
-        let mut generics_lower = StringColumn::with_capacity(num_apps);
+
+        // Total text size of each column, so each one is allocated exactly once
+        let (mut display_bytes, mut name_bytes, mut generic_bytes) = (0, 0, 0);
+        let (mut id_bytes, mut exec_bytes, mut comment_bytes) = (0, 0, 0);
+        for p in &parsed {
+            display_bytes += p.entry.display_name.len();
+            name_bytes += p.entry.name_lower.len();
+            generic_bytes += p.entry.generic_name_lower.len();
+            id_bytes += p.details.id.len();
+            exec_bytes += p.details.exec.len();
+            comment_bytes += p.details.comment.len();
+        }
+
+        let mut display_names = StringColumn::with_capacity(num_apps, display_bytes);
+        let mut names_lower = StringColumn::with_capacity(num_apps, name_bytes);
+        let mut generics_lower = StringColumn::with_capacity(num_apps, generic_bytes);
         let mut runtime_types = Vec::with_capacity(num_apps);
-        let mut ids = StringColumn::with_capacity(num_apps);
-        let mut execs = StringColumn::with_capacity(num_apps);
-        let mut comments = StringColumn::with_capacity(num_apps);
+        let mut ids = StringColumn::with_capacity(num_apps, id_bytes);
+        let mut execs = StringColumn::with_capacity(num_apps, exec_bytes);
+        let mut comments = StringColumn::with_capacity(num_apps, comment_bytes);
         let mut icon_names = Vec::with_capacity(num_apps);
         for p in parsed {
             display_names.push(&p.entry.display_name);
