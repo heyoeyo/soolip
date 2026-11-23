@@ -1,0 +1,229 @@
+use crate::imports;
+use imports::display_modes::appsearch::app_list::{AppDetailsBorrow, AppRow, AppRuntimeType, ParsedEntry};
+use imports::string_column::StringColumn;
+
+/// The most apps that can be held, since `AppList` stores app indices as `u16`
+pub const MAX_APPS: usize = u16::MAX as usize;
+
+/// How many of the columns hold text (everything except the runtime types)
+pub const NUM_STRING_COLUMNS: usize = 7;
+
+/// The data of every installed app, stored as parallel columns (index `i` is the same app in all of them).
+/// Each column is only read by the code that needs it: drawing uses `display_names`, `runtime_types` & `icon_names`,
+/// filtering uses `names_lower`, `generics_lower` & `runtime_types`, and launching uses `ids` & `execs`
+/// (and the footer `comments`).
+///
+/// The columns are private, so they always have the same length. Apps are only added by `from_parsed`.
+pub struct AppDataColumns {
+    display_names: StringColumn,
+    names_lower: StringColumn,
+    generics_lower: StringColumn,
+    runtime_types: Vec<AppRuntimeType>,
+    ids: StringColumn,
+    execs: StringColumn,
+    comments: StringColumn,   // Empty for apps without a comment
+    icon_names: StringColumn, // Empty for apps without an icon
+}
+
+impl AppDataColumns {
+    /// Splits the parsed apps into columns, keeping their order.
+    /// Panics if there are more than `MAX_APPS` apps (indices are stored as `u16`).
+    pub fn from_parsed(parsed: Vec<ParsedEntry>) -> Self {
+        let num_apps = parsed.len();
+        assert!(num_apps <= MAX_APPS, "too many apps: {num_apps} (max {MAX_APPS})");
+
+        // Total text size of each column, so each one is allocated exactly once
+        let (mut display_bytes, mut name_bytes, mut generic_bytes) = (0, 0, 0);
+        let (mut id_bytes, mut exec_bytes, mut comment_bytes) = (0, 0, 0);
+        let mut icon_bytes = 0;
+        for p in &parsed {
+            display_bytes += p.entry.display_name.len();
+            name_bytes += p.entry.name_lower.len();
+            generic_bytes += p.entry.generic_name_lower.len();
+            id_bytes += p.details.id.len();
+            exec_bytes += p.details.exec.len();
+            comment_bytes += p.details.comment.len();
+            icon_bytes += p.icon_name.as_deref().map_or(0, str::len);
+        }
+
+        let mut columns = Self {
+            display_names: StringColumn::with_capacity(num_apps, display_bytes),
+            names_lower: StringColumn::with_capacity(num_apps, name_bytes),
+            generics_lower: StringColumn::with_capacity(num_apps, generic_bytes),
+            runtime_types: Vec::with_capacity(num_apps),
+            ids: StringColumn::with_capacity(num_apps, id_bytes),
+            execs: StringColumn::with_capacity(num_apps, exec_bytes),
+            comments: StringColumn::with_capacity(num_apps, comment_bytes),
+            icon_names: StringColumn::with_capacity(num_apps, icon_bytes),
+        };
+        for p in parsed {
+            columns.display_names.push(&p.entry.display_name);
+            columns.names_lower.push(&p.entry.name_lower);
+            columns.generics_lower.push(&p.entry.generic_name_lower);
+            columns.runtime_types.push(p.entry.runtime_type);
+            columns.ids.push(&p.details.id);
+            columns.execs.push(&p.details.exec);
+            columns.comments.push(&p.details.comment);
+            // Note: A missing icon is stored as empty text (the parser never keeps an empty `Icon=` value)
+            columns.icon_names.push(p.icon_name.as_deref().unwrap_or(""));
+        }
+        columns
+    }
+
+    /// Rebuilds the columns from the parts returned by `get_string_columns` and `get_runtime_types`.
+    /// Returns `None` if they aren't all the same length, or there are more than `MAX_APPS` apps.
+    pub fn from_columns(
+        string_columns: [StringColumn; NUM_STRING_COLUMNS],
+        runtime_types: Vec<AppRuntimeType>,
+    ) -> Option<Self> {
+        let num_apps = runtime_types.len();
+        if num_apps > MAX_APPS || string_columns.iter().any(|column| column.get_len() != num_apps) {
+            return None;
+        }
+        let [
+            display_names,
+            names_lower,
+            generics_lower,
+            ids,
+            execs,
+            comments,
+            icon_names,
+        ] = string_columns;
+        Some(Self {
+            display_names,
+            names_lower,
+            generics_lower,
+            runtime_types,
+            ids,
+            execs,
+            comments,
+            icon_names,
+        })
+    }
+
+    /// The string columns, in a fixed order (the order `from_columns` takes them in)
+    pub fn get_string_columns(&self) -> [&StringColumn; NUM_STRING_COLUMNS] {
+        [
+            &self.display_names,
+            &self.names_lower,
+            &self.generics_lower,
+            &self.ids,
+            &self.execs,
+            &self.comments,
+            &self.icon_names,
+        ]
+    }
+
+    pub fn get_runtime_types(&self) -> &[AppRuntimeType] {
+        &self.runtime_types
+    }
+
+    pub fn get_len(&self) -> usize {
+        self.names_lower.get_len()
+    }
+
+    pub fn get_name_lower(&self, app_idx: usize) -> &str {
+        self.names_lower.get(app_idx)
+    }
+
+    pub fn get_generic_name_lower(&self, app_idx: usize) -> &str {
+        self.generics_lower.get(app_idx)
+    }
+
+    pub fn get_runtime_type(&self, app_idx: usize) -> AppRuntimeType {
+        self.runtime_types[app_idx]
+    }
+
+    /// The icon name (a theme name or path) of the app, or `None` if it has no icon
+    pub fn get_icon_name(&self, app_idx: usize) -> Option<&str> {
+        Some(self.icon_names.get(app_idx)).filter(|icon_name| !icon_name.is_empty())
+    }
+
+    /// The app at `app_idx`, as needed for drawing
+    pub fn get_row(&self, app_idx: usize) -> AppRow<'_> {
+        AppRow {
+            display_name: self.display_names.get(app_idx),
+            runtime_type: self.runtime_types[app_idx],
+            icon_name: self.get_icon_name(app_idx),
+        }
+    }
+
+    /// The app at `app_idx`, as needed for launching and the footer
+    pub fn get_details(&self, app_idx: usize) -> AppDetailsBorrow<'_> {
+        AppDetailsBorrow {
+            id: self.ids.get(app_idx),
+            exec: self.execs.get(app_idx),
+            comment: self.comments.get(app_idx),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppDataColumns, NUM_STRING_COLUMNS};
+    use crate::imports::display_modes::appsearch::app_list::AppRuntimeType;
+    use crate::imports::string_column::StringColumn;
+
+    fn column_of(texts: &[&str]) -> StringColumn {
+        let mut column = StringColumn::with_capacity(texts.len(), texts.iter().map(|text| text.len()).sum());
+        for text in texts {
+            column.push(text);
+        }
+        column
+    }
+
+    /// Two apps' worth of columns, where the text of column `c` for app `i` is "c{c}-{i}"
+    fn make_string_columns() -> [StringColumn; NUM_STRING_COLUMNS] {
+        std::array::from_fn(|col| column_of(&[&format!("c{col}-0"), &format!("c{col}-1")]))
+    }
+
+    #[test]
+    fn matching_columns_are_rebuilt_in_order() {
+        let mut string_columns = make_string_columns();
+        string_columns[6] = column_of(&["", "c6-1"]); // The first app has no icon
+        let runtime_types = vec![AppRuntimeType::Normal, AppRuntimeType::Flatpak];
+        let columns = AppDataColumns::from_columns(string_columns, runtime_types).unwrap();
+
+        assert_eq!(columns.get_len(), 2);
+        assert_eq!(columns.get_name_lower(0), "c1-0");
+        assert_eq!(columns.get_generic_name_lower(1), "c2-1");
+        assert_eq!(columns.get_runtime_type(1), AppRuntimeType::Flatpak);
+
+        let row = columns.get_row(1);
+        assert_eq!((row.display_name, row.icon_name), ("c0-1", Some("c6-1")));
+        assert_eq!(columns.get_icon_name(0), None);
+
+        let details = columns.get_details(0);
+        assert_eq!((details.id, details.exec, details.comment), ("c3-0", "c4-0", "c5-0"));
+
+        // Handing back the parts it gives out is a no-op
+        let parts = columns.get_string_columns();
+        assert_eq!(parts[0].get(1), "c0-1");
+        assert_eq!(columns.get_runtime_types().len(), 2);
+
+        // No apps at all is fine too
+        let no_columns: [StringColumn; NUM_STRING_COLUMNS] = std::array::from_fn(|_| column_of(&[]));
+        assert_eq!(AppDataColumns::from_columns(no_columns, vec![]).unwrap().get_len(), 0);
+    }
+
+    #[test]
+    fn columns_of_different_lengths_are_refused() {
+        let runtime_types = vec![AppRuntimeType::Normal; 2];
+
+        // Any one string column being the wrong length is enough
+        for short_col in 0..NUM_STRING_COLUMNS {
+            let mut string_columns = make_string_columns();
+            string_columns[short_col] = column_of(&["only one"]);
+            assert!(
+                AppDataColumns::from_columns(string_columns, runtime_types.clone()).is_none(),
+                "column {short_col} being too short was accepted"
+            );
+        }
+
+        // And so is the runtime types being the wrong length
+        for num_types in [0, 1, 3] {
+            let wrong_types = vec![AppRuntimeType::Normal; num_types];
+            assert!(AppDataColumns::from_columns(make_string_columns(), wrong_types).is_none());
+        }
+    }
+}
