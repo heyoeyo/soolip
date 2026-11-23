@@ -29,6 +29,16 @@ impl AppRuntimeType {
         }
     }
 
+    /// Lowercase word that searches can match against (the weakest kind of match), or `None` for normal apps.
+    pub fn get_search_keyword(self) -> Option<&'static str> {
+        match self {
+            AppRuntimeType::Normal => None,
+            AppRuntimeType::Terminal => Some("terminal"),
+            AppRuntimeType::Flatpak => Some("flatpak"),
+            AppRuntimeType::AppImage => Some("appimage"),
+        }
+    }
+
     /// Byte used for this kind in the cache file.
     pub fn to_u8(self) -> u8 {
         self as u8
@@ -129,8 +139,8 @@ pub fn print_desktop_entry_info(id: &str) -> Option<PathBuf> {
 /// Parses the `[Desktop Entry]` group of a `.desktop` file. Returns `None` for
 /// entries that shouldn't be shown (not an application, hidden, missing
 /// `Name`/`Exec`, or needing a terminal when `has_terminal` is false). Apps that
-/// need a terminal are flagged with `needs_terminal` (the terminal command itself is
-/// added at launch time) and get " terminal" appended to their searchable name.
+/// need a terminal get the `Terminal` runtime type (the terminal command itself is
+/// added at launch time).
 fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<ParsedEntry> {
     let mut in_main_group = false;
     let mut name = None;
@@ -177,32 +187,32 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
     }
 
     let name = name?;
-    let mut lowered_name = name.to_lowercase();
+    let name_lower = name.to_lowercase();
     let exec = exec?;
 
     // Flag applications by launch type
-    let runtime_type;
-    if needs_terminal {
+    // Note: the AppImage check ignores case without allocating a lowercase copy of `exec`
+    let runtime_type = if needs_terminal {
         // Note: without a terminal to run it in, the app can't be launched, so it's left out
         if !has_terminal {
             return None;
         }
-        runtime_type = AppRuntimeType::Terminal;
-        lowered_name.push_str(" terminal");
+        AppRuntimeType::Terminal
     } else if exec.contains("flatpak") {
-        runtime_type = AppRuntimeType::Flatpak;
-        lowered_name.push_str(" flatpak");
-    } else if exec.to_lowercase().contains("appimage") {
-        runtime_type = AppRuntimeType::AppImage;
-        lowered_name.push_str(" appimage");
+        AppRuntimeType::Flatpak
+    } else if exec
+        .as_bytes()
+        .windows(b"appimage".len())
+        .any(|window| window.eq_ignore_ascii_case(b"appimage"))
+    {
+        AppRuntimeType::AppImage
     } else {
-        runtime_type = AppRuntimeType::Normal;
+        AppRuntimeType::Normal
     };
 
-    //
     let app_data = AppEntry {
         name,
-        name_lower: lowered_name,
+        name_lower,
         generic_name_lower: generic_name_lower,
         runtime_type,
     };
@@ -289,8 +299,10 @@ fn load_from_app_directories(has_terminal: bool, app_dirs: &[PathBuf]) -> Vec<Pa
 pub struct AppList {
     entries: Vec<AppEntry>,
     details: Vec<AppDetails>,
-    order: Vec<usize>,        // Indices into `entries` matching the query, best match first
-    selection: ListSelection, // Rows are positions in `order` (not indices into `entries`)
+    order: Vec<usize>,             // Indices into `entries` matching the query, best match first
+    selection: ListSelection,      // Rows are positions in `order` (not indices into `entries`)
+    tier_scratch: [Vec<usize>; 4], // Reused by `order_by_query`: matches grouped by how well they match
+    query_lower_scratch: String,   // Reused by `order_by_query`: lowercase copy of the query
 }
 
 impl AppList {
@@ -364,6 +376,8 @@ impl AppList {
             details,
             order: Vec::with_capacity(num_apps),
             selection: ListSelection::new(),
+            tier_scratch: Default::default(),
+            query_lower_scratch: String::with_capacity(32),
         };
         list.order_by_query("");
         (list, icon_names)
@@ -377,41 +391,59 @@ impl AppList {
     /// Recomputes which apps match `query` (case-insensitive substring) and
     /// their order, best first: names starting with the query come before names
     /// that merely contain it, which come before apps matched only by their generic
-    /// name. Each group keeps the order of `entries`, so an alphabetical `entries`
-    /// gives alphabetical results. An empty query matches all (in the first group).
+    /// name, which come before apps matched only by the start of their runtime type
+    /// keyword (e.g. "flatpak"). Each group keeps the order of `entries`, so an alphabetical
+    /// `entries` gives alphabetical results. An empty query matches all.
     ///
-    /// `order` is cleared first but keeps its capacity, so this never reallocates.
+    /// Each app is checked once and put in the best group it qualifies for. `order`, the
+    /// group buffers and the lowercase query are cleared first but keep their capacity, so this rarely reallocates.
     /// The selection and scroll go back to the top match, since the old row may
     /// now hold a different app or not exist.
     pub fn order_by_query(&mut self, query: &str) {
-        let query = query.to_lowercase();
+        // Lowercase into the reused buffer
+        // Note: lowercasing per char skips `str::to_lowercase`'s word-final sigma rule (Σ -> ς), a negligible
+        // difference
+        self.query_lower_scratch.clear();
+        self.query_lower_scratch
+            .extend(query.chars().flat_map(char::to_lowercase));
+        let query = self.query_lower_scratch.as_str();
+
         self.order.clear();
         self.selection.select_first();
 
-        // Pass 1: prefix matches.
-        self.order.extend(
-            self.entries
-                .iter()
-                .enumerate()
-                .filter(|(_, app)| app.name_lower.starts_with(&query))
-                .map(|(i, _)| i),
-        );
-        // Pass 2: matches that contain the query but don't start with it.
-        self.order.extend(
-            self.entries
-                .iter()
-                .enumerate()
-                .filter(|(_, app)| !app.name_lower.starts_with(&query) && app.name_lower.contains(&query))
-                .map(|(i, _)| i),
-        );
-        // Pass 3: names don't match at all, but the generic name does.
-        self.order.extend(
-            self.entries
-                .iter()
-                .enumerate()
-                .filter(|(_, app)| !app.name_lower.contains(&query) && app.generic_name_lower.contains(&query))
-                .map(|(i, _)| i),
-        );
+        // Empty query: everything matches, in entry order
+        if query.is_empty() {
+            self.order.extend(0..self.entries.len());
+            return;
+        }
+
+        // Sort each app into its best group, in a single scan
+        for group in &mut self.tier_scratch {
+            group.clear();
+        }
+        for (i, app) in self.entries.iter().enumerate() {
+            let tier = if app.name_lower.starts_with(&query) {
+                0
+            } else if app.name_lower.contains(&query) {
+                1
+            } else if app.generic_name_lower.contains(&query) {
+                2
+            } else if app
+                .runtime_type
+                .get_search_keyword()
+                .is_some_and(|keyword| keyword.starts_with(&query))
+            {
+                3
+            } else {
+                continue;
+            };
+            self.tier_scratch[tier].push(i);
+        }
+
+        // Best group first
+        for group in &self.tier_scratch {
+            self.order.extend_from_slice(group);
+        }
     }
 
     /// The currently highlighted app (its index, then both halves), or `None` when
@@ -481,12 +513,12 @@ mod tests {
     const TERMINAL_APP: &str = "[Desktop Entry]\nType=Application\nName=Htop\nExec=htop -d 5\nTerminal=true\n";
 
     #[test]
-    fn terminal_apps_are_flagged_and_get_lower_label() {
+    fn terminal_apps_are_flagged_without_changing_the_searchable_name() {
         let app = parse_desktop_entry("htop", TERMINAL_APP, true).unwrap();
         assert_eq!(app.details.exec, "htop -d 5");
         assert_eq!(app.entry.runtime_type, AppRuntimeType::Terminal);
         assert_eq!(app.entry.name, "Htop");
-        assert_eq!(app.entry.name_lower, "htop terminal");
+        assert_eq!(app.entry.name_lower, "htop");
     }
 
     #[test]
@@ -537,6 +569,24 @@ mod tests {
         assert_eq!(matches(&mut list, "browser"), ["Browser Tool", "My Browser", "Firefox"]);
         assert_eq!(matches(&mut list, "WEB"), ["Firefox"]);
         assert_eq!(matches(&mut list, "").len(), 3);
+    }
+
+    #[test]
+    fn runtime_type_keyword_matches_rank_last() {
+        let flatpak = "[Desktop Entry]\nType=Application\nName=Zed\nExec=flatpak run dev.zed.Zed\n";
+        let appimage = "[Desktop Entry]\nType=Application\nName=Tool\nExec=/home/u/Apps/Tool.AppImage\n";
+        let (mut list, _) = AppList::from_parsed(vec![
+            parse_desktop_entry("zed", flatpak, false).unwrap(),
+            parse_desktop_entry("tool", appimage, false).unwrap(),
+            app_named("Flatbed", None),
+            app_named("Plain", Some("flat thing")),
+        ]);
+        assert_eq!(list.entries[1].runtime_type, AppRuntimeType::AppImage);
+        // Name prefix, then generic name, then runtime type keyword
+        assert_eq!(matches(&mut list, "fla"), ["Flatbed", "Plain", "Zed"]);
+        assert_eq!(matches(&mut list, "APPI"), ["Tool"]);
+        // Only the start of the keyword counts
+        assert!(matches(&mut list, "pak").is_empty());
     }
 
     #[test]

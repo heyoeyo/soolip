@@ -33,7 +33,7 @@ use imports::display_modes::appsearch::app_list::{AppDetails, AppEntry, AppRunti
 
 const MAGIC: [u8; 5] = *b"LOIP\n";
 const FORMAT_VERSION: u32 = 3; // Increase whenever the layout of the file changes
-const PARSER_VERSION: u32 = 1; // Increase whenever `parse_desktop_entry` changes what it produces from a file
+const PARSER_VERSION: u32 = 2; // Increase whenever `parse_desktop_entry` changes what it produces from a file
 const HEADER_LEN: usize = MAGIC.len() + 5 * size_of::<u32>();
 const MIN_ENTRY_LEN: usize = 7 * 4 + 1; // Seven strings (each at least a 4 byte length) and the runtime type byte
 const STATE_NOT_LOADED: u8 = 0;
