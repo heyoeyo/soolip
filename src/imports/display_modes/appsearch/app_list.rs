@@ -531,19 +531,23 @@ impl AppList {
         self.selection.move_to_end(self.order.len(), visible_rows)
     }
 
-    /// Up to `visible_rows` matching entries starting at the scroll position,
-    /// best match first, each with its app index (for per-app data like icons) and
-    /// whether it is the selected one.
-    pub fn get_visible_entries(&self, visible_rows: usize) -> impl Iterator<Item = (usize, AppRow<'_>, bool)> {
+    /// How many entries are on screen: those from the scroll position on, up to `visible_rows`
+    pub fn get_num_visible(&self, visible_rows: usize) -> usize {
         self.order
-            .iter()
-            .enumerate()
-            .skip(self.selection.get_scroll())
-            .take(visible_rows)
-            .map(|(row, &i)| {
-                let app_idx = i as usize;
-                (app_idx, self.get_row(app_idx), self.selection.is_selected(row))
-            })
+            .len()
+            .saturating_sub(self.selection.get_scroll())
+            .min(visible_rows)
+    }
+
+    /// The entry drawn in screen `slot` (0 is the top visible row), with its app index (for per-app data
+    /// like icons) and whether it is the selected one. `None` if the slot is off screen or empty.
+    pub fn get_visible_row(&self, slot: usize, visible_rows: usize) -> Option<(usize, AppRow<'_>, bool)> {
+        if slot >= visible_rows {
+            return None;
+        }
+        let row_idx = self.selection.get_scroll() + slot;
+        let app_idx = *self.order.get(row_idx)? as usize;
+        Some((app_idx, self.get_row(app_idx), self.selection.is_selected(row_idx)))
     }
 }
 
@@ -612,7 +616,8 @@ mod tests {
 
     fn matches(list: &mut AppList, query: &str) -> Vec<String> {
         list.order_by_query(query);
-        list.get_visible_entries(100)
+        (0..list.get_num_visible(100))
+            .filter_map(|slot| list.get_visible_row(slot, 100))
             .map(|(_, app, _)| app.display_name.to_string())
             .collect()
     }

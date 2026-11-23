@@ -176,14 +176,12 @@ impl Mode for AppSearchMode {
     }
 
     fn get_num_visible_rows(&self) -> usize {
-        self.apps_list
-            .get_visible_entries(self.content_region.num_list_rows)
-            .count()
+        self.apps_list.get_num_visible(self.content_region.num_list_rows)
     }
 
     fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
-        let mut visible_entries = self.apps_list.get_visible_entries(self.content_region.num_list_rows);
-        let Some((app_index, app, is_selected)) = visible_entries.nth(slot) else {
+        let num_rows = self.content_region.num_list_rows;
+        let Some((app_index, app, is_selected)) = self.apps_list.get_visible_row(slot, num_rows) else {
             return;
         };
         let list_row_rect = self.content_region.get_list_row_rect(slot);
