@@ -279,7 +279,7 @@ impl TextBoxDrawer {
         let fitted = self.get_fitted_text(text, rect.w, overflow);
         let text_w = self.get_fitted_width(&fitted).round() as i32;
         let rect = Rect { x: rect.right() - text_w, w: text_w, ..rect };
-        self.draw_fitted(buffer, &fitted, rect, color_bgr);
+        self.draw_fitted(buffer, &fitted, rect.x as f32, rect, color_bgr);
     }
 
     /// Like `draw_text`, but the text is centered horizontally in `rect`. Text wider
@@ -304,14 +304,69 @@ impl TextBoxDrawer {
         overflow: Overflow,
     ) {
         let fitted = self.get_fitted_text(text, rect.w, overflow);
-        self.draw_fitted(buffer, &fitted, rect, color_bgr);
+        self.draw_fitted(buffer, &fitted, rect.x as f32, rect, color_bgr);
     }
 
-    fn draw_fitted(&mut self, buffer: &mut PixelBuffer, fitted: &FittedText, rect: Rect, color_bgr: [u8; 3]) {
+    /// Draws only the part of `text` from byte `from_byte` on, exactly where `draw_text` (with `Overflow::Clip`) would
+    /// put those characters. Draws nothing for the characters before it, so those can be left as they are
+    pub fn draw_text_from(
+        &mut self,
+        buffer: &mut PixelBuffer,
+        text: &str,
+        from_byte: usize,
+        rect: Rect,
+        color_bgr: [u8; 3],
+    ) {
+        let start_x = self.get_advanced_x(rect.x as f32, &text[..from_byte]);
+        let fitted = FittedText { before: "", kept: &text[from_byte..], after: "" };
+        self.draw_fitted(buffer, &fitted, start_x, rect, color_bgr);
+    }
+
+    /// The leftmost screen x that any of the characters from byte `from_byte` of `text` can touch, when drawn into
+    /// `rect` (clearing from here on makes room to redraw them with `draw_text_from`)
+    pub fn get_glyph_left_x(&mut self, text: &str, from_byte: usize, rect: Rect) -> i32 {
+        let start_x = self.get_advanced_x(rect.x as f32, &text[..from_byte]).round() as i32;
+        match text[from_byte..].chars().next() {
+            // Note: A glyph can reach left of its own starting position (negative xmin)
+            Some(ch) => start_x + (self.font.rasterize(ch).0.xmin as i32).min(0),
+            None => start_x,
+        }
+    }
+
+    /// The screen x just past the rightmost pixel that any of the characters from byte `from_byte` of `text` can touch,
+    /// when drawn into `rect` (never less than where the text ends)
+    pub fn get_glyph_right_x(&mut self, text: &str, from_byte: usize, rect: Rect) -> i32 {
+        let mut x = self.get_advanced_x(rect.x as f32, &text[..from_byte]);
+        let mut right_x = x.round() as i32;
+        for ch in text[from_byte..].chars() {
+            let metrics = self.font.rasterize(ch).0;
+            right_x = right_x.max(x.round() as i32 + metrics.xmin as i32 + metrics.width as i32);
+            x += metrics.advance_width;
+        }
+        right_x.max(x.round() as i32)
+    }
+
+    /// Where drawing continues after `text` was drawn starting at `start_x`
+    /// Note: Adds the advances one at a time in drawing order, so the result is exactly the position `draw_fitted` has
+    /// reached (a different order of float additions could round to a different pixel)
+    fn get_advanced_x(&mut self, start_x: f32, text: &str) -> f32 {
+        text.chars()
+            .fold(start_x, |x, ch| x + self.font.rasterize(ch).0.advance_width)
+    }
+
+    /// Draws `fitted` with its first character starting at `start_x` (and `rect` giving the vertical placement)
+    fn draw_fitted(
+        &mut self,
+        buffer: &mut PixelBuffer,
+        fitted: &FittedText,
+        start_x: f32,
+        rect: Rect,
+        color_bgr: [u8; 3],
+    ) {
         let (buf_w, buf_h) = buffer.get_wh();
         let baseline = self.baseline(rect.h);
 
-        let mut curr_x_pos: f32 = rect.x as f32;
+        let mut curr_x_pos: f32 = start_x;
         for ch in fitted.chars() {
             let (metrics, coverage) = self.font.rasterize(ch);
 

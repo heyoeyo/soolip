@@ -108,7 +108,9 @@ pub fn redraw_selection_change(
     let num_visible_rows = mode.get_num_visible_rows();
     let scroll_delta = scroll as isize - last_drawn_selection.get_scroll() as isize;
     let num_scrolled_rows = scroll_delta.unsigned_abs();
-    if num_scrolled_rows >= num_visible_rows || (num_scrolled_rows > 0 && num_visible_rows != regions.num_list_rows) {
+
+    // Force a redraw if there are row entries and a large scroll occurs (e.g. we have to replace all entries)
+    if num_scrolled_rows > 0 && num_scrolled_rows >= num_visible_rows {
         return false;
     }
 

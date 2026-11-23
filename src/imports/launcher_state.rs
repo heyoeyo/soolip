@@ -122,7 +122,7 @@ impl LauncherState {
 
                 // Query box
                 if is_drawn && redraw_flags.contains(RedrawFlags::QUERY) {
-                    mode.draw_query_area(&mut self.renderer, &self.user_input);
+                    mode.update_query_text(&mut self.renderer, &self.user_input);
                 }
 
                 // Outer-most border (used to indicate focus)

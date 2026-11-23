@@ -97,6 +97,12 @@ pub trait Mode {
         );
     }
 
+    /// Re-draws only what changed in the query box's text area (the mode indicator is left alone)
+    /// Note: Only valid once `draw_query_area` has been called, with the same mode indicator
+    fn update_query_text(&self, renderer: &mut Renderer, user_input: &UserTextInput) {
+        renderer.update_query_text(user_input, self.get_placeholder(), self.get_input_badge());
+    }
+
     /// Draws the mode's header (above the list), if it has one. By default there isn't one
     fn draw_header(&mut self, _renderer: &mut Renderer) {}
 

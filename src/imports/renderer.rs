@@ -25,6 +25,22 @@ pub struct InputBadge {
     pub txt_color_bgr: [u8; 3],
 }
 
+/// What the input box's text area currently shows (empty text means the placeholder is shown)
+#[derive(Default)]
+struct DrawnQuery {
+    text: String,
+    caret_idx: usize, // Byte index into `text`
+    badge_str: Option<&'static str>,
+}
+
+/// Length in bytes of the start that `a` and `b` have in common (always on a char boundary of both)
+fn get_common_prefix_len(a: &str, b: &str) -> usize {
+    a.char_indices()
+        .zip(b.chars())
+        .find(|((_, a_ch), b_ch)| a_ch != b_ch)
+        .map_or(a.len().min(b.len()), |((byte_idx, _), _)| byte_idx)
+}
+
 /// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
 /// that are shared by every mode. The fields are public so a mode can draw its own list area with
 /// them, e.g. `renderer.list_text.draw_text(&mut renderer.display_buffer, ...)`.
@@ -41,6 +57,7 @@ pub struct Renderer {
     pub is_footer_text_blank: bool, // True if no footer text was drawn since the last clear (so it can be skipped)
     damage_rects: Vec<Rect>,     // Parts of the buffer changed since the last present
     is_full_damage: bool,        // True once the whole buffer is damaged (so `damage_rects` is just that one rect)
+    drawn_query: Option<DrawnQuery>, // None until the input box is first drawn
 }
 
 /// Draws one list divider gap (the background with the hatched line inside the divider's inset) into a small
@@ -72,6 +89,7 @@ impl Renderer {
             is_footer_text_blank: false,
             damage_rects: Vec::with_capacity(8),
             is_full_damage: false,
+            drawn_query: None,
         }
     }
 
@@ -134,14 +152,8 @@ impl Renderer {
         self.display_buffer.fill_rect(self.layout.input, sconf::INPUT_BG_BGRA);
         self.add_damage(self.layout.input);
 
-        let (text, txt_color) = if user_input.is_empty() {
-            (placeholder_str, sconf::PLACEHOLDER_TXT_BGR)
-        } else {
-            (user_input.as_str(), sconf::QUERY_TXT_BGR)
-        };
-
         // Draw indicator icon for current mode (next to query input)
-        let full_query_rect = self.layout.input.inset_xy(sconf::INPUT_PADDING_X, 0);
+        let full_query_rect = self.get_input_content_rect();
         match mode_indicator {
             ModeIndicator::Glyph(glyph_str) => {
                 let glyph_rect = Rect { w: sconf::ICON_SIZE, ..full_query_rect };
@@ -159,15 +171,107 @@ impl Renderer {
             }
         }
 
-        // Draw input query text
-        let query_txt_rect = full_query_rect.skip_left(sconf::ICON_SIZE + sconf::MODE_ICON_GAP);
-        self.input_text.draw_text(
-            &mut self.display_buffer,
-            text,
-            query_txt_rect,
-            txt_color,
-            Overflow::Clip,
+        // Draw the text, caret and badge
+        self.draw_query_text(user_input, placeholder_str, input_badge, 0);
+    }
+
+    /// The input box inside its side padding
+    fn get_input_content_rect(&self) -> Rect {
+        self.layout.input.inset_xy(sconf::INPUT_PADDING_X, 0)
+    }
+
+    /// Re-draws just what changed in the input box's text area since the last `draw_query_area` or
+    /// `update_query_text`, which is usually the last character or two (or the caret's old and new spots).
+    /// Everything left of the first change (and the whole mode indicator) is left as it is.
+    /// Note: Needs the mode indicator to be unchanged since the last `draw_query_area`
+    pub fn update_query_text(
+        &mut self,
+        user_input: &UserTextInput,
+        placeholder_str: &str,
+        input_badge: Option<InputBadge>,
+    ) {
+        let text = user_input.as_str();
+        let caret_idx = user_input.before_cursor().len();
+        let badge_str = input_badge.map(|badge| badge.text_str);
+
+        // Find the first byte that may look different (everything from there on is cleared & drawn again)
+        // Note: Going from/to the placeholder, a different badge or nothing drawn yet means everything is redone
+        let last = self.drawn_query.as_ref();
+        if last.is_some_and(|last| last.text == text && last.caret_idx == caret_idx && last.badge_str == badge_str) {
+            return;
+        }
+        let incremental_last =
+            last.filter(|last| !text.is_empty() && !last.text.is_empty() && last.badge_str == badge_str);
+        let first_changed_byte = incremental_last.map_or(0, |last| {
+            get_common_prefix_len(&last.text, text)
+                .min(last.caret_idx)
+                .min(caret_idx)
+        });
+
+        // Note: Starts one character early, since a glyph can reach over into its neighbor's space
+        let redraw_byte = text[..first_changed_byte]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(char_idx, _)| char_idx);
+
+        // Clear from there to the end of whichever text (old or new) reaches further right, including the carets
+        // (but never into the mode indicator's slot). Without a comparable old text, clear to the box's right edge
+        let query_txt_rect = self
+            .get_input_content_rect()
+            .skip_left(sconf::ICON_SIZE + sconf::MODE_ICON_GAP);
+        let shown_text = if text.is_empty() { placeholder_str } else { text };
+        let clear_left_x = self
+            .input_text
+            .get_glyph_left_x(shown_text, redraw_byte, query_txt_rect)
+            .max(query_txt_rect.x - sconf::MODE_ICON_GAP);
+        let input_rect = self.layout.input;
+        let clear_right_x = match incremental_last {
+            Some(last) => {
+                let old_right_x = self
+                    .input_text
+                    .get_glyph_right_x(&last.text, redraw_byte, query_txt_rect);
+                let new_right_x = self.input_text.get_glyph_right_x(text, redraw_byte, query_txt_rect);
+                let old_caret_x = self.input_text.caret_x(query_txt_rect, &last.text[..last.caret_idx]);
+                let new_caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
+                // Note: The carets are one pixel wide, so the region has to reach one past them
+                old_right_x
+                    .max(new_right_x)
+                    .max(old_caret_x + 1)
+                    .max(new_caret_x + 1)
+                    .min(input_rect.right())
+            }
+            None => input_rect.right(),
+        };
+        let clear_rect = Rect::new(
+            (clear_left_x, input_rect.y),
+            ((clear_right_x - clear_left_x).max(0), input_rect.h),
         );
+        self.display_buffer.fill_rect(clear_rect, sconf::INPUT_BG_BGRA);
+        self.add_damage(clear_rect);
+
+        self.draw_query_text(user_input, placeholder_str, input_badge, redraw_byte);
+    }
+
+    /// Draws the query text (or placeholder) from byte `from_byte` on, plus the caret and badge, and remembers what
+    /// is now shown. Expects the pixels from `from_byte`'s character on to be cleared already
+    fn draw_query_text(
+        &mut self,
+        user_input: &UserTextInput,
+        placeholder_str: &str,
+        input_badge: Option<InputBadge>,
+        from_byte: usize,
+    ) {
+        let (text, txt_color) = if user_input.is_empty() {
+            (placeholder_str, sconf::PLACEHOLDER_TXT_BGR)
+        } else {
+            (user_input.as_str(), sconf::QUERY_TXT_BGR)
+        };
+
+        // Draw input query text
+        let full_query_rect = self.get_input_content_rect();
+        let query_txt_rect = full_query_rect.skip_left(sconf::ICON_SIZE + sconf::MODE_ICON_GAP);
+        self.input_text
+            .draw_text_from(&mut self.display_buffer, text, from_byte, query_txt_rect, txt_color);
         let caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
         let caret_y = self.input_text.caret_y_range(query_txt_rect);
         self.display_buffer.draw_vline(caret_x, caret_y, sconf::CARET_BGRA);
@@ -189,6 +293,13 @@ impl Renderer {
                 badge.txt_color_bgr,
             );
         }
+
+        // Remember what's shown, so `update_query_text` can work out what changed
+        let drawn = self.drawn_query.get_or_insert_with(Default::default);
+        drawn.text.clear();
+        drawn.text.push_str(user_input.as_str());
+        drawn.caret_idx = user_input.before_cursor().len();
+        drawn.badge_str = input_badge.map(|badge| badge.text_str);
     }
 
     /// Draws the inset outline whose color follows window focus (on top of the outer border background)
@@ -405,6 +516,110 @@ impl DebugRowRenderTimer {
             let times_str = self.times_us.iter().map(u128::to_string).collect::<Vec<_>>().join(", ");
             let total_us: u128 = self.times_us.iter().sum();
             eprintln!("rowrender (us): {times_str} | {total_us} total");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{InputBadge, ModeIndicator, Renderer, get_common_prefix_len};
+    use crate::imports::layout::Layout;
+    use crate::imports::pixel_buffer::BYTES_PER_PIXEL;
+    use crate::imports::user_input::UserTextInput;
+
+    fn make_renderer() -> Renderer {
+        let layout = Layout::new();
+        let num_bytes = (layout.size.0 * layout.size.1) as usize * BYTES_PER_PIXEL;
+        Renderer::new(memmap2::MmapMut::map_anon(num_bytes).unwrap(), layout)
+    }
+
+    const BADGE: InputBadge = InputBadge {
+        text_str: "OFF",
+        bg_color_bgra: [0, 0, 200, 255],
+        txt_color_bgr: [255; 3],
+    };
+
+    #[test]
+    fn common_prefix_is_found_by_chars() {
+        assert_eq!(get_common_prefix_len("hello", "help"), 3);
+        assert_eq!(get_common_prefix_len("abc", "abcdef"), 3);
+        assert_eq!(get_common_prefix_len("abcdef", "abc"), 3);
+        assert_eq!(get_common_prefix_len("", "abc"), 0);
+        assert_eq!(get_common_prefix_len("abc", "xbc"), 0);
+        // A shared first byte of a multi-byte char isn't a shared char ('é' and 'è' are both 0xC3 first)
+        assert_eq!(get_common_prefix_len("aé", "aè"), 1);
+    }
+
+    /// Edits the input step by step. After each one, redrawing only what changed has to give exactly the pixels of
+    /// drawing the whole input box from scratch, and must report every pixel that differs as damaged
+    #[test]
+    fn partial_query_redraws_match_full_ones() {
+        type Step = fn(&mut UserTextInput);
+        let steps: &[Step] = &[
+            |i| i.insert_str("f"),
+            |i| i.insert_str("ly"),
+            |i| i.insert_str(" jig, WAVy"),
+            |i| _ = i.move_left(),
+            |i| _ = i.move_left(),
+            |i| i.insert_str("Té"),
+            |i| _ = i.backspace(),
+            |i| _ = i.delete(),
+            |i| _ = i.move_word_left(),
+            |i| _ = i.home(),
+            |i| i.insert_str("jf"),
+            |i| _ = i.end(),
+            |i| _ = i.backspace(),
+            |i| _ = i.move_right(),
+            |i| i.insert_str(&"wide text ".repeat(40)), // Runs past the edge of the box
+            |i| _ = i.backspace(),
+            |i| i.set_text(""), // Back to the placeholder
+            |i| i.insert_str("again"),
+        ];
+
+        let mode_indicator = ModeIndicator::Glyph("=");
+        let mut input = UserTextInput::new();
+        let mut partial = make_renderer();
+        let mut reference = make_renderer();
+        partial.draw_query_area(&input, mode_indicator, "type here", None);
+
+        let (buf_w, _) = partial.layout.size;
+        for (step_num, step) in steps.iter().enumerate() {
+            step(&mut input);
+            let badge = (step_num % 4 == 3).then_some(BADGE); // Comes and goes
+            let pixels_before = partial.display_buffer.pixels.to_vec();
+            partial.clear_damage();
+            partial.update_query_text(&input, "type here", badge);
+
+            reference.draw_query_area(&input, mode_indicator, "type here", badge);
+            let pixels_after = &partial.display_buffer.pixels[..];
+            assert!(
+                pixels_after == &reference.display_buffer.pixels[..],
+                "step {step_num} ({:?}): partial redraw differs from a full one",
+                input.as_str()
+            );
+
+            // Every pixel that changed must be inside the reported damage
+            // Note: Text running past the box's right edge draws into the border strip, which was never damaged (the
+            // full redraw doesn't either), so only the box itself is checked
+            let input_rect = partial.layout.input;
+            for (idx, (old, new)) in pixels_before
+                .chunks_exact(BYTES_PER_PIXEL)
+                .zip(pixels_after.chunks_exact(BYTES_PER_PIXEL))
+                .enumerate()
+            {
+                let (x, y) = (idx as i32 % buf_w, idx as i32 / buf_w);
+                if x >= input_rect.right() {
+                    continue;
+                }
+                let is_damaged = partial
+                    .get_damage_rects()
+                    .iter()
+                    .any(|r| x >= r.x && x < r.right() && y >= r.y && y < r.bottom());
+                assert!(
+                    old == new || is_damaged,
+                    "step {step_num}: changed pixel ({x}, {y}) isn't damaged"
+                );
+            }
         }
     }
 }
