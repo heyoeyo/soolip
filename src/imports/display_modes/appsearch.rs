@@ -51,7 +51,7 @@ fn draw_app_row(
 
     // Draw app type indicator (e.g. flatpak/terminal) if needed on far right
     if appconf::INDICATE_APP_TYPES {
-        if let Some(app_type) = &app.type_indicator {
+        if let Some(app_type) = app.runtime_type.get_indicator_label() {
             renderer.list_text.draw_text_right(
                 &mut renderer.display_buffer,
                 app_type,

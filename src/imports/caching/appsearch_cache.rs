@@ -29,13 +29,13 @@ use imports::caching::binary_io::{
     ByteReader, get_cache_file_path, remove_file_if_exists, write_opt_str, write_str, write_u32,
 };
 use imports::config::appsearch as appconf;
-use imports::display_modes::appsearch::app_list::{AppDetails, AppEntry, ParsedEntry};
+use imports::display_modes::appsearch::app_list::{AppDetails, AppEntry, AppRuntimeType, ParsedEntry};
 
 const MAGIC: [u8; 5] = *b"LOIP\n";
-const FORMAT_VERSION: u32 = 1; // Increase whenever the layout of the file changes
+const FORMAT_VERSION: u32 = 2; // Increase whenever the layout of the file changes
 const PARSER_VERSION: u32 = 1; // Increase whenever `parse_desktop_entry` changes what it produces from a file
 const HEADER_LEN: usize = MAGIC.len() + 5 * size_of::<u32>();
-const MIN_ENTRY_LEN: usize = 8 * 4 + 1; // Eight strings (each at least a 4 byte length) and the 'needs terminal' byte
+const MIN_ENTRY_LEN: usize = 7 * 4 + 2;
 const STATE_NOT_LOADED: u8 = 0;
 const STATE_LOADED: u8 = 1;
 const STATE_MISSING: u8 = 2;
@@ -324,7 +324,7 @@ fn read_entry(reader: &mut ByteReader<'_>) -> Option<ParsedEntry> {
     let name = reader.read_str()?.to_string();
     let name_lower = reader.read_str()?.to_string();
     let generic_name_lower = reader.read_str()?.to_string();
-    let type_indicator = reader.read_opt_str()?.map(str::to_string);
+    let runtime_type = AppRuntimeType::from_u8(reader.read_u8()?)?;
     let id = reader.read_str()?.to_string();
     let exec = reader.read_str()?.to_string();
     let comment = reader.read_opt_str()?.map(str::to_string);
@@ -335,7 +335,7 @@ fn read_entry(reader: &mut ByteReader<'_>) -> Option<ParsedEntry> {
         _ => return None,
     };
     Some(ParsedEntry {
-        entry: AppEntry { name, name_lower, generic_name_lower, type_indicator },
+        entry: AppEntry { name, name_lower, generic_name_lower, runtime_type },
         details: AppDetails { id, exec, needs_terminal, comment },
         icon_name,
     })
@@ -345,7 +345,7 @@ fn write_entry(out_bytes: &mut Vec<u8>, parsed: &ParsedEntry) {
     write_str(out_bytes, &parsed.entry.name);
     write_str(out_bytes, &parsed.entry.name_lower);
     write_str(out_bytes, &parsed.entry.generic_name_lower);
-    write_opt_str(out_bytes, parsed.entry.type_indicator.as_deref());
+    out_bytes.push(parsed.entry.runtime_type.to_u8());
     write_str(out_bytes, &parsed.details.id);
     write_str(out_bytes, &parsed.details.exec);
     write_opt_str(out_bytes, parsed.details.comment.as_deref());
@@ -361,7 +361,7 @@ mod tests {
         FORMAT_VERSION, HEADER_LEN, MAGIC, SlotState, build_app_key, build_head_bytes, create_app_cache,
         open_app_cache, parse_file_bytes,
     };
-    use crate::imports::display_modes::appsearch::app_list::{AppDetails, AppEntry, ParsedEntry};
+    use crate::imports::display_modes::appsearch::app_list::{AppDetails, AppEntry, AppRuntimeType, ParsedEntry};
 
     const KEY_STR: &str = "parser=1;terminal=true;dirs=/a@1.0";
     const BYTES_PER_ICON: usize = 4;
@@ -376,7 +376,11 @@ mod tests {
                 } else {
                     String::new()
                 },
-                type_indicator: is_full.then(|| "T".to_string()),
+                runtime_type: if is_full {
+                    AppRuntimeType::Terminal
+                } else {
+                    AppRuntimeType::Normal
+                },
             },
             details: AppDetails {
                 id: format!("org.example.{name}"),

@@ -9,6 +9,43 @@ use imports::config as conf;
 use imports::list_selection::ListSelection;
 use imports::xdg_pathing as xdg;
 
+/// How an app is launched/packaged
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppRuntimeType {
+    Normal = 0,
+    Terminal = 1,
+    Flatpak = 2,
+    AppImage = 3,
+}
+
+impl AppRuntimeType {
+    /// Short label drawn next to the app name, or `None` if the kind isn't worth flagging.
+    pub fn get_indicator_label(self) -> Option<&'static str> {
+        match self {
+            AppRuntimeType::Normal => None,
+            AppRuntimeType::Terminal => Some("T"),
+            AppRuntimeType::Flatpak => Some("F"),
+            AppRuntimeType::AppImage => Some("A"),
+        }
+    }
+
+    /// Byte used for this kind in the cache file.
+    pub fn to_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Inverse of `to_u8`. Returns `None` for unknown bytes (e.g. a damaged cache).
+    pub fn from_u8(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(AppRuntimeType::Normal),
+            1 => Some(AppRuntimeType::Terminal),
+            2 => Some(AppRuntimeType::Flatpak),
+            3 => Some(AppRuntimeType::AppImage),
+            _ => None,
+        }
+    }
+}
+
 /// The hot part of an application: what drawing and filtering touch for many apps
 /// at a time. Everything else lives in the parallel `AppDetails`, at the same index.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,7 +53,7 @@ pub struct AppEntry {
     pub name: String,       // Name that appears in menu
     pub name_lower: String, // Lowercase copy of name, for filtering by keystroke
     pub generic_name_lower: String,
-    pub type_indicator: Option<String>, // Used to flag terminal vs. flatpak vs app-image
+    pub runtime_type: AppRuntimeType,
 }
 
 /// The cold part of an application, read for one app at a time (launching,
@@ -145,22 +182,22 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
     let exec = exec?;
 
     // Flag applications by launch type
-    let type_indicator;
+    let runtime_type;
     if needs_terminal {
         // Note: without a terminal to run it in, the app can't be launched, so it's left out
         if !has_terminal {
             return None;
         }
-        type_indicator = Some("T".to_string());
+        runtime_type = AppRuntimeType::Terminal;
         lowered_name.push_str(" terminal");
     } else if exec.contains("flatpak") {
-        type_indicator = Some("F".to_string());
+        runtime_type = AppRuntimeType::Flatpak;
         lowered_name.push_str(" flatpak");
     } else if exec.to_lowercase().contains("appimage") {
-        type_indicator = Some("A".to_string());
+        runtime_type = AppRuntimeType::AppImage;
         lowered_name.push_str(" appimage");
     } else {
-        type_indicator = None;
+        runtime_type = AppRuntimeType::Normal;
     };
 
     //
@@ -168,7 +205,7 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
         name,
         name_lower: lowered_name,
         generic_name_lower: generic_name_lower,
-        type_indicator: type_indicator,
+        runtime_type,
     };
     let app_details = AppDetails { id: id.to_string(), exec, needs_terminal, comment };
     Some(ParsedEntry { entry: app_data, details: app_details, icon_name: icon_str })
