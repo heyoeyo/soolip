@@ -5,6 +5,7 @@ use imports::caching::appsearch_cache::{IconSlots, SlotState};
 use imports::config::{debug as dbgconf, shared as sconf};
 use imports::icons::loader::IconLoader;
 use imports::pixel_buffer::BYTES_PER_PIXEL;
+use imports::string_column::StringColumn;
 use imports::xdg_pathing::data_search_dirs;
 
 const MAGENTA_BGRA: [u8; BYTES_PER_PIXEL] = [255, 0, 255, 255]; // Opaque (so also valid premultiplied)
@@ -26,8 +27,8 @@ enum IconState {
 /// loader is used, so that icons only need to be found, decoded and scaled once, rather than on every launch.
 /// The file's slot `i` is for the icon at slot `i` here, since both follow the order of the apps.
 pub struct IconAtlas {
-    size_px: i32,                    // Width/height of every slot
-    icon_names: Vec<Option<String>>, // Theme icon name or absolute path for each slot (`None` if it has no icon)
+    size_px: i32,             // Width/height of every slot
+    icon_names: StringColumn, // Theme icon name or absolute path for each slot (empty if it has no icon)
     pixels: Vec<u8>,
     state: Vec<IconState>,
     bytes_per_icon: usize,
@@ -42,31 +43,32 @@ impl IconAtlas {
         size_px as usize * size_px as usize * BYTES_PER_PIXEL
     }
 
-    /// Creates a (not yet loaded) slot for each name. Slots without a name are missing, so they draw the placeholder.
-    /// `cache_slots` are the saved icons (they have to be for the same list of names, and made for this `size_px`)
-    pub fn new(size_px: i32, icon_names: Vec<Option<String>>, cache_slots: Option<IconSlots>) -> Self {
+    /// Creates a (not yet loaded) slot for each name. Slots with an empty name are missing, so they draw the
+    /// placeholder. `cache_slots` are the saved icons (they have to be for the same list of names, and made for this
+    /// `size_px`)
+    pub fn new(size_px: i32, icon_names: StringColumn, cache_slots: Option<IconSlots>) -> Self {
         let bytes_per_icon = Self::get_bytes_per_icon(size_px);
         let mut missing_pixels = vec![0; bytes_per_icon];
         for px in missing_pixels.chunks_exact_mut(BYTES_PER_PIXEL) {
             px.copy_from_slice(&MAGENTA_BGRA);
         }
-        let state = icon_names
-            .iter()
-            .map(|name| match name {
+        let num_icons = icon_names.get_len();
+        let state = (0..num_icons)
+            .map(|slot| match Self::get_icon_name(&icon_names, slot) {
                 Some(_) => IconState::NotLoaded,
                 None => IconState::Missing,
             })
             .collect();
 
         // Note: A cache for a different number of apps can't be used (this shouldn't happen, but slots would be wrong)
-        let cache_slots = cache_slots.filter(|slots| slots.get_num_icons() == icon_names.len());
+        let cache_slots = cache_slots.filter(|slots| slots.get_num_icons() == num_icons);
         if dbgconf::PRINT_LOAD_TIMES && cache_slots.is_none() {
             println!("No usable icon cache");
         }
 
         Self {
             size_px,
-            pixels: vec![0; icon_names.len() * bytes_per_icon],
+            pixels: vec![0; num_icons * bytes_per_icon],
             state,
             icon_names,
             bytes_per_icon,
@@ -93,6 +95,12 @@ impl IconAtlas {
         }
     }
 
+    /// The icon name for `slot` (None if the app has no icon)
+    /// Note: Takes the column (not `&self`) so callers can still change other fields while holding the name
+    fn get_icon_name(icon_names: &StringColumn, slot: usize) -> Option<&str> {
+        Some(icon_names.get(slot)).filter(|name| !name.is_empty())
+    }
+
     fn get_slot_pixels(&self, slot: usize) -> &[u8] {
         let start = slot * self.bytes_per_icon;
         &self.pixels[start..start + self.bytes_per_icon]
@@ -101,7 +109,7 @@ impl IconAtlas {
     /// Gets the named icon into the slot, from the cache if it has it, otherwise from the loader.
     /// If loading fails then it's marked as missing
     fn load_icon(&mut self, slot: usize, loader: &mut IconLoader) {
-        let Some(name) = self.icon_names[slot].as_deref() else {
+        let Some(name) = Self::get_icon_name(&self.icon_names, slot) else {
             self.state[slot] = IconState::Missing;
             return;
         };
@@ -169,8 +177,8 @@ impl IconAtlas {
     pub fn clear_cache(&mut self) {
         self.cache_slots = None;
         self.unsaved_slots.clear();
-        for (state, name) in self.state.iter_mut().zip(&self.icon_names) {
-            if name.is_some() {
+        for (slot, state) in self.state.iter_mut().enumerate() {
+            if Self::get_icon_name(&self.icon_names, slot).is_some() {
                 *state = IconState::NotLoaded;
             }
         }
@@ -178,7 +186,7 @@ impl IconAtlas {
 
     /// Debugging aid: prints the icon's name and the file it resolves to.
     pub fn print_info(&self, slot: usize, loader: &mut IconLoader) {
-        let Some(name) = self.icon_names[slot].as_deref() else {
+        let Some(name) = Self::get_icon_name(&self.icon_names, slot) else {
             println!("No icon info (missing)");
             return;
         };

@@ -328,8 +328,8 @@ pub struct AppList {
 impl AppList {
     /// Scans the system for app entries; the initial order shows all of them.
     /// `has_terminal` says whether a terminal command is configured; without one, terminal apps are left out.
-    /// Also returns the `Icon=` values (theme names or paths) of each app, in the
-    /// same order as the list's entries. The list itself doesn't keep them.
+    /// Also returns the `Icon=` values (theme names or paths) of each app, in the same order as the list's
+    /// entries (empty for no icon). The list itself doesn't keep them.
     ///
     /// The entries come from the saved app cache file when it's still up to date (which skips reading every
     /// `.desktop` file). Otherwise they're scanned for, and a new cache file is made for the next launch.
@@ -340,7 +340,7 @@ impl AppList {
         has_terminal: bool,
         icon_key: &str,
         bytes_per_icon: usize,
-    ) -> (Self, Vec<Option<String>>, Option<IconSlots>) {
+    ) -> (Self, StringColumn, Option<IconSlots>) {
         // Note: The key includes when each directory was last changed, and it's made *before* scanning. If something
         // changes during the scan, the saved file then looks out of date, so the next launch scans again
         let app_dirs = application_dirs();
@@ -380,15 +380,16 @@ impl AppList {
     }
 
     /// Splits the parsed apps into the parallel columns, keeping their order.
-    /// The returned icon names follow that same order.
+    /// The returned icon names follow that same order (empty for an app without an icon).
     /// Panics if there are more than `MAX_APPS` apps (indices are stored as `u16`).
-    fn from_parsed(parsed: Vec<ParsedEntry>) -> (Self, Vec<Option<String>>) {
+    fn from_parsed(parsed: Vec<ParsedEntry>) -> (Self, StringColumn) {
         let num_apps = parsed.len();
         assert!(num_apps <= MAX_APPS, "too many apps: {num_apps} (max {MAX_APPS})");
 
         // Total text size of each column, so each one is allocated exactly once
         let (mut display_bytes, mut name_bytes, mut generic_bytes) = (0, 0, 0);
         let (mut id_bytes, mut exec_bytes, mut comment_bytes) = (0, 0, 0);
+        let mut icon_bytes = 0;
         for p in &parsed {
             display_bytes += p.entry.display_name.len();
             name_bytes += p.entry.name_lower.len();
@@ -396,6 +397,7 @@ impl AppList {
             id_bytes += p.details.id.len();
             exec_bytes += p.details.exec.len();
             comment_bytes += p.details.comment.len();
+            icon_bytes += p.icon_name.as_deref().map_or(0, str::len);
         }
 
         let mut display_names = StringColumn::with_capacity(num_apps, display_bytes);
@@ -405,7 +407,7 @@ impl AppList {
         let mut ids = StringColumn::with_capacity(num_apps, id_bytes);
         let mut execs = StringColumn::with_capacity(num_apps, exec_bytes);
         let mut comments = StringColumn::with_capacity(num_apps, comment_bytes);
-        let mut icon_names = Vec::with_capacity(num_apps);
+        let mut icon_names = StringColumn::with_capacity(num_apps, icon_bytes);
         for p in parsed {
             display_names.push(&p.entry.display_name);
             names_lower.push(&p.entry.name_lower);
@@ -414,7 +416,8 @@ impl AppList {
             ids.push(&p.details.id);
             execs.push(&p.details.exec);
             comments.push(&p.details.comment);
-            icon_names.push(p.icon_name);
+            // Note: A missing icon is stored as empty text (the parser never keeps an empty `Icon=` value)
+            icon_names.push(p.icon_name.as_deref().unwrap_or(""));
         }
         let mut list = Self {
             display_names,
@@ -582,8 +585,9 @@ mod tests {
             app_with_icon("B", None),
             app_with_icon("C", Some("a")),
         ]);
-        assert_eq!(names, [Some("a".to_string()), None, Some("a".to_string())]);
-        assert_eq!(list.display_names.get_len(), names.len());
+        let names_vec: Vec<&str> = (0..names.get_len()).map(|i| names.get(i)).collect();
+        assert_eq!(names_vec, ["a", "", "a"]);
+        assert_eq!(list.display_names.get_len(), names.get_len());
     }
 
     const TERMINAL_APP: &str = "[Desktop Entry]\nType=Application\nName=Htop\nExec=htop -d 5\nTerminal=true\n";
