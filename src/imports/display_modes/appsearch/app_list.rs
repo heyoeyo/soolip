@@ -295,6 +295,9 @@ fn load_from_app_directories(has_terminal: bool, app_dirs: &[PathBuf]) -> Vec<Pa
     apps
 }
 
+/// The most apps a list can hold, since `AppList` stores app indices as `u16`
+const MAX_APPS: usize = u16::MAX as usize;
+
 /// All installed apps plus the current view of them: which ones match the
 /// query and in what order. The per-app columns (`display_names` through `details`) are parallel
 /// (index `i` is the same app in all of them), and `order` only ever holds valid indices into them,
@@ -308,10 +311,10 @@ pub struct AppList {
     generics_lower: StringColumn,
     runtime_types: Vec<AppRuntimeType>,
     details: Vec<AppDetails>,
-    order: Vec<usize>,             // App indices matching the query, best match first
-    selection: ListSelection,      // Rows are positions in `order` (not app indices)
-    tier_scratch: [Vec<usize>; 4], // Reused by `order_by_query`: matches grouped by how well they match
-    query_lower_scratch: String,   // Reused by `order_by_query`: lowercase copy of the query
+    order: Vec<u16>,             // App indices matching the query, best match first
+    selection: ListSelection,    // Rows are positions in `order` (not app indices)
+    tier_scratch: [Vec<u16>; 4], // Reused by `order_by_query`: matches grouped by how well they match
+    query_lower_scratch: String, // Reused by `order_by_query`: lowercase copy of the query
 }
 
 impl AppList {
@@ -370,8 +373,10 @@ impl AppList {
 
     /// Splits the parsed apps into the parallel columns, keeping their order.
     /// The returned icon names follow that same order.
+    /// Panics if there are more than `MAX_APPS` apps (indices are stored as `u16`).
     fn from_parsed(parsed: Vec<ParsedEntry>) -> (Self, Vec<Option<String>>) {
         let num_apps = parsed.len();
+        assert!(num_apps <= MAX_APPS, "too many apps: {num_apps} (max {MAX_APPS})");
         let mut display_names = StringColumn::with_capacity(num_apps);
         let mut names_lower = StringColumn::with_capacity(num_apps);
         let mut generics_lower = StringColumn::with_capacity(num_apps);
@@ -379,9 +384,9 @@ impl AppList {
         let mut details = Vec::with_capacity(num_apps);
         let mut icon_names = Vec::with_capacity(num_apps);
         for p in parsed {
-            display_names.push(p.entry.display_name);
-            names_lower.push(p.entry.name_lower);
-            generics_lower.push(p.entry.generic_name_lower);
+            display_names.push(&p.entry.display_name);
+            names_lower.push(&p.entry.name_lower);
+            generics_lower.push(&p.entry.generic_name_lower);
             runtime_types.push(p.entry.runtime_type);
             details.push(p.details);
             icon_names.push(p.icon_name);
@@ -431,7 +436,8 @@ impl AppList {
 
         // Empty query: everything matches, in the apps' own order
         if query.is_empty() {
-            self.order.extend(0..self.names_lower.get_len());
+            // Note: the count is at most MAX_APPS (checked in `from_parsed`), so this always fits
+            self.order.extend(0..self.names_lower.get_len() as u16);
             return;
         }
 
@@ -455,7 +461,7 @@ impl AppList {
             } else {
                 continue;
             };
-            self.tier_scratch[tier].push(i);
+            self.tier_scratch[tier].push(i as u16);
         }
 
         // Best group first
@@ -476,7 +482,10 @@ impl AppList {
     /// nothing matches the query. The index identifies the app in other per-app data, like icons.
     pub fn get_selection(&self) -> Option<(usize, AppRow<'_>, &AppDetails)> {
         let row_idx = self.selection.get_selected()?;
-        self.order.get(row_idx).map(|&i| (i, self.get_row(i), &self.details[i]))
+        self.order.get(row_idx).map(|&i| {
+            let app_idx = i as usize;
+            (app_idx, self.get_row(app_idx), &self.details[app_idx])
+        })
     }
 
     /// A copy of the current selection & scroll state
@@ -508,7 +517,10 @@ impl AppList {
             .enumerate()
             .skip(self.selection.get_scroll())
             .take(visible_rows)
-            .map(|(row, &i)| (i, self.get_row(i), self.selection.is_selected(row)))
+            .map(|(row, &i)| {
+                let app_idx = i as usize;
+                (app_idx, self.get_row(app_idx), self.selection.is_selected(row))
+            })
     }
 }
 
