@@ -1,3 +1,4 @@
+pub mod app_data_columns;
 pub mod app_list;
 mod launch;
 
@@ -33,7 +34,7 @@ fn draw_app_row(
     // Draw app icon on far left
     let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
     renderer.display_buffer.draw_icon(
-        icons.get_pixels(app_index, &mut renderer.icon_loader),
+        icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader),
         sconf::ICON_SIZE,
         (entry_draw_rect.x, icon_y_cen),
     );
@@ -72,15 +73,16 @@ pub struct AppSearchMode {
 
 impl AppSearchMode {
     pub fn new(renderer: &mut Renderer) -> Self {
-        let (apps_list, icon_names, icon_slots) = AppList::read_system_entries(
+        let (apps_list, icon_slots) = AppList::read_system_entries(
             appconf::TERMINAL_EXEC.is_some(),
             &build_icon_key(sconf::ICON_SIZE),
             IconAtlas::get_bytes_per_icon(sconf::ICON_SIZE),
         );
 
+        let icons = IconAtlas::new(sconf::ICON_SIZE, apps_list.get_num_apps(), icon_slots);
         Self {
             apps_list,
-            icons: IconAtlas::new(sconf::ICON_SIZE, icon_names, icon_slots),
+            icons,
             content_region: renderer.layout.get_content_regions(0),
         }
     }
@@ -106,11 +108,11 @@ impl AppSearchMode {
 
     /// Prints (and shows a notification of) where the selected app's desktop file is
     pub fn debug_desktop_entry(&self, icon_loader: &mut IconLoader) {
-        if let Some((app_index, app, details)) = self.apps_list.get_selection() {
+        if let Some((_, app, details)) = self.apps_list.get_selection() {
             println!();
             println!("--- {} ---", app.display_name);
             let desktop_path = print_desktop_entry_info(details.id);
-            self.icons.print_info(app_index, icon_loader);
+            self.icons.print_info(app.icon_name, icon_loader);
             let path_text =
                 desktop_path.map_or_else(|| "desktop file not found".to_string(), |p| p.display().to_string());
             show_notification(app.display_name, &path_text, 15000);
