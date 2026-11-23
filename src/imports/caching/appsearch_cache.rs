@@ -32,10 +32,10 @@ use imports::config::appsearch as appconf;
 use imports::display_modes::appsearch::app_list::{AppDetails, AppEntry, AppRuntimeType, ParsedEntry};
 
 const MAGIC: [u8; 5] = *b"LOIP\n";
-const FORMAT_VERSION: u32 = 2; // Increase whenever the layout of the file changes
+const FORMAT_VERSION: u32 = 3; // Increase whenever the layout of the file changes
 const PARSER_VERSION: u32 = 1; // Increase whenever `parse_desktop_entry` changes what it produces from a file
 const HEADER_LEN: usize = MAGIC.len() + 5 * size_of::<u32>();
-const MIN_ENTRY_LEN: usize = 7 * 4 + 2;
+const MIN_ENTRY_LEN: usize = 7 * 4 + 1; // Seven strings (each at least a 4 byte length) and the runtime type byte
 const STATE_NOT_LOADED: u8 = 0;
 const STATE_LOADED: u8 = 1;
 const STATE_MISSING: u8 = 2;
@@ -329,14 +329,9 @@ fn read_entry(reader: &mut ByteReader<'_>) -> Option<ParsedEntry> {
     let exec = reader.read_str()?.to_string();
     let comment = reader.read_opt_str()?.map(str::to_string);
     let icon_name = reader.read_opt_str()?.map(str::to_string);
-    let needs_terminal = match reader.read_u8()? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
     Some(ParsedEntry {
         entry: AppEntry { name, name_lower, generic_name_lower, runtime_type },
-        details: AppDetails { id, exec, needs_terminal, comment },
+        details: AppDetails { id, exec, comment },
         icon_name,
     })
 }
@@ -350,7 +345,6 @@ fn write_entry(out_bytes: &mut Vec<u8>, parsed: &ParsedEntry) {
     write_str(out_bytes, &parsed.details.exec);
     write_opt_str(out_bytes, parsed.details.comment.as_deref());
     write_opt_str(out_bytes, parsed.icon_name.as_deref());
-    out_bytes.push(parsed.details.needs_terminal as u8);
 }
 
 #[cfg(test)]
@@ -385,7 +379,6 @@ mod tests {
             details: AppDetails {
                 id: format!("org.example.{name}"),
                 exec: format!("{name} --flag"),
-                needs_terminal: is_full,
                 comment: is_full.then(|| "Does a thing, with ünicode".to_string()),
             },
             icon_name: is_full.then(|| format!("{name}-icon")),

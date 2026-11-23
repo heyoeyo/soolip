@@ -86,9 +86,9 @@ fn systemd_prefix(app: &AppDetails) -> Vec<String> {
 /// Starts `app` detached from the launcher and returns without waiting for it.
 /// `Ok` only means the process was spawned; if the app itself fails later, we
 /// won't see it. (Spawning is where a missing `systemd-run`/binary shows up.)
-pub fn launch(app: &AppDetails) -> io::Result<()> {
+pub fn launch(app: &AppDetails, needs_terminal: bool) -> io::Result<()> {
     let mut argv = systemd_prefix(app);
-    if app.needs_terminal {
+    if needs_terminal {
         // Note: terminal apps are only loaded when a terminal is configured, so this is normally `Some`
         let terminal_exec = conf::appsearch::TERMINAL_EXEC
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no terminal command configured"))?;

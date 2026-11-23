@@ -2,7 +2,7 @@ pub mod app_list;
 mod launch;
 
 use crate::imports;
-use app_list::{AppEntry, AppList, print_desktop_entry_info};
+use app_list::{AppEntry, AppList, AppRuntimeType, print_desktop_entry_info};
 use imports::caching::appsearch_cache;
 use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
@@ -149,7 +149,7 @@ impl Mode for AppSearchMode {
         let Some((_, app, details)) = self.apps_list.get_selection() else {
             return EnterAction::Stay;
         };
-        match launch(details) {
+        match launch(details, app.runtime_type == AppRuntimeType::Terminal) {
             Ok(()) => EnterAction::Exit,
             // Stay open so a broken entry doesn't make the launcher vanish silently.
             Err(err) => {

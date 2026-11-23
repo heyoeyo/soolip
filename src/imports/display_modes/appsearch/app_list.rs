@@ -62,7 +62,6 @@ pub struct AppEntry {
 pub struct AppDetails {
     pub id: String,
     pub exec: String,            // Execution command (as written in the desktop file, minus field codes)
-    pub needs_terminal: bool,    // Whether launching should wrap `exec` in the terminal command
     pub comment: Option<String>, // One-line description
 }
 
@@ -207,7 +206,7 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
         generic_name_lower: generic_name_lower,
         runtime_type,
     };
-    let app_details = AppDetails { id: id.to_string(), exec, needs_terminal, comment };
+    let app_details = AppDetails { id: id.to_string(), exec, comment };
     Some(ParsedEntry { entry: app_data, details: app_details, icon_name: icon_str })
 }
 
@@ -460,7 +459,7 @@ impl AppList {
 #[cfg(test)]
 mod tests {
 
-    use super::{AppList, ParsedEntry, parse_desktop_entry};
+    use super::{AppList, AppRuntimeType, ParsedEntry, parse_desktop_entry};
 
     fn app_with_icon(name: &str, icon: Option<&str>) -> ParsedEntry {
         let icon_line = icon.map(|i| format!("Icon={i}\n")).unwrap_or_default();
@@ -485,7 +484,7 @@ mod tests {
     fn terminal_apps_are_flagged_and_get_lower_label() {
         let app = parse_desktop_entry("htop", TERMINAL_APP, true).unwrap();
         assert_eq!(app.details.exec, "htop -d 5");
-        assert!(app.details.needs_terminal);
+        assert_eq!(app.entry.runtime_type, AppRuntimeType::Terminal);
         assert_eq!(app.entry.name, "Htop");
         assert_eq!(app.entry.name_lower, "htop terminal");
     }
@@ -500,7 +499,7 @@ mod tests {
         let contents = "[Desktop Entry]\nType=Application\nTerminal=true\nName=Htop\nExec=htop\n";
         let app = parse_desktop_entry("htop", contents, true).unwrap();
         assert_eq!(app.details.exec, "htop");
-        assert!(app.details.needs_terminal);
+        assert_eq!(app.entry.runtime_type, AppRuntimeType::Terminal);
     }
 
     #[test]
@@ -509,7 +508,7 @@ mod tests {
         for has_terminal in [true, false] {
             let app = parse_desktop_entry("firefox", contents, has_terminal).unwrap();
             assert_eq!(app.details.exec, "firefox");
-            assert!(!app.details.needs_terminal);
+            assert_eq!(app.entry.runtime_type, AppRuntimeType::Normal);
             assert_eq!(app.entry.name, "Firefox");
         }
     }
