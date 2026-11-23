@@ -335,28 +335,28 @@ impl AppList {
         let opened_cache = cache_path
             .as_deref()
             .and_then(|path| appsearch_cache::open_app_cache(path, &cache_key, bytes_per_icon));
-        let (parsed_entries, icon_slots) = match opened_cache {
+        let (columns, icon_slots) = match opened_cache {
             Some(opened) => {
                 if conf::debug::PRINT_LOAD_TIMES {
                     println!(
                         "Loaded {} app entries from cache in {} us",
-                        opened.entries.len(),
+                        opened.columns.get_len(),
                         timer.elapsed().as_micros()
                     );
                 }
-                (opened.entries, Some(opened.icon_slots))
+                (opened.columns, Some(opened.icon_slots))
             }
             None => {
-                let entries = load_from_app_directories(has_terminal, &app_dirs);
+                let columns = AppDataColumns::from_parsed(load_from_app_directories(has_terminal, &app_dirs));
                 let icon_slots = cache_path.as_deref().and_then(|path| {
-                    appsearch_cache::create_app_cache(path, &cache_key, bytes_per_icon, &entries)
+                    appsearch_cache::create_app_cache(path, &cache_key, bytes_per_icon, &columns)
                         .map_err(|err| eprintln!("Failed to save the app cache: {err}"))
                         .ok()
                 });
-                (entries, icon_slots)
+                (columns, icon_slots)
             }
         };
-        (Self::new(AppDataColumns::from_parsed(parsed_entries)), icon_slots)
+        (Self::new(columns), icon_slots)
     }
 
     /// Makes a list showing all of `data`, in its own order

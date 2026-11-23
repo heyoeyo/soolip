@@ -10,12 +10,16 @@
 //!
 //! Layout (all numbers little-endian, see `binary_io` for the string encoding):
 //! - Header (`HEADER_LEN` bytes): magic, format version (u32), bytes per icon (u32), entry count (u32), key length
-//!   (u32), app section length (u32)
+//!   (u32), app section length (u32), then the text length in bytes (u32) of each string column
 //! - Key: the text described above
 //! - Slot states: one byte per entry (`STATE_NOT_LOADED`, `STATE_LOADED` or `STATE_MISSING`)
-//! - Apps: the entries in list order. Each is: name, lowercase name and lowercase generic name (strings), the runtime
-//!   type (one byte), then id, exec and comment (strings, the comment empty if there is none) and icon name (optional)
+//! - Apps: the app data as columns (see `AppDataColumns`). First each string column in turn: its offsets (entry count +
+//!   1 u32s, starting at 0) then its text. After those, one byte per entry for the runtime type. A missing comment or
+//!   icon name is an empty string
 //! - Pixels: `bytes per icon` for each entry, in entry order (the pixels of slots that aren't loaded are zeros)
+//!
+//! The columns are stored the way they are in memory, so loading them is a few bulk copies (plus checking them)
+//! instead of making a string for every field of every app.
 
 use std::fs::{self, File};
 use std::io;
@@ -25,17 +29,16 @@ use std::path::{Path, PathBuf};
 use memmap2::Mmap;
 
 use crate::imports;
-use imports::caching::binary_io::{
-    ByteReader, get_cache_file_path, remove_file_if_exists, write_opt_str, write_str, write_u32,
-};
+use imports::caching::binary_io::{ByteReader, get_cache_file_path, remove_file_if_exists, write_u32};
 use imports::config::appsearch as appconf;
-use imports::display_modes::appsearch::app_list::{AppDetails, AppEntry, AppRuntimeType, ParsedEntry};
+use imports::display_modes::appsearch::app_data_columns::{AppDataColumns, NUM_STRING_COLUMNS};
+use imports::display_modes::appsearch::app_list::AppRuntimeType;
+use imports::string_column::StringColumn;
 
 const MAGIC: [u8; 5] = *b"LOIP\n";
-const FORMAT_VERSION: u32 = 4; // Increase whenever the layout of the file changes
+const FORMAT_VERSION: u32 = 5; // Increase whenever the layout of the file changes
 const PARSER_VERSION: u32 = 2; // Increase whenever `parse_desktop_entry` changes what it produces from a file
-const HEADER_LEN: usize = MAGIC.len() + 5 * size_of::<u32>();
-const MIN_ENTRY_LEN: usize = 7 * 4 + 1; // Seven strings (each at least a 4 byte length) and the runtime type byte
+const HEADER_LEN: usize = MAGIC.len() + (5 + NUM_STRING_COLUMNS) * size_of::<u32>();
 const STATE_NOT_LOADED: u8 = 0;
 const STATE_LOADED: u8 = 1;
 const STATE_MISSING: u8 = 2;
@@ -177,8 +180,8 @@ impl IconSlots {
 
 /// What a usable cache file gives back
 pub struct OpenedAppCache {
-    pub entries: Vec<ParsedEntry>, // In list order
-    pub icon_slots: IconSlots,     // Slot `i` is for `entries[i]`
+    pub columns: AppDataColumns, // In list order
+    pub icon_slots: IconSlots,   // Slot `i` is for app `i` of `columns`
 }
 
 /// Reads the app cache at `file_path`. Returns None if it can't be read or isn't usable (see `parse_file_bytes`)
@@ -186,22 +189,22 @@ pub fn open_app_cache(file_path: &Path, key_str: &str, bytes_per_icon: usize) ->
     let file = File::options().read(true).write(true).open(file_path).ok()?;
     let file_bytes = map_file(&file).ok()?;
 
-    let (entries, layout) = parse_file_bytes(&file_bytes, key_str, bytes_per_icon)?;
+    let (columns, layout) = parse_file_bytes(&file_bytes, key_str, bytes_per_icon)?;
     let icon_slots = IconSlots::new(file_bytes, file, bytes_per_icon, layout);
-    Some(OpenedAppCache { entries, icon_slots })
+    Some(OpenedAppCache { columns, icon_slots })
 }
 
-/// Writes a new app cache file at `file_path` holding `entries`, with every icon slot not loaded yet, and returns
+/// Writes a new app cache file at `file_path` holding `columns`, with every icon slot not loaded yet, and returns
 /// its slots (ready for `save_slot`). The new file replaces any old one in one step, so a reader never sees half a
 /// file.
 pub fn create_app_cache(
     file_path: &Path,
     key_str: &str,
     bytes_per_icon: usize,
-    entries: &[ParsedEntry],
+    columns: &AppDataColumns,
 ) -> io::Result<IconSlots> {
-    let (head_bytes, layout) = build_head_bytes(key_str, bytes_per_icon, entries);
-    let total_len = layout.pixel_byte_offset + entries.len() * bytes_per_icon;
+    let (head_bytes, layout) = build_head_bytes(key_str, bytes_per_icon, columns);
+    let total_len = layout.pixel_byte_offset + columns.get_len() * bytes_per_icon;
     if let Some(dir_path) = file_path.parent() {
         fs::create_dir_all(dir_path)?;
     }
@@ -251,31 +254,49 @@ impl SlotLayout {
 }
 
 /// Builds everything in a new file except the pixels: the header, key, slot states (all not loaded) and apps
-fn build_head_bytes(key_str: &str, bytes_per_icon: usize, entries: &[ParsedEntry]) -> (Vec<u8>, SlotLayout) {
-    let mut apps_bytes = Vec::with_capacity(entries.len() * 256);
-    for parsed in entries {
-        write_entry(&mut apps_bytes, parsed);
-    }
+fn build_head_bytes(key_str: &str, bytes_per_icon: usize, columns: &AppDataColumns) -> (Vec<u8>, SlotLayout) {
+    let num_apps = columns.get_len();
+    let string_columns = columns.get_string_columns();
 
-    let mut head_bytes = Vec::with_capacity(HEADER_LEN + key_str.len() + entries.len() + apps_bytes.len());
+    // Apps: each string column, then the runtime types
+    let apps_len: usize = string_columns
+        .iter()
+        .map(|column| (column.get_len() + 1) * size_of::<u32>() + column.get_text().len())
+        .sum::<usize>()
+        + num_apps;
+    let mut apps_bytes = Vec::with_capacity(apps_len);
+    for column in string_columns {
+        write_column(&mut apps_bytes, column);
+    }
+    apps_bytes.extend(
+        columns
+            .get_runtime_types()
+            .iter()
+            .map(|runtime_type| runtime_type.to_u8()),
+    );
+
+    let mut head_bytes = Vec::with_capacity(HEADER_LEN + key_str.len() + num_apps + apps_bytes.len());
     head_bytes.extend_from_slice(&MAGIC);
     write_u32(&mut head_bytes, FORMAT_VERSION);
     write_u32(&mut head_bytes, bytes_per_icon as u32);
-    write_u32(&mut head_bytes, entries.len() as u32);
+    write_u32(&mut head_bytes, num_apps as u32);
     write_u32(&mut head_bytes, key_str.len() as u32);
     write_u32(&mut head_bytes, apps_bytes.len() as u32);
+    for column in string_columns {
+        write_u32(&mut head_bytes, column.get_text().len() as u32);
+    }
     head_bytes.extend_from_slice(key_str.as_bytes());
-    head_bytes.resize(head_bytes.len() + entries.len(), STATE_NOT_LOADED);
+    head_bytes.resize(head_bytes.len() + num_apps, STATE_NOT_LOADED);
     head_bytes.extend_from_slice(&apps_bytes);
 
-    let layout = SlotLayout::new(key_str.len(), entries.len(), apps_bytes.len())
+    let layout = SlotLayout::new(key_str.len(), num_apps, apps_bytes.len())
         .expect("a file that's held in memory can't have sections too big for usize");
     (head_bytes, layout)
 }
 
-/// Gets the entries and slot layout from a file's contents. Returns None if the file isn't usable: it was saved with
+/// Gets the app data and slot layout from a file's contents. Returns None if the file isn't usable: it was saved with
 /// a different key, format version or icon size, or anything in it is damaged or cut off
-fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> Option<(Vec<ParsedEntry>, SlotLayout)> {
+fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> Option<(AppDataColumns, SlotLayout)> {
     let mut reader = ByteReader::new(file_bytes);
     if reader.read_bytes(MAGIC.len())? != MAGIC
         || reader.read_u32()? != FORMAT_VERSION
@@ -287,6 +308,10 @@ fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> 
     let entry_count = reader.read_u32()? as usize;
     let key_len = reader.read_u32()? as usize;
     let apps_len = reader.read_u32()? as usize;
+    let mut text_lens = [0usize; NUM_STRING_COLUMNS];
+    for text_len in &mut text_lens {
+        *text_len = reader.read_u32()? as usize;
+    }
     if reader.read_bytes(key_len)? != key_str.as_bytes() {
         return None;
     }
@@ -302,13 +327,18 @@ fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> 
     }
 
     // Apps: they have to use up the app section exactly
-    // Note: The capacity is limited by what the section could actually hold, so a damaged count can't cause a huge
-    // allocation. Entries that really are missing will make the loop fail
+    // Note: Every read is checked against the bytes that are really in the section *before* anything is allocated,
+    // so a damaged count or length can't cause a huge allocation
     let mut apps_reader = ByteReader::new(reader.read_bytes(apps_len)?);
-    let mut entries = Vec::with_capacity(entry_count.min(apps_len / MIN_ENTRY_LEN));
-    for _ in 0..entry_count {
-        entries.push(read_entry(&mut apps_reader)?);
-    }
+    let string_columns: Vec<StringColumn> = text_lens
+        .iter()
+        .map(|&text_len| read_column(&mut apps_reader, entry_count, text_len))
+        .collect::<Option<_>>()?;
+    let runtime_types: Vec<AppRuntimeType> = apps_reader
+        .read_bytes(entry_count)?
+        .iter()
+        .map(|&type_byte| AppRuntimeType::from_u8(type_byte))
+        .collect::<Option<_>>()?;
     if apps_reader.get_remaining_len() != 0 {
         return None;
     }
@@ -317,34 +347,28 @@ fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> 
     if reader.get_remaining_len() != entry_count.checked_mul(bytes_per_icon)? {
         return None;
     }
-    Some((entries, layout))
+    let columns = AppDataColumns::from_columns(string_columns.try_into().ok()?, runtime_types)?;
+    Some((columns, layout))
 }
 
-fn read_entry(reader: &mut ByteReader<'_>) -> Option<ParsedEntry> {
-    let display_name = reader.read_str()?.to_string();
-    let name_lower = reader.read_str()?.to_string();
-    let generic_name_lower = reader.read_str()?.to_string();
-    let runtime_type = AppRuntimeType::from_u8(reader.read_u8()?)?;
-    let id = reader.read_str()?.to_string();
-    let exec = reader.read_str()?.to_string();
-    let comment = reader.read_str()?.to_string();
-    let icon_name = reader.read_opt_str()?.map(str::to_string);
-    Some(ParsedEntry {
-        entry: AppEntry { display_name, name_lower, generic_name_lower, runtime_type },
-        details: AppDetails { id, exec, comment },
-        icon_name,
-    })
+/// Writes a string column as it is in memory: its offsets (u32s), then its text
+fn write_column(out_bytes: &mut Vec<u8>, column: &StringColumn) {
+    for &offset in column.get_offsets() {
+        write_u32(out_bytes, offset);
+    }
+    out_bytes.extend_from_slice(column.get_text().as_bytes());
 }
 
-fn write_entry(out_bytes: &mut Vec<u8>, parsed: &ParsedEntry) {
-    write_str(out_bytes, &parsed.entry.display_name);
-    write_str(out_bytes, &parsed.entry.name_lower);
-    write_str(out_bytes, &parsed.entry.generic_name_lower);
-    out_bytes.push(parsed.entry.runtime_type.to_u8());
-    write_str(out_bytes, &parsed.details.id);
-    write_str(out_bytes, &parsed.details.exec);
-    write_str(out_bytes, &parsed.details.comment);
-    write_opt_str(out_bytes, parsed.icon_name.as_deref());
+/// Reads a column written by `write_column`, holding `num_items` strings and `text_len` bytes of text.
+/// Returns None if the bytes run out or don't make a valid column
+fn read_column(reader: &mut ByteReader<'_>, num_items: usize, text_len: usize) -> Option<StringColumn> {
+    let offset_bytes = reader.read_bytes(num_items.checked_add(1)?.checked_mul(size_of::<u32>())?)?;
+    let offsets: Vec<u32> = offset_bytes
+        .chunks_exact(size_of::<u32>())
+        .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect();
+    let text = std::str::from_utf8(reader.read_bytes(text_len)?).ok()?.to_string();
+    StringColumn::from_parts(offsets, text)
 }
 
 #[cfg(test)]
@@ -355,6 +379,7 @@ mod tests {
         FORMAT_VERSION, HEADER_LEN, MAGIC, SlotState, build_app_key, build_head_bytes, create_app_cache,
         open_app_cache, parse_file_bytes,
     };
+    use crate::imports::display_modes::appsearch::app_data_columns::AppDataColumns;
     use crate::imports::display_modes::appsearch::app_list::{AppDetails, AppEntry, AppRuntimeType, ParsedEntry};
 
     const KEY_STR: &str = "parser=1;terminal=true;dirs=/a@1.0";
@@ -389,27 +414,44 @@ mod tests {
         }
     }
 
-    fn make_test_entries() -> Vec<ParsedEntry> {
-        vec![
+    fn make_test_columns() -> AppDataColumns {
+        AppDataColumns::from_parsed(vec![
             make_entry("Alpha", true),
             make_entry("Beta", false),
             make_entry("Gamma", true),
-        ]
+        ])
+    }
+
+    /// Everything the columns hold for each app, as text (so two sets of columns can be compared)
+    fn summarize(columns: &AppDataColumns) -> Vec<String> {
+        (0..columns.get_len())
+            .map(|i| {
+                format!(
+                    "{:?} {:?} {} {}",
+                    columns.get_row(i),
+                    columns.get_details(i),
+                    columns.get_name_lower(i),
+                    columns.get_generic_name_lower(i)
+                )
+            })
+            .collect()
     }
 
     /// What a freshly made file contains: the head, then a (zeroed) slot for every entry
-    fn make_test_file_bytes(entries: &[ParsedEntry]) -> Vec<u8> {
-        let (mut file_bytes, _) = build_head_bytes(KEY_STR, BYTES_PER_ICON, entries);
-        file_bytes.resize(file_bytes.len() + entries.len() * BYTES_PER_ICON, 0);
+    fn make_test_file_bytes(columns: &AppDataColumns) -> Vec<u8> {
+        let (mut file_bytes, _) = build_head_bytes(KEY_STR, BYTES_PER_ICON, columns);
+        file_bytes.resize(file_bytes.len() + columns.get_len() * BYTES_PER_ICON, 0);
         file_bytes
     }
 
     #[test]
     fn entries_round_trip_in_order() {
-        let entries = make_test_entries();
-        let file_bytes = make_test_file_bytes(&entries);
+        let columns = make_test_columns();
+        let file_bytes = make_test_file_bytes(&columns);
         let (parsed, layout) = parse_file_bytes(&file_bytes, KEY_STR, BYTES_PER_ICON).unwrap();
-        assert_eq!(parsed, entries);
+        assert_eq!(summarize(&parsed), summarize(&columns));
+        assert_eq!(parsed.get_icon_name(0), Some("Alpha-icon"));
+        assert_eq!(parsed.get_icon_name(1), None);
         assert_eq!(layout.num_icons, 3);
         assert_eq!(layout.state_byte_offset, HEADER_LEN + KEY_STR.len());
         assert_eq!(file_bytes.len() - layout.pixel_byte_offset, 3 * BYTES_PER_ICON);
@@ -417,25 +459,27 @@ mod tests {
 
     #[test]
     fn empty_lists_and_empty_strings_round_trip() {
-        let file_bytes = make_test_file_bytes(&[]);
-        assert_eq!(parse_file_bytes(&file_bytes, KEY_STR, BYTES_PER_ICON).unwrap().0, []);
+        let file_bytes = make_test_file_bytes(&AppDataColumns::from_parsed(vec![]));
+        assert_eq!(
+            parse_file_bytes(&file_bytes, KEY_STR, BYTES_PER_ICON)
+                .unwrap()
+                .0
+                .get_len(),
+            0
+        );
 
-        // An empty icon name and a missing one are different things, and have to stay that way
-        let mut empty_icon = make_entry("Delta", false);
-        empty_icon.icon_name = Some(String::new());
-        let mut no_icon = make_entry("Epsilon", false);
-        no_icon.icon_name = None;
-        let entries = [empty_icon, no_icon];
-        let file_bytes = make_test_file_bytes(&entries);
+        // Apps without a comment or icon hold empty text
+        let columns = AppDataColumns::from_parsed(vec![make_entry("Delta", false), make_entry("Epsilon", false)]);
+        let file_bytes = make_test_file_bytes(&columns);
         let parsed = parse_file_bytes(&file_bytes, KEY_STR, BYTES_PER_ICON).unwrap().0;
-        assert_eq!(parsed[0].details.comment, "");
-        assert_eq!(parsed[0].icon_name, Some(String::new()));
-        assert_eq!(parsed[1].icon_name, None);
+        assert_eq!(parsed.get_details(0).comment, "");
+        assert_eq!(parsed.get_icon_name(1), None);
+        assert_eq!(summarize(&parsed), summarize(&columns));
     }
 
     #[test]
     fn a_file_for_different_settings_is_not_used() {
-        let file_bytes = make_test_file_bytes(&make_test_entries());
+        let file_bytes = make_test_file_bytes(&make_test_columns());
         assert!(parse_file_bytes(&file_bytes, "parser=1;terminal=false;dirs=/a@1.0", BYTES_PER_ICON).is_none());
         assert!(parse_file_bytes(&file_bytes, "parser=1;terminal=true;dirs=/a@1.1", BYTES_PER_ICON).is_none());
         assert!(parse_file_bytes(&file_bytes, "", BYTES_PER_ICON).is_none());
@@ -445,18 +489,18 @@ mod tests {
 
     #[test]
     fn wrong_magic_or_version_is_not_used() {
-        let mut bad_magic_bytes = make_test_file_bytes(&make_test_entries());
+        let mut bad_magic_bytes = make_test_file_bytes(&make_test_columns());
         bad_magic_bytes[0] = b'X';
         assert!(parse_file_bytes(&bad_magic_bytes, KEY_STR, BYTES_PER_ICON).is_none());
 
-        let mut bad_version_bytes = make_test_file_bytes(&make_test_entries());
+        let mut bad_version_bytes = make_test_file_bytes(&make_test_columns());
         bad_version_bytes[MAGIC.len()..MAGIC.len() + 4].copy_from_slice(&(FORMAT_VERSION + 1).to_le_bytes());
         assert!(parse_file_bytes(&bad_version_bytes, KEY_STR, BYTES_PER_ICON).is_none());
     }
 
     #[test]
     fn truncated_files_and_extra_bytes_are_not_used() {
-        let file_bytes = make_test_file_bytes(&make_test_entries());
+        let file_bytes = make_test_file_bytes(&make_test_columns());
         for len in 0..file_bytes.len() {
             assert!(
                 parse_file_bytes(&file_bytes[..len], KEY_STR, BYTES_PER_ICON).is_none(),
@@ -472,19 +516,51 @@ mod tests {
     #[test]
     fn damaged_counts_and_states_are_not_used() {
         // An entry count that's far too big for the file mustn't be trusted (or allocated for)
-        let mut huge_count_bytes = make_test_file_bytes(&make_test_entries());
-        huge_count_bytes[16..20].copy_from_slice(&(u32::MAX - 1).to_le_bytes());
+        // Note: The entry count is the 4th header number, right after the magic, version and bytes per icon
+        const COUNT_POS: usize = MAGIC.len() + 3 * 4;
+        let mut huge_count_bytes = make_test_file_bytes(&make_test_columns());
+        huge_count_bytes[COUNT_POS..COUNT_POS + 4].copy_from_slice(&(u32::MAX - 1).to_le_bytes());
         assert!(parse_file_bytes(&huge_count_bytes, KEY_STR, BYTES_PER_ICON).is_none());
 
         // A count that's too small leaves bytes over
-        let mut small_count_bytes = make_test_file_bytes(&make_test_entries());
-        small_count_bytes[16..20].copy_from_slice(&1u32.to_le_bytes());
+        let mut small_count_bytes = make_test_file_bytes(&make_test_columns());
+        small_count_bytes[COUNT_POS..COUNT_POS + 4].copy_from_slice(&1u32.to_le_bytes());
         assert!(parse_file_bytes(&small_count_bytes, KEY_STR, BYTES_PER_ICON).is_none());
 
         // A slot state has to be one of the known values
-        let mut bad_state_bytes = make_test_file_bytes(&make_test_entries());
+        let mut bad_state_bytes = make_test_file_bytes(&make_test_columns());
         bad_state_bytes[HEADER_LEN + KEY_STR.len()] = 3;
         assert!(parse_file_bytes(&bad_state_bytes, KEY_STR, BYTES_PER_ICON).is_none());
+    }
+
+    #[test]
+    fn damaged_columns_are_not_used() {
+        let file_bytes = make_test_file_bytes(&make_test_columns());
+        let (_, layout) = parse_file_bytes(&file_bytes, KEY_STR, BYTES_PER_ICON).unwrap();
+        let apps_start = layout.state_byte_offset + layout.num_icons;
+        let text_len_pos = MAGIC.len() + 5 * 4; // The first string column's text length, in the header
+
+        // A text length that doesn't match the column's offsets (or the rest of the section)
+        for new_len in [0u32, 1, 9999] {
+            let mut bad_len_bytes = file_bytes.clone();
+            bad_len_bytes[text_len_pos..text_len_pos + 4].copy_from_slice(&new_len.to_le_bytes());
+            assert!(parse_file_bytes(&bad_len_bytes, KEY_STR, BYTES_PER_ICON).is_none());
+        }
+
+        // Offsets have to start at 0
+        let mut bad_offset_bytes = file_bytes.clone();
+        bad_offset_bytes[apps_start] = 1;
+        assert!(parse_file_bytes(&bad_offset_bytes, KEY_STR, BYTES_PER_ICON).is_none());
+
+        // The runtime types (the last bytes of the apps section) have to be known values
+        let mut bad_type_bytes = file_bytes.clone();
+        bad_type_bytes[layout.pixel_byte_offset - 1] = 99;
+        assert!(parse_file_bytes(&bad_type_bytes, KEY_STR, BYTES_PER_ICON).is_none());
+
+        // Text that isn't valid utf8 (the first byte of the first column's text)
+        let mut bad_text_bytes = file_bytes.clone();
+        bad_text_bytes[apps_start + (layout.num_icons + 1) * 4] = 0xff;
+        assert!(parse_file_bytes(&bad_text_bytes, KEY_STR, BYTES_PER_ICON).is_none());
     }
 
     #[test]
@@ -504,10 +580,10 @@ mod tests {
     fn saved_icons_are_found_when_the_file_is_opened_again() {
         let dir_path = std::env::temp_dir().join(format!("loip_app_cache_test_{}", std::process::id()));
         let file_path = dir_path.join("nested").join("apps.bin");
-        let entries = make_test_entries();
+        let columns = make_test_columns();
 
         // A new file has every slot empty
-        let slots = create_app_cache(&file_path, KEY_STR, BYTES_PER_ICON, &entries).unwrap();
+        let slots = create_app_cache(&file_path, KEY_STR, BYTES_PER_ICON, &columns).unwrap();
         assert!(!file_path.with_extension("tmp").exists());
         assert_eq!(slots.get_num_icons(), 3);
         assert_eq!(slots.get_state(0), SlotState::NotLoaded);
@@ -520,7 +596,7 @@ mod tests {
         assert!(slots.save_slot(1, Some(&[1, 2])).is_err());
 
         let opened = open_app_cache(&file_path, KEY_STR, BYTES_PER_ICON).unwrap();
-        assert_eq!(opened.entries, entries);
+        assert_eq!(summarize(&opened.columns), summarize(&columns));
         let slots = opened.icon_slots;
         assert_eq!(slots.get_state(0), SlotState::Missing);
         assert_eq!(slots.get_state(1), SlotState::NotLoaded);
