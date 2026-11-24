@@ -153,7 +153,7 @@ impl LauncherState {
         // happens once after the match
         let mut query_changed = false;
         let mut needs_full_redraw = false;
-        let mut selection_redraw_flags = RedrawFlags::NONE;
+        let mut mode_redraw_flags = RedrawFlags::NONE;
         let mut is_caret_moved = false;
 
         let user_input = &mut self.user_input;
@@ -170,19 +170,19 @@ impl LauncherState {
             },
             KeyAction::AltEnter => needs_full_redraw = self.mode_data.get_mut().on_alt_enter(user_input.as_str()),
             KeyAction::ScrollRows(delta) => {
-                selection_redraw_flags = self
+                mode_redraw_flags = self
                     .mode_data
                     .get_mut()
                     .change_selection(SelectionChangeRequest::JumpRows(*delta));
             }
             KeyAction::ScrollToStart => {
-                selection_redraw_flags = self
+                mode_redraw_flags = self
                     .mode_data
                     .get_mut()
                     .change_selection(SelectionChangeRequest::ToStart)
             }
             KeyAction::ScrollToEnd => {
-                selection_redraw_flags = self.mode_data.get_mut().change_selection(SelectionChangeRequest::ToEnd)
+                mode_redraw_flags = self.mode_data.get_mut().change_selection(SelectionChangeRequest::ToEnd)
             }
             KeyAction::InsertText(text) => match self.mode_data.switch_mode_from_trigger(text) {
                 Some(is_mode_changed) => {
@@ -226,7 +226,7 @@ impl LauncherState {
                 // in which case we fall back to a special case of mode cycling on empty inputs,
                 // then finally just regular text input caret movement
                 match self.mode_data.get_mut().on_horizontal_arrow(delta, user_input.as_str()) {
-                    Some(is_handled_redraw) => needs_full_redraw = is_handled_redraw,
+                    Some(handled_redraw_flags) => mode_redraw_flags = handled_redraw_flags,
                     None if user_input.is_empty() => {
                         needs_full_redraw = self.mode_data.cycle_mode(delta, user_input.as_str())
                     }
@@ -239,7 +239,7 @@ impl LauncherState {
             KeyAction::MoveWordRight => is_caret_moved = user_input.move_word_right(),
             KeyAction::MoveToStart => is_caret_moved = user_input.home(),
             KeyAction::MoveToEnd => is_caret_moved = user_input.end(),
-            KeyAction::Tab => needs_full_redraw = self.mode_data.get_mut().on_tab(user_input.as_str()),
+            KeyAction::Tab => mode_redraw_flags = self.mode_data.get_mut().on_tab(user_input.as_str()),
             KeyAction::Save => needs_full_redraw = self.mode_data.get_mut().on_save(user_input.as_str()),
             KeyAction::Hide => needs_full_redraw = self.mode_data.get_mut().on_hide(user_input.as_str()),
             KeyAction::SwitchUi => self.request_ui_switch(),
@@ -258,7 +258,7 @@ impl LauncherState {
 
         // Note: The mode says which of its parts the new query changed. Anything that also switched mode is a full
         // redraw
-        let mut redraw_flags = selection_redraw_flags | RedrawFlags::QUERY.when(is_caret_moved);
+        let mut redraw_flags = mode_redraw_flags | RedrawFlags::QUERY.when(is_caret_moved);
         if query_changed {
             redraw_flags |= RedrawFlags::QUERY | self.update_query();
         }

@@ -533,20 +533,23 @@ impl Mode for ClipboardMode {
     }
 
     /// Tab toggles between the tabs and the query
-    fn on_tab(&mut self, _query_str: &str) -> bool {
+    fn on_tab(&mut self, _query_str: &str) -> RedrawFlags {
+        // Note: Only the tabs' look depends on focus (the list and query box are unchanged)
         self.is_query_focused = !self.is_query_focused;
-        true
+        RedrawFlags::HEADER
     }
 
     /// Left/right steps through the tabs while they have focus. On an empty query (where the caret has nowhere to go)
     /// it also takes focus for the tabs, and steps right away so the key press isn't wasted
-    fn on_horizontal_arrow(&mut self, delta: isize, query_str: &str) -> Option<bool> {
+    fn on_horizontal_arrow(&mut self, delta: isize, query_str: &str) -> Option<RedrawFlags> {
         if self.is_query_focused && !query_str.is_empty() {
             return None;
         }
         self.is_query_focused = false;
         self.move_tab(delta, query_str);
-        Some(true)
+
+        // Note: The new tab changes the list (and so the selected entry shown in the footer), but not the query box
+        Some(RedrawFlags::HEADER | RedrawFlags::LIST_AREA | RedrawFlags::FOOTER)
     }
 
     /// Saves the selected entry as the newest favorite (saving the favorites to file), then shows the Favorite tab
@@ -1115,9 +1118,11 @@ mod tests {
         assert_eq!(mode.order.len(), 4);
 
         // Left goes to the (empty) favorites tab, and another left wraps around to the last tab (Text)
-        assert_eq!(mode.on_horizontal_arrow(-1, ""), Some(true));
+        // Note: Changing tab redraws the header, list and footer, but never the query box
+        let tab_change_flags = Some(RedrawFlags::HEADER | RedrawFlags::LIST_AREA | RedrawFlags::FOOTER);
+        assert_eq!(mode.on_horizontal_arrow(-1, ""), tab_change_flags);
         assert!(mode.order.is_empty());
-        assert_eq!(mode.on_horizontal_arrow(-1, ""), Some(true));
+        assert_eq!(mode.on_horizontal_arrow(-1, ""), tab_change_flags);
         assert_eq!(mode.active_tab, super::ClipboardTab::Text);
         assert_eq!(mode.order, [2]);
 
@@ -1144,10 +1149,10 @@ mod tests {
         let mut mode = mode_with_entries(&["a", "b"]);
         assert!(!mode.is_query_focused);
 
-        // Tab toggles focus
-        assert!(mode.on_tab(""));
+        // Tab toggles focus (which only changes how the header looks)
+        assert_eq!(mode.on_tab(""), RedrawFlags::HEADER);
         assert!(mode.is_query_focused);
-        assert!(mode.on_tab(""));
+        assert_eq!(mode.on_tab(""), RedrawFlags::HEADER);
         assert!(!mode.is_query_focused);
 
         // Typing hands focus to the query
@@ -1183,12 +1188,12 @@ mod tests {
         assert_eq!(mode.active_tab, super::ClipboardTab::All);
 
         // With an empty query, an arrow takes focus for the tabs and steps right away
-        assert_eq!(mode.on_horizontal_arrow(1, ""), Some(true));
+        assert!(mode.on_horizontal_arrow(1, "").is_some());
         assert!(!mode.is_query_focused);
         assert_eq!(mode.active_tab, super::ClipboardTab::File);
 
         // Once the tabs have focus, arrows step even with text in the query
-        assert_eq!(mode.on_horizontal_arrow(1, "a"), Some(true));
+        assert!(mode.on_horizontal_arrow(1, "a").is_some());
         assert_eq!(mode.active_tab, super::ClipboardTab::Url);
     }
 

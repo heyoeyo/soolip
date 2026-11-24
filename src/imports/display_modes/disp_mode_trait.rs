@@ -53,15 +53,15 @@ pub trait Mode {
     }
 
     /// Tab was pressed. The query is passed along because this may change what the list shows.
-    /// Returns true if anything changed (so a redraw is needed). By default nothing happens
-    fn on_tab(&mut self, _query_str: &str) -> bool {
-        false
+    /// Returns which parts of the display changed (so need a redraw). By default nothing happens
+    fn on_tab(&mut self, _query_str: &str) -> RedrawFlags {
+        RedrawFlags::NONE
     }
 
     /// Left (delta is -1) or right (delta is 1) was pressed. Returns None if the mode isn't interested, so the input's
-    /// caret moves as normal, or Some(redraw_needed) if the mode handled it. The query is passed along because
+    /// caret moves as normal, or Some(parts_to_redraw) if the mode handled it. The query is passed along because
     /// handling this may change what the list shows. By default the key is left to the caret
-    fn on_horizontal_arrow(&mut self, _delta: isize, _query_str: &str) -> Option<bool> {
+    fn on_horizontal_arrow(&mut self, _delta: isize, _query_str: &str) -> Option<RedrawFlags> {
         None
     }
 
