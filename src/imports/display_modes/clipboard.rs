@@ -348,7 +348,7 @@ pub struct ClipboardMode {
     content_region: ContentRegions,
     history_list: EntryList,         // Shown under every tab except Favorite
     favorites_list: EntryList,       // Shown under the Favorite tab
-    order: Vec<usize>,               // Indices into the active list's entries matching tab and query, newest first
+    order: Vec<u32>,                 // Indices into the active list's entries matching tab and query, newest first
     active_tab: ClipboardTab,        // The category filter currently applied
     selection: ListSelection,        // Rows are positions in `order` (not indices into the entries)
     is_daemon_running: bool,         // Checked once at start-up, indicates if clipboard history is active
@@ -388,7 +388,7 @@ impl ClipboardMode {
             is_daemon_running: check_is_daemon_running(),
             active_tab: ClipboardTab::All,
             is_query_focused: false,
-            order: Vec::with_capacity(cbconf::MAX_ENTRIES + 1),
+            order: Vec::with_capacity(cbconf::MAX_ENTRIES.max(cbconf::MAX_FAVORITES) + 1),
             selection: ListSelection::new(),
             footer_buf: String::with_capacity(32),
             query_lower_buf: String::with_capacity(64),
@@ -452,7 +452,7 @@ impl ClipboardMode {
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| active_tab.matches_kind(entry.kind))
-                .map(|(entry_idx, _)| entry_idx);
+                .map(|(entry_idx, _)| entry_idx as u32);
             self.order.extend(matching_iter);
         } else {
             write_lowercase(&mut self.query_lower_buf, query_str);
@@ -463,7 +463,7 @@ impl ClipboardMode {
                 }
                 write_lowercase(&mut self.entry_lower_buf, preview_str);
                 if self.entry_lower_buf.contains(self.query_lower_buf.as_str()) {
-                    self.order.push(entry_idx);
+                    self.order.push(entry_idx as u32);
                 }
             }
         }
@@ -492,7 +492,7 @@ impl ClipboardMode {
     /// Index (into the active list's entries) of the selected entry, if there is one
     fn get_selected_entry_idx(&self) -> Option<usize> {
         let row_idx = self.selection.get_selected()?;
-        self.order.get(row_idx).copied()
+        self.order.get(row_idx).map(|&entry_idx| entry_idx as usize)
     }
 
     fn get_selected_entry(&self) -> Option<&ClipboardEntry> {
@@ -724,9 +724,10 @@ impl Mode for ClipboardMode {
     fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
         // Get the clipboard entry shown in this slot (based on tab and scrolling)
         let row_idx = self.selection.get_scroll() + slot;
-        let Some(&entry_idx) = self.order.get(row_idx) else {
+        let Some(&entry_idx_u32) = self.order.get(row_idx) else {
             return;
         };
+        let entry_idx = entry_idx_u32 as usize;
         let active_list = self.get_active_list();
         let row_rect = self.content_region.get_list_row_rect(slot);
         draw_clipboard_row(
@@ -1207,7 +1208,7 @@ mod tests {
         assert!(mode.order.len() < all_count);
         assert!(mode.order.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(mode.order.iter().all(|&entry_idx| {
-            let text_str = &mode.history_list.store.get_entries()[entry_idx].text_str;
+            let text_str = &mode.history_list.store.get_entries()[entry_idx as usize].text_str;
             text_str.to_lowercase().contains("https://")
         }));
 
