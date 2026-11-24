@@ -107,11 +107,11 @@ impl Mode for CalculatorMode {
 
     fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
         // Typing (or any other change to the query) hands selection back to the input row
-        self.history.reset_selection();
+        let was_selected = self.history.reset_selection();
         self.preview_state = CalcPreviewState::for_expression(query_str.trim());
 
-        // Note: The history list itself doesn't depend on the query, but its selection may have just been cleared
-        RedrawFlags::HEADER | RedrawFlags::SELECTION
+        // Note: The history list itself doesn't depend on the query, so it only needs a redraw if the selection moved
+        RedrawFlags::HEADER | RedrawFlags::SELECTION.when(was_selected)
     }
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags {
@@ -128,20 +128,20 @@ impl Mode for CalculatorMode {
     /// Either way the result replaces the input. Incomplete expressions do nothing.
     /// The result is copied to the clipboard, except when the live input was just a number (nothing was calculated)
     fn on_enter(&mut self, query_str: &str) -> EnterAction {
-        let (result_str, is_from_history) = match self.history.get_selected_result() {
-            Some(history_result_str) => (Some(history_result_str.to_string()), true),
-            None => (self.history.commit(query_str.trim()), false),
+        // First check if we're reading a history entry into the query. Otherwise, write the query into history
+        let (result_str, need_copy_to_clipboard) = match self.history.get_selected_result() {
+            Some(history_result_str) => (history_result_str.to_string(), true),
+            None => match self.history.commit(query_str.trim()) {
+                Some(outcome) => (outcome.result_str, !outcome.is_result_computed),
+                None => return EnterAction::Stay,
+            },
         };
-        match result_str {
-            Some(text_str) => {
-                let is_bare_number = !is_from_history && query_str.trim() == text_str;
-                if !is_bare_number {
-                    let _ = copy_to_clipboard(&text_str);
-                }
-                EnterAction::UpdateInput { text_str }
+        if need_copy_to_clipboard {
+            if let Err(err) = copy_to_clipboard(&result_str) {
+                eprintln!("Failed to copy calculator result: {err}");
             }
-            None => EnterAction::Stay,
         }
+        EnterAction::UpdateInput { text_str: result_str }
     }
 
     /// Removes the selected history entry (the change is saved on exit)
@@ -189,8 +189,7 @@ impl Mode for CalculatorMode {
 
     fn get_num_visible_rows(&self) -> usize {
         self.history
-            .get_visible_rows(self.layout.content_region.num_list_rows)
-            .count()
+            .get_num_visible_rows(self.layout.content_region.num_list_rows)
     }
 
     fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {

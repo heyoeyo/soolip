@@ -11,6 +11,12 @@ struct HistoryEntry {
     result_str: String,
 }
 
+/// What `CalcHistory::commit` produced from an expression
+pub struct CommitOutcome {
+    pub result_str: String,
+    pub is_result_computed: bool,
+}
+
 /// Past results plus the selection over them
 pub struct CalcHistory {
     entries: Vec<HistoryEntry>, // Newest first, at most `conf::calc::NUM_HISTORY`
@@ -59,28 +65,29 @@ impl CalcHistory {
     }
 
     /// Evaluates `expr_str` and saves it, unless its result matches the newest entry's.
-    /// Returns the formatted result (even when it wasn't saved), or `None` if the
+    /// Returns the outcome (even when nothing was saved), or `None` if the
     /// expression isn't complete/valid and so shouldn't change anything.
-    pub fn commit(&mut self, expr_str: &str) -> Option<String> {
+    pub fn commit(&mut self, expr_str: &str) -> Option<CommitOutcome> {
         let result_str = format_result(evaluate(expr_str).ok()?);
+        let expr_matches_result = expr_str == result_str;
+
         let is_new_result = self
             .entries
             .first()
             .is_none_or(|newest| newest.result_str != result_str);
         if is_new_result {
-            // If the expression and result match, only store the result (this avoids cases like: '5 = 5')
-            let saved_expr = if expr_str == result_str { "" } else { expr_str };
+            let saved_expr_str = if expr_matches_result { "" } else { expr_str };
             self.entries.insert(
                 0,
                 HistoryEntry {
-                    expr_str: saved_expr.to_string(),
+                    expr_str: saved_expr_str.to_string(),
                     result_str: result_str.clone(),
                 },
             );
             self.entries.truncate(conf::calculator::NUM_HISTORY);
             self.is_changed = true;
         }
-        Some(result_str)
+        Some(CommitOutcome { result_str, is_result_computed: expr_matches_result })
     }
 
     /// The result of the selected history row, or `None` if the live input row is selected.
@@ -106,9 +113,11 @@ impl CalcHistory {
         true
     }
 
-    /// Gives focus back to the input (e.g. because the user typed).
-    pub fn reset_selection(&mut self) {
+    /// Gives focus back to the input (e.g. because the user typed). Returns true if a row was selected before.
+    pub fn reset_selection(&mut self) -> bool {
+        let was_selected = self.selection.get_selected().is_some();
         self.selection.clear();
+        was_selected
     }
 
     /// A copy of the current selection & scroll state
@@ -131,6 +140,14 @@ impl CalcHistory {
                     self.selection.is_selected(entry_idx),
                 )
             })
+    }
+
+    /// How many history rows are actually shown, given room for `num_rows`
+    pub fn get_num_visible_rows(&self, num_rows: usize) -> usize {
+        self.entries
+            .len()
+            .saturating_sub(self.selection.get_scroll())
+            .min(num_rows)
     }
 
     /// Moves the selection by `delta` rows (negative is up).
