@@ -33,7 +33,7 @@ use imports::caching::binary_io::{ByteReader, get_cache_file_path, remove_file_i
 use imports::config::appsearch as appconf;
 use imports::display_modes::appsearch::app_data_columns::{AppDataColumns, NUM_STRING_COLUMNS};
 use imports::display_modes::appsearch::app_list::AppRuntimeType;
-use imports::string_column::StringColumn;
+use imports::packed_string::PackedString;
 
 const MAGIC: [u8; 5] = *b"LOIP\n";
 const FORMAT_VERSION: u32 = 5; // Increase whenever the layout of the file changes
@@ -261,7 +261,7 @@ fn build_head_bytes(key_str: &str, bytes_per_icon: usize, columns: &AppDataColum
     // Apps: each string column, then the runtime types
     let apps_len: usize = string_columns
         .iter()
-        .map(|column| (column.get_len() + 1) * size_of::<u32>() + column.get_text().len())
+        .map(|column| (column.get_num_strings() + 1) * size_of::<u32>() + column.get_num_string_bytes())
         .sum::<usize>()
         + num_apps;
     let mut apps_bytes = Vec::with_capacity(apps_len);
@@ -283,7 +283,7 @@ fn build_head_bytes(key_str: &str, bytes_per_icon: usize, columns: &AppDataColum
     write_u32(&mut head_bytes, key_str.len() as u32);
     write_u32(&mut head_bytes, apps_bytes.len() as u32);
     for column in string_columns {
-        write_u32(&mut head_bytes, column.get_text().len() as u32);
+        write_u32(&mut head_bytes, column.get_num_string_bytes() as u32);
     }
     head_bytes.extend_from_slice(key_str.as_bytes());
     head_bytes.resize(head_bytes.len() + num_apps, STATE_NOT_LOADED);
@@ -330,7 +330,7 @@ fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> 
     // Note: Every read is checked against the bytes that are really in the section *before* anything is allocated,
     // so a damaged count or length can't cause a huge allocation
     let mut apps_reader = ByteReader::new(reader.read_bytes(apps_len)?);
-    let string_columns: Vec<StringColumn> = text_lens
+    let string_columns: Vec<PackedString> = text_lens
         .iter()
         .map(|&text_len| read_column(&mut apps_reader, entry_count, text_len))
         .collect::<Option<_>>()?;
@@ -352,23 +352,24 @@ fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> 
 }
 
 /// Writes a string column as it is in memory: its offsets (u32s), then its text
-fn write_column(out_bytes: &mut Vec<u8>, column: &StringColumn) {
-    for &offset in column.get_offsets() {
+fn write_column(out_bytes: &mut Vec<u8>, column: &PackedString) {
+    let (offsets, text) = column.get_parts();
+    for &offset in offsets {
         write_u32(out_bytes, offset);
     }
-    out_bytes.extend_from_slice(column.get_text().as_bytes());
+    out_bytes.extend_from_slice(text.as_bytes());
 }
 
 /// Reads a column written by `write_column`, holding `num_items` strings and `text_len` bytes of text.
 /// Returns None if the bytes run out or don't make a valid column
-fn read_column(reader: &mut ByteReader<'_>, num_items: usize, text_len: usize) -> Option<StringColumn> {
+fn read_column(reader: &mut ByteReader<'_>, num_items: usize, text_len: usize) -> Option<PackedString> {
     let offset_bytes = reader.read_bytes(num_items.checked_add(1)?.checked_mul(size_of::<u32>())?)?;
     let offsets: Vec<u32> = offset_bytes
         .chunks_exact(size_of::<u32>())
         .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
         .collect();
     let text = std::str::from_utf8(reader.read_bytes(text_len)?).ok()?.to_string();
-    StringColumn::from_parts(offsets, text)
+    PackedString::from_parts(offsets, text)
 }
 
 #[cfg(test)]

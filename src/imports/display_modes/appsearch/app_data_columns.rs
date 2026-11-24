@@ -1,6 +1,6 @@
 use crate::imports;
 use imports::display_modes::appsearch::app_list::{AppDetails, AppRow, AppRuntimeType, ParsedEntry};
-use imports::string_column::StringColumn;
+use imports::packed_string::PackedString;
 
 /// The most apps that can be held, since `AppList` stores app indices as `u16`
 pub const MAX_APPS: usize = u16::MAX as usize;
@@ -15,14 +15,14 @@ pub const NUM_STRING_COLUMNS: usize = 7;
 ///
 /// The columns are private, so they always have the same length. Apps are only added by `from_parsed`.
 pub struct AppDataColumns {
-    display_names: StringColumn,
-    names_lower: StringColumn,
-    generics_lower: StringColumn,
+    display_names: PackedString,
+    names_lower: PackedString,
+    generics_lower: PackedString,
     runtime_types: Vec<AppRuntimeType>,
-    ids: StringColumn,
-    execs: StringColumn,
-    comments: StringColumn,   // Empty for apps without a comment
-    icon_names: StringColumn, // Empty for apps without an icon
+    ids: PackedString,
+    execs: PackedString,
+    comments: PackedString,   // Empty for apps without a comment
+    icon_names: PackedString, // Empty for apps without an icon
 }
 
 impl AppDataColumns {
@@ -47,14 +47,14 @@ impl AppDataColumns {
         }
 
         let mut columns = Self {
-            display_names: StringColumn::with_capacity(num_apps, display_bytes),
-            names_lower: StringColumn::with_capacity(num_apps, name_bytes),
-            generics_lower: StringColumn::with_capacity(num_apps, generic_bytes),
+            display_names: PackedString::with_capacity(num_apps, display_bytes),
+            names_lower: PackedString::with_capacity(num_apps, name_bytes),
+            generics_lower: PackedString::with_capacity(num_apps, generic_bytes),
             runtime_types: Vec::with_capacity(num_apps),
-            ids: StringColumn::with_capacity(num_apps, id_bytes),
-            execs: StringColumn::with_capacity(num_apps, exec_bytes),
-            comments: StringColumn::with_capacity(num_apps, comment_bytes),
-            icon_names: StringColumn::with_capacity(num_apps, icon_bytes),
+            ids: PackedString::with_capacity(num_apps, id_bytes),
+            execs: PackedString::with_capacity(num_apps, exec_bytes),
+            comments: PackedString::with_capacity(num_apps, comment_bytes),
+            icon_names: PackedString::with_capacity(num_apps, icon_bytes),
         };
         for p in parsed {
             columns.display_names.push(&p.display_name);
@@ -73,11 +73,11 @@ impl AppDataColumns {
     /// Rebuilds the columns from the parts returned by `get_string_columns` and `get_runtime_types`.
     /// Returns `None` if they aren't all the same length, or there are more than `MAX_APPS` apps.
     pub fn from_columns(
-        string_columns: [StringColumn; NUM_STRING_COLUMNS],
+        string_columns: [PackedString; NUM_STRING_COLUMNS],
         runtime_types: Vec<AppRuntimeType>,
     ) -> Option<Self> {
         let num_apps = runtime_types.len();
-        if num_apps > MAX_APPS || string_columns.iter().any(|column| column.get_len() != num_apps) {
+        if num_apps > MAX_APPS || string_columns.iter().any(|column| column.get_num_strings() != num_apps) {
             return None;
         }
         let [
@@ -102,7 +102,7 @@ impl AppDataColumns {
     }
 
     /// The string columns, in a fixed order (the order `from_columns` takes them in)
-    pub fn get_string_columns(&self) -> [&StringColumn; NUM_STRING_COLUMNS] {
+    pub fn get_string_columns(&self) -> [&PackedString; NUM_STRING_COLUMNS] {
         [
             &self.display_names,
             &self.names_lower,
@@ -119,7 +119,7 @@ impl AppDataColumns {
     }
 
     pub fn get_len(&self) -> usize {
-        self.names_lower.get_len()
+        self.names_lower.get_num_strings()
     }
 
     pub fn get_name_lower(&self, app_idx: usize) -> &str {
@@ -162,10 +162,10 @@ impl AppDataColumns {
 mod tests {
     use super::{AppDataColumns, NUM_STRING_COLUMNS};
     use crate::imports::display_modes::appsearch::app_list::AppRuntimeType;
-    use crate::imports::string_column::StringColumn;
+    use crate::imports::packed_string::PackedString;
 
-    fn column_of(texts: &[&str]) -> StringColumn {
-        let mut column = StringColumn::with_capacity(texts.len(), texts.iter().map(|text| text.len()).sum());
+    fn column_of(texts: &[&str]) -> PackedString {
+        let mut column = PackedString::with_capacity(texts.len(), texts.iter().map(|text| text.len()).sum());
         for text in texts {
             column.push(text);
         }
@@ -173,7 +173,7 @@ mod tests {
     }
 
     /// Two apps' worth of columns, where the text of column `c` for app `i` is "c{c}-{i}"
-    fn make_string_columns() -> [StringColumn; NUM_STRING_COLUMNS] {
+    fn make_string_columns() -> [PackedString; NUM_STRING_COLUMNS] {
         std::array::from_fn(|col| column_of(&[&format!("c{col}-0"), &format!("c{col}-1")]))
     }
 
@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(columns.get_runtime_types().len(), 2);
 
         // No apps at all is fine too
-        let no_columns: [StringColumn; NUM_STRING_COLUMNS] = std::array::from_fn(|_| column_of(&[]));
+        let no_columns: [PackedString; NUM_STRING_COLUMNS] = std::array::from_fn(|_| column_of(&[]));
         assert_eq!(AppDataColumns::from_columns(no_columns, vec![]).unwrap().get_len(), 0);
     }
 
