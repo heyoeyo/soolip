@@ -324,8 +324,6 @@ mod tests {
             "~/a\n./b\n../c",
             "/a/one.txt\n\n/a/two.txt\n", // Blank lines are ignored
         ] {
-            println!("USING PATH: {}", paths_str);
-            println!("RES: {:?}", EntryKind::classify(paths_str));
             assert_eq!(EntryKind::classify(paths_str), EntryKind::MultiPath, "'{paths_str}'");
         }
     }

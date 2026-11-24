@@ -139,7 +139,7 @@ fn write_lowercase(out_buf: &mut String, text_str: &str) {
 /// Writes preview text (e.g. text shown in a single row on UI) for a small (single line) text entry into `out_buf`,
 /// replacing its old contents. All the preview writers work this way, so one buffer can be re-used for every entry
 /// -> Indicators replace tabs and leading spaces for readability (e.g. literal '\t')
-fn write_small_text_preview_str(out_buf: &mut String, text_str: &str) {
+fn write_small_text_preview(out_buf: &mut String, text_str: &str) {
     out_buf.clear();
     let num_chars_max = text_str.len().min(cbconf::PREVIEW_MAX_CHARS);
 
@@ -179,7 +179,7 @@ fn write_small_text_preview_str(out_buf: &mut String, text_str: &str) {
 /// Writes preview text for a large (usually multi-line) text entry
 /// -> Like the small version, but the indentation after each newline is dropped and replaced with a single space,
 ///    e.g. 'a\n      b' becomes 'a\n b'
-fn write_large_text_preview_str(out_buf: &mut String, text_str: &str) {
+fn write_large_text_preview(out_buf: &mut String, text_str: &str) {
     out_buf.clear();
     let num_chars_max = text_str.len().min(cbconf::PREVIEW_MAX_CHARS);
 
@@ -242,9 +242,9 @@ fn write_large_text_preview_str(out_buf: &mut String, text_str: &str) {
 /// Writes preview text for a path entry. Unlike text previews, the end (file/folder name) of
 /// the path is the important part, so if it's too long it's the start that gets dropped.
 /// We also don't need to replace special characters (like \n or \t) for paths
-fn write_path_preview_str(out_buf: &mut String, text_str: &str) {
+fn write_path_preview(out_buf: &mut String, text_str: &str) {
     out_buf.clear();
-    // Note: The nth-from-last char is where the final `CLIPBOARD_PREVIEW_MAX_CHARS` chars start (if there are that
+    // Note: The nth-from-last char is where the final `PREVIEW_MAX_CHARS` chars start (if there are that
     // many)
     let trimmed_str = text_str.trim();
     let keep_from_byte = trimmed_str
@@ -256,7 +256,7 @@ fn write_path_preview_str(out_buf: &mut String, text_str: &str) {
 }
 
 /// Writes preview for multiple-paths entries. Formatted as comma separated names (e.g. 'file1.txt, file2.jpg')
-fn write_multi_path_preview_str(out_buf: &mut String, text_str: &str) {
+fn write_multi_path_preview(out_buf: &mut String, text_str: &str) {
     out_buf.clear();
     let mut num_chars = 0;
     for line_str in text_str.lines().map(str::trim).filter(|line_str| !line_str.is_empty()) {
@@ -281,7 +281,7 @@ fn write_multi_path_preview_str(out_buf: &mut String, text_str: &str) {
 
 /// Writes preview text for a url entry. The start (scheme and domain) is the important part, so if it's too long it's
 /// the end that gets dropped. We also don't need to replace special characters (like \n or \t) for urls
-fn write_url_preview_str(out_buf: &mut String, text_str: &str) {
+fn write_url_preview(out_buf: &mut String, text_str: &str) {
     out_buf.clear();
     let trimmed_str = text_str.trim();
     let keep_until_byte = trimmed_str
@@ -329,11 +329,11 @@ impl EntryList {
         self.preview_strs.clear();
         for entry in self.store.get_entries() {
             match entry.kind {
-                EntryKind::Path => write_path_preview_str(&mut self.preview_buf, &entry.text_str),
-                EntryKind::MultiPath => write_multi_path_preview_str(&mut self.preview_buf, &entry.text_str),
-                EntryKind::Url => write_url_preview_str(&mut self.preview_buf, &entry.text_str),
-                EntryKind::SmallText => write_small_text_preview_str(&mut self.preview_buf, &entry.text_str),
-                EntryKind::LargeText => write_large_text_preview_str(&mut self.preview_buf, &entry.text_str),
+                EntryKind::Path => write_path_preview(&mut self.preview_buf, &entry.text_str),
+                EntryKind::MultiPath => write_multi_path_preview(&mut self.preview_buf, &entry.text_str),
+                EntryKind::Url => write_url_preview(&mut self.preview_buf, &entry.text_str),
+                EntryKind::SmallText => write_small_text_preview(&mut self.preview_buf, &entry.text_str),
+                EntryKind::LargeText => write_large_text_preview(&mut self.preview_buf, &entry.text_str),
             }
             self.preview_strs.push(&self.preview_buf);
         }
@@ -457,7 +457,6 @@ impl ClipboardMode {
         } else {
             write_lowercase(&mut self.query_lower_buf, query_str);
             for (entry_idx, preview_str) in active_list.preview_strs.iter().enumerate() {
-                // Note: The preview strings are in the same order as the entries
                 if !active_tab.matches_kind(entries[entry_idx].kind) {
                     continue;
                 }
@@ -762,8 +761,8 @@ impl Mode for ClipboardMode {
 mod tests {
     use super::{
         CBUiIcons, ClipboardMode, ClipboardStore, ContentRegions, Mode, RedrawFlags, StoreKind, cbconf,
-        write_age_and_size, write_large_text_preview_str, write_lowercase, write_multi_path_preview_str,
-        write_path_preview_str, write_small_text_preview_str, write_url_preview_str,
+        write_age_and_size, write_large_text_preview, write_lowercase, write_multi_path_preview, write_path_preview,
+        write_small_text_preview, write_url_preview,
     };
     use crate::imports::layout::Layout;
 
@@ -777,61 +776,61 @@ mod tests {
     #[test]
     fn url_preview_keeps_the_start() {
         assert_eq!(
-            make_preview(write_url_preview_str, "https://example.com/a"),
+            make_preview(write_url_preview, "https://example.com/a"),
             "https://example.com/a"
         );
         assert_eq!(
-            make_preview(write_url_preview_str, "https://example.com\n"),
+            make_preview(write_url_preview, "https://example.com\n"),
             "https://example.com"
         );
 
         // Too long: the end is dropped (on a char boundary), so the domain survives
         let long_url_str = format!("https://example.com/{}é", "a".repeat(cbconf::PREVIEW_MAX_CHARS * 2));
-        let preview_str = make_preview(write_url_preview_str, &long_url_str);
+        let preview_str = make_preview(write_url_preview, &long_url_str);
         assert_eq!(preview_str.chars().count(), cbconf::PREVIEW_MAX_CHARS);
         assert!(preview_str.starts_with("https://example.com/a"));
 
         // Note: Exactly at the cap isn't cut
         let exact_url_str = format!("https://{}", "é".repeat(cbconf::PREVIEW_MAX_CHARS - 8));
-        assert_eq!(make_preview(write_url_preview_str, &exact_url_str), exact_url_str);
+        assert_eq!(make_preview(write_url_preview, &exact_url_str), exact_url_str);
     }
 
     #[test]
     fn path_preview_keeps_the_end() {
         assert_eq!(
-            make_preview(write_path_preview_str, "/some/path/file.txt"),
+            make_preview(write_path_preview, "/some/path/file.txt"),
             "/some/path/file.txt"
         );
 
         // Too long: the start is dropped (on a char boundary), so the file name survives
         let long_path_str = format!("/{}/é/file.txt", "a".repeat(cbconf::PREVIEW_MAX_CHARS * 2));
-        let preview_str = make_preview(write_path_preview_str, &long_path_str);
+        let preview_str = make_preview(write_path_preview, &long_path_str);
         assert_eq!(preview_str.chars().count(), cbconf::PREVIEW_MAX_CHARS);
         assert!(preview_str.ends_with("/é/file.txt"));
 
         // Note: Exactly at the cap isn't cut
         let exact_path_str = format!("/{}", "é".repeat(cbconf::PREVIEW_MAX_CHARS - 1));
-        assert_eq!(make_preview(write_path_preview_str, &exact_path_str), exact_path_str);
+        assert_eq!(make_preview(write_path_preview, &exact_path_str), exact_path_str);
     }
 
     #[test]
     fn multi_path_preview_lists_the_names() {
         assert_eq!(
             make_preview(
-                write_multi_path_preview_str,
+                write_multi_path_preview,
                 "/a/report.pdf\nfile:///b/photo.png\n~/notes.txt"
             ),
             "report.pdf, photo.png, notes.txt"
         );
         // Folders (with or without a trailing slash) show their name, the root has no name so shows as is
         assert_eq!(
-            make_preview(write_multi_path_preview_str, "/a/dir/\n/b/\r\n/\n"),
+            make_preview(write_multi_path_preview, "/a/dir/\n/b/\r\n/\n"),
             "dir, b, /"
         );
 
         // Too long: the end is dropped (on a char boundary), so the first names survive
         let long_paths_str = format!("/a/first\n/a/{}é\n/a/last", "é".repeat(cbconf::PREVIEW_MAX_CHARS));
-        let preview_str = make_preview(write_multi_path_preview_str, &long_paths_str);
+        let preview_str = make_preview(write_multi_path_preview, &long_paths_str);
         assert_eq!(preview_str.chars().count(), cbconf::PREVIEW_MAX_CHARS);
         assert!(preview_str.starts_with("first, éé"));
     }
@@ -851,7 +850,7 @@ mod tests {
 
     #[test]
     fn large_preview_replaces_indentation_after_newlines() {
-        let large_preview = |text_str| make_preview(write_large_text_preview_str, text_str);
+        let large_preview = |text_str| make_preview(write_large_text_preview, text_str);
         assert_eq!(large_preview("a\n      b"), "a\\n b");
         assert_eq!(large_preview("f {\n\tx;\r\n    y;"), "f {\\n \\t x;\\r \\n y;");
         // Note: Multiple newlines are kept, each followed by a single space
@@ -863,7 +862,7 @@ mod tests {
 
     #[test]
     fn preview_marks_leading_blank_space() {
-        let small_preview = |text_str| make_preview(write_small_text_preview_str, text_str);
+        let small_preview = |text_str| make_preview(write_small_text_preview, text_str);
         assert_eq!(small_preview("plain"), "plain");
         assert_eq!(small_preview(""), "");
         // Note: Only a run of 2+ spaces is replaced, a single one is left as is
@@ -878,7 +877,7 @@ mod tests {
 
     #[test]
     fn preview_escapes_special_chars() {
-        assert_eq!(make_preview(write_small_text_preview_str, "a\tb"), "a\\tb");
+        assert_eq!(make_preview(write_small_text_preview, "a\tb"), "a\\tb");
     }
 
     #[test]
