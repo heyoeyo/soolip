@@ -32,40 +32,40 @@ pub struct SpellcheckMode {
     results: SpellcheckResults,
     content_region: ContentRegions,
     hunspell_proc: Option<HunspellProcess>, // Background process used to handle actual spellchecking
+    spawn_failed: bool,                     // Set when hunspell couldn't be started, so we stop retrying
 }
 
 impl SpellcheckMode {
-    /// The note to show in the footer, if there is one
-    fn get_footer_note(&self) -> Option<&str> {
-        let (is_note_ok, note_str) = self.results.get_note();
-        is_note_ok.then_some(note_str)
-    }
-
     pub fn new(layout: &Layout) -> Self {
         Self {
             results: SpellcheckResults::new(),
             content_region: layout.get_content_regions(0),
             hunspell_proc: None,
+            spawn_failed: false,
         }
     }
 
     /// Asks the persistent hunspell process about `word`, starting it if needed, and fills `self.results` with the
     /// answer. Blocks until it answers. Expects the results to have been cleared first.
     fn check_word(&mut self, word: &str) {
-        self.results.selection.select_first();
         let process = match &mut self.hunspell_proc {
             Some(process) => process,
+            None if self.spawn_failed => {
+                self.results.set_spawn_failed_note();
+                return;
+            }
             None => match HunspellProcess::spawn() {
                 Ok(process) => self.hunspell_proc.insert(process),
-                Err(err) => {
-                    self.results.set_note(format_args!("Couldn't run hunspell: {err}"));
+                Err(_) => {
+                    self.spawn_failed = true;
+                    self.results.set_spawn_failed_note();
                     return;
                 }
             },
         };
         match process.query(word) {
             Ok(output_str) => {
-                if !self.results.load_hunspell_output(word, &output_str) {
+                if !self.results.load_hunspell_output(word, output_str) {
                     self.results.set_unavailable_note();
                 }
             }
@@ -86,13 +86,14 @@ impl SpellcheckMode {
 impl Mode for SpellcheckMode {
     fn on_mode_selected(&mut self) {
         // Note: Spawning doesn't block, so hunspell loads its dictionary while the user types
-        if self.hunspell_proc.is_none() {
+        if self.hunspell_proc.is_none() && !self.spawn_failed {
             self.hunspell_proc = HunspellProcess::spawn().ok();
+            self.spawn_failed = self.hunspell_proc.is_none();
         }
     }
 
     fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
-        let old_note_str = self.get_footer_note().map(str::to_owned);
+        let old_note_str = self.results.get_note().map(str::to_owned);
         self.results.clear();
         if let Some(word) = spell_query_word(query_str) {
             let start = Instant::now();
@@ -104,7 +105,7 @@ impl Mode for SpellcheckMode {
 
         // Note: The footer only shows a note in some cases, so it's often the same as before
         let mut redraw_flags = RedrawFlags::LIST_AREA;
-        if old_note_str.as_deref() != self.get_footer_note() {
+        if old_note_str.as_deref() != self.results.get_note() {
             redraw_flags |= RedrawFlags::FOOTER;
         }
         redraw_flags
@@ -155,9 +156,7 @@ impl Mode for SpellcheckMode {
     }
 
     fn get_num_visible_rows(&self) -> usize {
-        self.results
-            .get_visible_row_data(self.content_region.num_list_rows)
-            .count()
+        self.results.get_num_visible_rows(self.content_region.num_list_rows)
     }
 
     fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
@@ -170,7 +169,7 @@ impl Mode for SpellcheckMode {
 
     fn draw_footer(&mut self, renderer: &mut Renderer) {
         // Draw note text if needed
-        if let Some(note_str) = self.get_footer_note() {
+        if let Some(note_str) = self.results.get_note() {
             renderer.draw_footer_text(note_str, sconf::DIM_TXT_BGR, Overflow::EllipsisRight);
         }
     }
@@ -234,14 +233,17 @@ impl SpellcheckResults {
         self.selection.clear();
     }
 
-    /// Fills in the rows or note for `word` from hunspell's output. Expects to start out cleared.
-    /// Returns false (leaving nothing to show) if the output couldn't be understood
+    /// Fills in the rows or note for `word` from hunspell's output, selecting the first row if there is one.
+    /// Expects to start out cleared. Returns false (leaving nothing to show) if the output couldn't be understood
     fn load_hunspell_output(&mut self, word: &str, output_str: &str) -> bool {
         match parse_hunspell_output(output_str, &mut self.rows) {
             Some(SpellcheckOutcome::Correct) => self.rows.push(word),
             Some(SpellcheckOutcome::Suggestions) => {}
             Some(SpellcheckOutcome::NoSuggestions) => self.set_note(format_args!("No suggestions for '{word}'")),
             None => return false,
+        }
+        if self.get_num_rows() > 0 {
+            self.selection.select_first();
         }
         true
     }
@@ -260,8 +262,19 @@ impl SpellcheckResults {
         ));
     }
 
+    fn set_spawn_failed_note(&mut self) {
+        self.set_note(format_args!("Spellcheck requires install of: hunspell"));
+    }
+
     fn get_num_rows(&self) -> usize {
         self.rows.get_num_strings()
+    }
+
+    /// How many rows `get_visible_row_data` gives
+    fn get_num_visible_rows(&self, visible_rows: usize) -> usize {
+        self.get_num_rows()
+            .saturating_sub(self.selection.get_scroll())
+            .min(visible_rows)
     }
 
     /// Up to `visible_rows` rows starting at the scroll position, each with its text
@@ -282,8 +295,8 @@ impl SpellcheckResults {
     }
 
     /// A message for the footer, set when there are no rows to show.
-    fn get_note(&self) -> (bool, &str) {
-        (self.results_note.len() > 0, &self.results_note)
+    fn get_note(&self) -> Option<&str> {
+        (!self.results_note.is_empty()).then_some(&self.results_note)
     }
 
     /// Moves the selection by `delta` rows (negative is up). Like the app list,
@@ -355,7 +368,6 @@ mod tests {
     /// Results as they'd be after checking "teh" and getting these suggestions
     fn suggestions(words: &[&str]) -> SpellcheckResults {
         let mut list = SpellcheckResults::new();
-        list.selection.select_first();
         let output_str = format!("{BANNER}& teh {} 0: {}\n\n", words.len(), words.join(", "));
         assert!(list.load_hunspell_output("teh", &output_str));
         list
@@ -364,7 +376,6 @@ mod tests {
     #[test]
     fn correct_word_is_the_only_row() {
         let mut list = SpellcheckResults::new();
-        list.selection.select_first();
         assert!(list.load_hunspell_output("the", &format!("{BANNER}*\n\n")));
         assert_eq!(list.get_visible_row_data(5).collect::<Vec<_>>(), [("the", true)]);
     }
@@ -372,10 +383,9 @@ mod tests {
     #[test]
     fn empty_results_explain_themselves_in_the_note() {
         let mut list = SpellcheckResults::new();
-        list.selection.select_first();
         assert!(list.load_hunspell_output("qzxv", &format!("{BANNER}# qzxv 0\n\n")));
         assert_eq!(list.get_selection(), None);
-        assert_eq!(list.get_note(), (true, "No suggestions for 'qzxv'"));
+        assert_eq!(list.get_note(), Some("No suggestions for 'qzxv'"));
     }
 
     #[test]
@@ -384,7 +394,7 @@ mod tests {
         assert!(!list.load_hunspell_output("teh", "garbage\n"));
         assert_eq!(list.get_num_rows(), 0);
         list.set_unavailable_note();
-        assert!(list.get_note().0);
+        assert!(list.get_note().is_some());
     }
 
     #[test]
@@ -394,11 +404,10 @@ mod tests {
         list.clear();
         assert_eq!(list.get_num_rows(), 0);
         assert_eq!(list.get_selection(), None);
-        assert_eq!(list.get_note(), (false, ""));
+        assert_eq!(list.get_note(), None);
 
         // Reusing it works like a fresh one
         assert!(list.load_hunspell_output("the", &format!("{BANNER}*\n\n")));
-        list.selection.select_first();
         assert_eq!(list.get_selection(), Some("the"));
     }
 
