@@ -12,6 +12,7 @@ use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::instance_lock::check_is_daemon_running;
 use imports::layout::{ContentRegions, Rect};
 use imports::list_selection::ListSelection;
+use imports::packed_string::PackedString;
 use imports::redraw::RedrawFlags;
 use imports::renderer::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
@@ -135,11 +136,12 @@ fn write_lowercase(out_buf: &mut String, text_str: &str) {
     out_buf.extend(text_str.chars().flat_map(char::to_lowercase));
 }
 
-/// Creates preview text (e.g. text shown in a single row on UI) for a small (single line) text entry
+/// Writes preview text (e.g. text shown in a single row on UI) for a small (single line) text entry into `out_buf`,
+/// replacing its old contents. All the preview writers work this way, so one buffer can be re-used for every entry
 /// -> Indicators replace tabs and leading spaces for readability (e.g. literal '\t')
-fn write_small_text_preview_str(text_str: &str) -> String {
-    let capacity = text_str.len().min(cbconf::PREVIEW_MAX_CHARS);
-    let mut preview_str = String::with_capacity(capacity);
+fn write_small_text_preview_str(out_buf: &mut String, text_str: &str) {
+    out_buf.clear();
+    let num_chars_max = text_str.len().min(cbconf::PREVIEW_MAX_CHARS);
 
     // If text starts with leading spaces, we want the preview to instead show an indicator
     // For example: '          Some text' becomes '\s Some text'
@@ -147,40 +149,39 @@ fn write_small_text_preview_str(text_str: &str) -> String {
     let after_spaces_str = text_str.trim_start_matches(' ');
     let num_leading_spaces = text_str.len() - after_spaces_str.len();
     if num_leading_spaces >= 2 {
-        preview_str.push_str(PREVIEW_LEADING_SPACES_MARKER_STR);
+        out_buf.push_str(PREVIEW_LEADING_SPACES_MARKER_STR);
     } else if num_leading_spaces == 1 {
         // We don't replace a single leading space
-        preview_str.push(' ');
+        out_buf.push(' ');
     }
 
     // Add character to preview string, until we run out of space
-    let mut num_charspace_remaining = capacity.max(20) - preview_str.len();
+    let mut num_charspace_remaining = num_chars_max.max(20) - out_buf.len();
     for ch in after_spaces_str.chars() {
         if ch == '\t' {
             if num_charspace_remaining >= 2 {
-                preview_str.push_str("\\t");
+                out_buf.push_str("\\t");
                 num_charspace_remaining -= 2;
             } else {
                 break;
             }
         } else if num_charspace_remaining > 0 {
             // Regular character case (and we have space for it), just add to preview
-            preview_str.push(ch);
+            out_buf.push(ch);
             num_charspace_remaining -= 1;
         } else {
             // Case where we have no space remaining, so stop
             break;
         }
     }
-    preview_str
 }
 
-/// Creates preview text for a large (usually multi-line) text entry
+/// Writes preview text for a large (usually multi-line) text entry
 /// -> Like the small version, but the indentation after each newline is dropped and replaced with a single space,
 ///    e.g. 'a\n      b' becomes 'a\n b'
-fn write_large_text_preview_str(text_str: &str) -> String {
-    let capacity = text_str.len().min(cbconf::PREVIEW_MAX_CHARS);
-    let mut preview_str = String::with_capacity(capacity);
+fn write_large_text_preview_str(out_buf: &mut String, text_str: &str) {
+    out_buf.clear();
+    let num_chars_max = text_str.len().min(cbconf::PREVIEW_MAX_CHARS);
 
     // If text starts with leading spaces, we want the preview to instead show an indicator
     // For example: '          Some text' becomes '\s Some text'
@@ -188,14 +189,14 @@ fn write_large_text_preview_str(text_str: &str) -> String {
     let after_spaces_str = text_str.trim_start_matches(' ');
     let num_leading_spaces = text_str.len() - after_spaces_str.len();
     if num_leading_spaces >= 2 {
-        preview_str.push_str(PREVIEW_LEADING_SPACES_MARKER_STR);
+        out_buf.push_str(PREVIEW_LEADING_SPACES_MARKER_STR);
     } else if num_leading_spaces == 1 {
-        preview_str.push(' ');
+        out_buf.push(' ');
     }
 
     // Add character to preview string, until we run out of space
     let mut ignore_following_spaces = false;
-    let mut num_charspace_remaining = capacity.max(20) - preview_str.len();
+    let mut num_charspace_remaining = num_chars_max.max(20) - out_buf.len();
     for ch in after_spaces_str.chars() {
         let escaped_ch = match ch {
             '\t' => Some('t'),
@@ -208,9 +209,9 @@ fn write_large_text_preview_str(text_str: &str) -> String {
         if let Some(escaped_letter) = escaped_ch {
             if num_charspace_remaining >= 3 {
                 // Add (escaped) character
-                preview_str.push('\\');
-                preview_str.push(escaped_letter);
-                preview_str.push(' ');
+                out_buf.push('\\');
+                out_buf.push(escaped_letter);
+                out_buf.push(' ');
                 num_charspace_remaining -= 3;
 
                 // After escaped characters, we ignore following spaces to help compact preview string
@@ -226,7 +227,7 @@ fn write_large_text_preview_str(text_str: &str) -> String {
             }
 
             // Regular character case
-            preview_str.push(ch);
+            out_buf.push(ch);
             num_charspace_remaining -= 1;
 
             // Stop ignoring spaces once we get non-escaped character
@@ -236,13 +237,13 @@ fn write_large_text_preview_str(text_str: &str) -> String {
             break;
         }
     }
-    preview_str
 }
 
-/// Creates preview text for a path entry. Unlike text previews, the end (file/folder name) of
+/// Writes preview text for a path entry. Unlike text previews, the end (file/folder name) of
 /// the path is the important part, so if it's too long it's the start that gets dropped.
 /// We also don't need to replace special characters (like \n or \t) for paths
-fn write_path_preview_str(text_str: &str) -> String {
+fn write_path_preview_str(out_buf: &mut String, text_str: &str) {
+    out_buf.clear();
     // Note: The nth-from-last char is where the final `CLIPBOARD_PREVIEW_MAX_CHARS` chars start (if there are that
     // many)
     let trimmed_str = text_str.trim();
@@ -251,12 +252,12 @@ fn write_path_preview_str(text_str: &str) -> String {
         .rev()
         .nth(cbconf::PREVIEW_MAX_CHARS - 1)
         .map_or(0, |(char_idx, _)| char_idx);
-    trimmed_str[keep_from_byte..].to_string()
+    out_buf.push_str(&trimmed_str[keep_from_byte..]);
 }
 
-/// Creates preview multiple-paths entries. Formatted as comma separated names (e.g. 'file1.txt, file2.jpg')
-fn write_multi_path_preview_str(text_str: &str) -> String {
-    let mut preview_str = String::with_capacity(cbconf::PREVIEW_MAX_CHARS);
+/// Writes preview for multiple-paths entries. Formatted as comma separated names (e.g. 'file1.txt, file2.jpg')
+fn write_multi_path_preview_str(out_buf: &mut String, text_str: &str) {
+    out_buf.clear();
     let mut num_chars = 0;
     for line_str in text_str.lines().map(str::trim).filter(|line_str| !line_str.is_empty()) {
         // Note: The name is the last part of the path (ignoring a trailing slash on folders). The root has no name
@@ -267,38 +268,45 @@ fn write_multi_path_preview_str(text_str: &str) -> String {
             .filter(|name_str| !name_str.is_empty())
             .unwrap_or(line_str);
 
-        let separator_str = if preview_str.is_empty() { "" } else { ", " };
+        let separator_str = if out_buf.is_empty() { "" } else { ", " };
         for ch in separator_str.chars().chain(name_str.chars()) {
             if num_chars >= cbconf::PREVIEW_MAX_CHARS {
-                return preview_str;
+                return;
             }
-            preview_str.push(ch);
+            out_buf.push(ch);
             num_chars += 1;
         }
     }
-    preview_str
 }
 
-/// Creates preview text for a url entry. The start (scheme and domain) is the important part, so if it's too long it's
+/// Writes preview text for a url entry. The start (scheme and domain) is the important part, so if it's too long it's
 /// the end that gets dropped. We also don't need to replace special characters (like \n or \t) for urls
-fn write_url_preview_str(text_str: &str) -> String {
+fn write_url_preview_str(out_buf: &mut String, text_str: &str) {
+    out_buf.clear();
     let trimmed_str = text_str.trim();
     let keep_until_byte = trimmed_str
         .char_indices()
         .nth(cbconf::PREVIEW_MAX_CHARS)
         .map_or(trimmed_str.len(), |(char_idx, _)| char_idx);
-    trimmed_str[..keep_until_byte].to_string()
+    out_buf.push_str(&trimmed_str[..keep_until_byte]);
 }
 
 /// A store of entries plus the row text for each of them
 struct EntryList {
-    store: ClipboardStore,     // Newest first
-    preview_strs: Vec<String>, // Row text for each store entry (same order), also what the filter searches
+    store: ClipboardStore,      // Newest first
+    preview_strs: PackedString, // Row text for each store entry (same order), also what the filter searches
+    preview_buf: String,        // Scratch space for building one preview at a time, re-used on every rebuild
 }
 
 impl EntryList {
     fn new(store: ClipboardStore) -> Self {
-        let mut list = Self { store, preview_strs: Vec::new() };
+        // Note: Previews are mostly short, so the text storage is just a rough guess (it grows if needed)
+        let num_entries = store.get_entries().len();
+        let mut list = Self {
+            preview_strs: PackedString::with_capacity(num_entries, num_entries * 32),
+            preview_buf: String::with_capacity(cbconf::PREVIEW_MAX_CHARS),
+            store,
+        };
         list.rebuild_previews();
         list
     }
@@ -317,18 +325,18 @@ impl EntryList {
     }
 
     fn rebuild_previews(&mut self) {
-        self.preview_strs = self
-            .store
-            .get_entries()
-            .iter()
-            .map(|entry| match entry.kind {
-                EntryKind::Path => write_path_preview_str(&entry.text_str),
-                EntryKind::MultiPath => write_multi_path_preview_str(&entry.text_str),
-                EntryKind::Url => write_url_preview_str(&entry.text_str),
-                EntryKind::SmallText => write_small_text_preview_str(&entry.text_str),
-                EntryKind::LargeText => write_large_text_preview_str(&entry.text_str),
-            })
-            .collect();
+        // Note: Clearing keeps the allocated storage, so rebuilding after a hide/save doesn't need to allocate
+        self.preview_strs.clear();
+        for entry in self.store.get_entries() {
+            match entry.kind {
+                EntryKind::Path => write_path_preview_str(&mut self.preview_buf, &entry.text_str),
+                EntryKind::MultiPath => write_multi_path_preview_str(&mut self.preview_buf, &entry.text_str),
+                EntryKind::Url => write_url_preview_str(&mut self.preview_buf, &entry.text_str),
+                EntryKind::SmallText => write_small_text_preview_str(&mut self.preview_buf, &entry.text_str),
+                EntryKind::LargeText => write_large_text_preview_str(&mut self.preview_buf, &entry.text_str),
+            }
+            self.preview_strs.push(&self.preview_buf);
+        }
     }
 }
 
@@ -449,6 +457,7 @@ impl ClipboardMode {
         } else {
             write_lowercase(&mut self.query_lower_buf, query_str);
             for (entry_idx, preview_str) in active_list.preview_strs.iter().enumerate() {
+                // Note: The preview strings are in the same order as the entries
                 if !active_tab.matches_kind(entries[entry_idx].kind) {
                     continue;
                 }
@@ -725,7 +734,7 @@ impl Mode for ClipboardMode {
             &self.ui_icons,
             row_rect,
             &active_list.store.get_entries()[entry_idx],
-            &active_list.preview_strs[entry_idx],
+            active_list.preview_strs.get(entry_idx),
             self.selection.is_selected(row_idx),
         );
     }
@@ -757,49 +766,71 @@ mod tests {
     };
     use crate::imports::layout::Layout;
 
+    /// Runs one of the preview writers (starting from a dirty buffer, to check it's replaced) and returns the result
+    fn make_preview(write_fn: fn(&mut String, &str), text_str: &str) -> String {
+        let mut out_buf = String::from("old contents");
+        write_fn(&mut out_buf, text_str);
+        out_buf
+    }
+
     #[test]
     fn url_preview_keeps_the_start() {
-        assert_eq!(write_url_preview_str("https://example.com/a"), "https://example.com/a");
-        assert_eq!(write_url_preview_str("https://example.com\n"), "https://example.com");
+        assert_eq!(
+            make_preview(write_url_preview_str, "https://example.com/a"),
+            "https://example.com/a"
+        );
+        assert_eq!(
+            make_preview(write_url_preview_str, "https://example.com\n"),
+            "https://example.com"
+        );
 
         // Too long: the end is dropped (on a char boundary), so the domain survives
         let long_url_str = format!("https://example.com/{}é", "a".repeat(cbconf::PREVIEW_MAX_CHARS * 2));
-        let preview_str = write_url_preview_str(&long_url_str);
+        let preview_str = make_preview(write_url_preview_str, &long_url_str);
         assert_eq!(preview_str.chars().count(), cbconf::PREVIEW_MAX_CHARS);
         assert!(preview_str.starts_with("https://example.com/a"));
 
         // Note: Exactly at the cap isn't cut
         let exact_url_str = format!("https://{}", "é".repeat(cbconf::PREVIEW_MAX_CHARS - 8));
-        assert_eq!(write_url_preview_str(&exact_url_str), exact_url_str);
+        assert_eq!(make_preview(write_url_preview_str, &exact_url_str), exact_url_str);
     }
 
     #[test]
     fn path_preview_keeps_the_end() {
-        assert_eq!(write_path_preview_str("/some/path/file.txt"), "/some/path/file.txt");
+        assert_eq!(
+            make_preview(write_path_preview_str, "/some/path/file.txt"),
+            "/some/path/file.txt"
+        );
 
         // Too long: the start is dropped (on a char boundary), so the file name survives
         let long_path_str = format!("/{}/é/file.txt", "a".repeat(cbconf::PREVIEW_MAX_CHARS * 2));
-        let preview_str = write_path_preview_str(&long_path_str);
+        let preview_str = make_preview(write_path_preview_str, &long_path_str);
         assert_eq!(preview_str.chars().count(), cbconf::PREVIEW_MAX_CHARS);
         assert!(preview_str.ends_with("/é/file.txt"));
 
         // Note: Exactly at the cap isn't cut
         let exact_path_str = format!("/{}", "é".repeat(cbconf::PREVIEW_MAX_CHARS - 1));
-        assert_eq!(write_path_preview_str(&exact_path_str), exact_path_str);
+        assert_eq!(make_preview(write_path_preview_str, &exact_path_str), exact_path_str);
     }
 
     #[test]
     fn multi_path_preview_lists_the_names() {
         assert_eq!(
-            write_multi_path_preview_str("/a/report.pdf\nfile:///b/photo.png\n~/notes.txt"),
+            make_preview(
+                write_multi_path_preview_str,
+                "/a/report.pdf\nfile:///b/photo.png\n~/notes.txt"
+            ),
             "report.pdf, photo.png, notes.txt"
         );
         // Folders (with or without a trailing slash) show their name, the root has no name so shows as is
-        assert_eq!(write_multi_path_preview_str("/a/dir/\n/b/\r\n/\n"), "dir, b, /");
+        assert_eq!(
+            make_preview(write_multi_path_preview_str, "/a/dir/\n/b/\r\n/\n"),
+            "dir, b, /"
+        );
 
         // Too long: the end is dropped (on a char boundary), so the first names survive
         let long_paths_str = format!("/a/first\n/a/{}é\n/a/last", "é".repeat(cbconf::PREVIEW_MAX_CHARS));
-        let preview_str = write_multi_path_preview_str(&long_paths_str);
+        let preview_str = make_preview(write_multi_path_preview_str, &long_paths_str);
         assert_eq!(preview_str.chars().count(), cbconf::PREVIEW_MAX_CHARS);
         assert!(preview_str.starts_with("first, éé"));
     }
@@ -807,7 +838,7 @@ mod tests {
     #[test]
     fn multiple_paths_are_shown_under_the_file_tab() {
         let mut mode = mode_with_entries(&["/a/one.txt\n/a/two.txt", "plain a\nplain b", "/a/three.txt"]);
-        assert_eq!(mode.history_list.preview_strs[0], "one.txt, two.txt");
+        assert_eq!(mode.history_list.preview_strs.get(0), "one.txt, two.txt");
 
         mode.on_horizontal_arrow(1, ""); // All -> File
         assert_eq!(mode.active_tab, super::ClipboardTab::File);
@@ -819,35 +850,34 @@ mod tests {
 
     #[test]
     fn large_preview_replaces_indentation_after_newlines() {
-        assert_eq!(write_large_text_preview_str("a\n      b"), "a\\n b");
-        assert_eq!(
-            write_large_text_preview_str("f {\n\tx;\r\n    y;"),
-            "f {\\n \\t x;\\r \\n y;"
-        );
+        let large_preview = |text_str| make_preview(write_large_text_preview_str, text_str);
+        assert_eq!(large_preview("a\n      b"), "a\\n b");
+        assert_eq!(large_preview("f {\n\tx;\r\n    y;"), "f {\\n \\t x;\\r \\n y;");
         // Note: Multiple newlines are kept, each followed by a single space
-        assert_eq!(write_large_text_preview_str("a\n\n   b"), "a\\n \\n b");
+        assert_eq!(large_preview("a\n\n   b"), "a\\n \\n b");
         // Note: No trailing space at the end of the text
-        assert_eq!(write_large_text_preview_str("end\n   "), "end\\n ");
-        assert_eq!(write_large_text_preview_str("    a\n  b"), "\\s a\\n b");
+        assert_eq!(large_preview("end\n   "), "end\\n ");
+        assert_eq!(large_preview("    a\n  b"), "\\s a\\n b");
     }
 
     #[test]
     fn preview_marks_leading_blank_space() {
-        assert_eq!(write_small_text_preview_str("plain"), "plain");
-        assert_eq!(write_small_text_preview_str(""), "");
+        let small_preview = |text_str| make_preview(write_small_text_preview_str, text_str);
+        assert_eq!(small_preview("plain"), "plain");
+        assert_eq!(small_preview(""), "");
         // Note: Only a run of 2+ spaces is replaced, a single one is left as is
-        assert_eq!(write_small_text_preview_str("    indented"), "\\s indented");
-        assert_eq!(write_small_text_preview_str("  two"), "\\s two");
-        assert_eq!(write_small_text_preview_str(" single"), " single");
-        assert_eq!(write_small_text_preview_str("   "), "\\s ");
+        assert_eq!(small_preview("    indented"), "\\s indented");
+        assert_eq!(small_preview("  two"), "\\s two");
+        assert_eq!(small_preview(" single"), " single");
+        assert_eq!(small_preview("   "), "\\s ");
         // Note: Leading tabs and newlines are kept (escaped), and spaces after them aren't replaced
-        assert_eq!(write_small_text_preview_str("\t\tindented"), "\\t\\tindented");
-        assert_eq!(write_small_text_preview_str("\t    foo"), "\\t    foo");
+        assert_eq!(small_preview("\t\tindented"), "\\t\\tindented");
+        assert_eq!(small_preview("\t    foo"), "\\t    foo");
     }
 
     #[test]
     fn preview_escapes_special_chars() {
-        assert_eq!(write_small_text_preview_str("a\tb"), "a\\tb");
+        assert_eq!(make_preview(write_small_text_preview_str, "a\tb"), "a\\tb");
     }
 
     #[test]
@@ -948,7 +978,10 @@ mod tests {
         mode.on_save("");
         assert_eq!(mode.order, [0, 1]);
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "https://b.example");
-        assert_eq!(mode.favorites_list.preview_strs, ["https://b.example", "plain a"]);
+        assert_eq!(
+            mode.favorites_list.preview_strs.iter().collect::<Vec<_>>(),
+            ["https://b.example", "plain a"]
+        );
 
         // Saving the second favorite (while on the Favorite tab) moves it back to the top, and the file follows
         mode.change_selection(super::SelectionChangeRequest::JumpRows(1));
@@ -957,7 +990,10 @@ mod tests {
         assert_eq!(mode.active_tab, super::ClipboardTab::Favorite);
         assert_eq!(mode.order, [0, 1]);
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "plain a");
-        assert_eq!(mode.favorites_list.preview_strs, ["plain a", "https://b.example"]);
+        assert_eq!(
+            mode.favorites_list.preview_strs.iter().collect::<Vec<_>>(),
+            ["plain a", "https://b.example"]
+        );
         let saved_store = ClipboardStore::load_from_file(&favorites_path, StoreKind::Favorites);
         assert_eq!(saved_store.get_entries()[0].text_str, "plain a");
         assert_eq!(saved_store.get_entries().len(), 2);
@@ -981,14 +1017,14 @@ mod tests {
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "fav b");
         assert!(mode.on_hide(""));
 
-        assert_eq!(mode.favorites_list.preview_strs, ["fav a"]);
+        assert_eq!(mode.favorites_list.preview_strs.iter().collect::<Vec<_>>(), ["fav a"]);
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "fav a");
         let saved_store = ClipboardStore::load_from_file(&favorites_path, StoreKind::Favorites);
         assert_eq!(saved_store.get_entries().len(), 1);
         assert_eq!(saved_store.get_entries()[0].text_str, "fav a");
 
         // With no daemon to take the entry, the history is left alone
-        assert_eq!(mode.history_list.preview_strs, ["history a"]);
+        assert_eq!(mode.history_list.preview_strs.iter().collect::<Vec<_>>(), ["history a"]);
 
         // Hiding the last favorite leaves nothing selected, and a further hide does nothing
         assert!(mode.on_hide(""));
@@ -1027,7 +1063,10 @@ mod tests {
 
         // The history belongs to the daemon, so without one nothing changes
         assert!(!mode.on_hide(""));
-        assert_eq!(mode.history_list.preview_strs, ["alpha", "beta"]);
+        assert_eq!(
+            mode.history_list.preview_strs.iter().collect::<Vec<_>>(),
+            ["alpha", "beta"]
+        );
     }
 
     #[test]
