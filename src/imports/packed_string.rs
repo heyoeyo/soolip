@@ -1,7 +1,7 @@
 /// A single vector of bytes holding string data back-to-back, along with offsets to index into the data
 /// Each i-th offset represents the starting index (in the vector of bytes) of a stored string.
 /// The (i + 1) offset is therefore also used to indicate the end of the i-th string
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct PackedString {
     text: String,
     offsets: Vec<u32>, // One more than the number of items
@@ -48,6 +48,19 @@ impl PackedString {
         &self.text[start..end]
     }
 
+    /// The string at `idx`, or None if out of range
+    pub fn try_get(&self, idx: usize) -> Option<&str> {
+        let start = *self.offsets.get(idx)? as usize;
+        let end = *self.offsets.get(idx + 1)? as usize;
+        Some(&self.text[start..end])
+    }
+
+    /// Removes all strings but keeps the allocated storage, so it can be refilled without allocating
+    pub fn clear(&mut self) {
+        self.text.clear();
+        self.offsets.truncate(1);
+    }
+
     /// Iterates over all strings, in the order they were pushed
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         self.offsets
@@ -66,6 +79,12 @@ impl PackedString {
     /// Report internal (offsets, text), this is meant for saving/serializing data only. Inverse of `from_parts`
     pub fn get_parts(&self) -> (&[u32], &str) {
         (&self.offsets, &self.text)
+    }
+
+    #[allow(unused)]
+    /// For debugging. Returns (text bytes capacity, offsets capacity)
+    pub fn get_capacities(&self) -> (usize, usize) {
+        (self.text.capacity(), self.offsets.capacity())
     }
 }
 
@@ -151,6 +170,31 @@ mod tests {
         assert!(PackedString::from_parts(vec![0, 8, 6, 8], text.to_string()).is_none());
         // Splits a multibyte char (bytes 0..3 are one char)
         assert!(PackedString::from_parts(vec![0, 1, 8], text.to_string()).is_none());
+    }
+
+    #[test]
+    fn try_get_is_none_out_of_range() {
+        let mut column = PackedString::with_capacity(1, 3);
+        assert_eq!(column.try_get(0), None);
+        column.push("one");
+        assert_eq!(column.try_get(0), Some("one"));
+        assert_eq!(column.try_get(1), None);
+    }
+
+    #[test]
+    fn clearing_starts_over_but_keeps_the_storage() {
+        let mut column = PackedString::with_capacity(2, 8);
+        let (text_ptr, offsets_ptr) = (column.text.as_ptr(), column.offsets.as_ptr());
+        column.push("abcd");
+        column.push("efgh");
+        column.clear();
+        assert_eq!(column.get_num_strings(), 0);
+        assert_eq!(column.get_num_string_bytes(), 0);
+
+        column.push("ijkl");
+        assert_eq!(column.get(0), "ijkl");
+        assert_eq!(column.text.as_ptr(), text_ptr);
+        assert_eq!(column.offsets.as_ptr(), offsets_ptr);
     }
 
     #[test]

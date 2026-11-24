@@ -1,6 +1,7 @@
 mod hunspell;
 use hunspell::HunspellProcess;
 
+use std::fmt::{self, Write};
 use std::time::Instant;
 
 use crate::imports;
@@ -9,6 +10,7 @@ use imports::config::shared as sconf;
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
+use imports::packed_string::PackedString;
 use imports::redraw::RedrawFlags;
 use imports::renderer::{ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_notification};
@@ -27,7 +29,7 @@ fn draw_spellcheck_row(renderer: &mut Renderer, row_rect: Rect, text_str: &str, 
 
 /// Spell-check mode: suggestions for the last word typed, where Enter copies the selected one.
 pub struct SpellcheckMode {
-    results: Option<SpellcheckResults>, // None until a word has been typed, which shows a blank list
+    results: SpellcheckResults,
     content_region: ContentRegions,
     hunspell_proc: Option<HunspellProcess>, // Background process used to handle actual spellchecking
 }
@@ -35,43 +37,49 @@ pub struct SpellcheckMode {
 impl SpellcheckMode {
     /// The note to show in the footer, if there is one
     fn get_footer_note(&self) -> Option<&str> {
-        let (is_note_ok, note_str) = self.results.as_ref()?.get_note();
+        let (is_note_ok, note_str) = self.results.get_note();
         is_note_ok.then_some(note_str)
     }
 
     pub fn new(layout: &Layout) -> Self {
         Self {
-            results: None,
+            results: SpellcheckResults::new(),
             content_region: layout.get_content_regions(0),
             hunspell_proc: None,
         }
     }
 
-    /// Asks the persistent hunspell process about `word`, starting it if needed. Blocks until it answers.
-    fn check_word(&mut self, word: &str) -> SpellcheckResponse {
+    /// Asks the persistent hunspell process about `word`, starting it if needed, and fills `self.results` with the
+    /// answer. Blocks until it answers. Expects the results to have been cleared first.
+    fn check_word(&mut self, word: &str) {
+        self.results.selection.select_first();
         let process = match &mut self.hunspell_proc {
             Some(process) => process,
             None => match HunspellProcess::spawn() {
                 Ok(process) => self.hunspell_proc.insert(process),
-                Err(err) => return SpellcheckResponse::Unavailable(format!("Couldn't run hunspell: {err}")),
+                Err(err) => {
+                    self.results.set_note(format_args!("Couldn't run hunspell: {err}"));
+                    return;
+                }
             },
         };
         match process.query(word) {
-            Ok(output_str) => parse_hunspell_output(&output_str).unwrap_or_else(unavailable_response),
+            Ok(output_str) => {
+                if !self.results.load_hunspell_output(word, &output_str) {
+                    self.results.set_unavailable_note();
+                }
+            }
             Err(_) => {
                 // Dead process: drop it so the next query starts a fresh one
                 self.hunspell_proc = None;
-                unavailable_response()
+                self.results.set_unavailable_note();
             }
         }
     }
 
     /// Reports the current number of spellcheck matches (e.g. total row count in UI)
     pub fn get_num_matches(&self) -> usize {
-        match self.results.as_ref() {
-            Some(results) => results.rows.len(),
-            None => 0,
-        }
+        self.results.get_num_rows()
     }
 }
 
@@ -85,14 +93,14 @@ impl Mode for SpellcheckMode {
 
     fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
         let old_note_str = self.get_footer_note().map(str::to_owned);
-        self.results = spell_query_word(query_str).map(|word| {
+        self.results.clear();
+        if let Some(word) = spell_query_word(query_str) {
             let start = Instant::now();
-            let check = self.check_word(word);
+            self.check_word(word);
             if conf::debug::PRINT_LOAD_TIMES {
                 println!("Spell-checked '{word}' in {} us", start.elapsed().as_micros());
             }
-            SpellcheckResults::from_check(word, check)
-        });
+        }
 
         // Note: The footer only shows a note in some cases, so it's often the same as before
         let mut redraw_flags = RedrawFlags::LIST_AREA;
@@ -103,9 +111,7 @@ impl Mode for SpellcheckMode {
     }
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags {
-        let Some(results) = &mut self.results else {
-            return RedrawFlags::NONE;
-        };
+        let results = &mut self.results;
         let num_rows = self.content_region.num_list_rows;
         let is_moved = match request {
             SelectionChangeRequest::JumpRows(delta) => results.move_selection(delta, num_rows),
@@ -116,7 +122,7 @@ impl Mode for SpellcheckMode {
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
-        let Some(word_str) = self.results.as_ref().and_then(|list| list.get_selection()) else {
+        let Some(word_str) = self.results.get_selection() else {
             return EnterAction::Stay;
         };
         match copy_to_clipboard(word_str) {
@@ -145,22 +151,17 @@ impl Mode for SpellcheckMode {
     }
 
     fn get_list_selection(&self) -> ListSelection {
-        self.results
-            .as_ref()
-            .map_or_else(ListSelection::new_unselected, |results| results.selection)
+        self.results.selection
     }
 
     fn get_num_visible_rows(&self) -> usize {
-        self.results.as_ref().map_or(0, |results| {
-            results.get_visible_row_data(self.content_region.num_list_rows).count()
-        })
+        self.results
+            .get_visible_row_data(self.content_region.num_list_rows)
+            .count()
     }
 
     fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
-        let Some(results) = &self.results else {
-            return;
-        };
-        let mut visible_rows = results.get_visible_row_data(self.content_region.num_list_rows);
+        let mut visible_rows = self.results.get_visible_row_data(self.content_region.num_list_rows);
         if let Some((text_str, is_selected)) = visible_rows.nth(slot) {
             let row_rect = self.content_region.get_list_row_rect(slot);
             draw_spellcheck_row(renderer, row_rect, text_str, is_selected);
@@ -175,13 +176,12 @@ impl Mode for SpellcheckMode {
     }
 }
 
-/// What `hunspell` made of one word.
+/// Enum used to encode the outcome of a spellcheck
 #[derive(Debug, PartialEq, Eq)]
-enum SpellcheckResponse {
+enum SpellcheckOutcome {
     Correct,
-    Suggestions(Vec<String>),
+    Suggestions,
     NoSuggestions,
-    Unavailable(String), // hunspell couldn't be run or gave output we don't understand
 }
 
 /// The word to spell-check: the last word of the query, or `None` if it's blank.
@@ -193,50 +193,75 @@ fn spell_query_word(query: &str) -> Option<&str> {
 /// a banner line starting with `@`, then `*` (correct), `+` (correct via a root
 /// word), `-` (correct as a compound), `&` (misspelled, with suggestions after the
 /// colon) or `#` (misspelled, nothing to suggest). `None` if no such line is found.
-fn parse_hunspell_output(output: &str) -> Option<SpellcheckResponse> {
+/// Any suggestions are pushed onto `rows`
+fn parse_hunspell_output(output: &str, rows: &mut PackedString) -> Option<SpellcheckOutcome> {
     let line = output.lines().find(|l| !l.is_empty() && !l.starts_with('@'))?;
     match line.chars().next()? {
-        '*' | '+' | '-' => Some(SpellcheckResponse::Correct),
+        '*' | '+' | '-' => Some(SpellcheckOutcome::Correct),
         '&' => {
-            let (_, suggestions) = line.split_once(": ")?;
-            Some(SpellcheckResponse::Suggestions(
-                suggestions.split(", ").map(str::to_string).collect(),
-            ))
+            let (_, suggestions_str) = line.split_once(": ")?;
+            for suggestion_str in suggestions_str.split(", ") {
+                rows.push(suggestion_str);
+            }
+            Some(SpellcheckOutcome::Suggestions)
         }
-        '#' => Some(SpellcheckResponse::NoSuggestions),
+        '#' => Some(SpellcheckOutcome::NoSuggestions),
         _ => None,
     }
-}
-
-fn unavailable_response() -> SpellcheckResponse {
-    SpellcheckResponse::Unavailable(format!(
-        "No answer from hunspell (is the {} dictionary installed?)",
-        conf::spellcheck::LOCALE
-    ))
 }
 
 /// The rows shown in spell-check mode: the suggestions for one word (or the word
 /// itself, if it's already correct), with a selected row.
 struct SpellcheckResults {
-    rows: Vec<String>,
+    rows: PackedString,
     selection: ListSelection,
     results_note: String,
 }
 
 impl SpellcheckResults {
-    fn from_check(word: &str, check: SpellcheckResponse) -> Self {
-        let mut list = Self {
-            rows: Vec::new(),
-            selection: ListSelection::new(),
-            results_note: String::with_capacity(64),
-        };
-        match check {
-            SpellcheckResponse::Correct => list.rows.push(word.to_string()),
-            SpellcheckResponse::Suggestions(suggestions) => list.rows = suggestions,
-            SpellcheckResponse::NoSuggestions => list.results_note = format!("No suggestions for '{word}'"),
-            SpellcheckResponse::Unavailable(message) => list.results_note = message,
+    fn new() -> Self {
+        Self {
+            rows: PackedString::with_capacity(96, 24), // Capacity picked by typical usage check
+            selection: ListSelection::new_unselected(),
+            results_note: String::new(),
         }
-        list
+    }
+
+    /// Empties the rows and note, and deselects everything
+    fn clear(&mut self) {
+        self.rows.clear();
+        self.results_note.clear();
+        self.selection.clear();
+    }
+
+    /// Fills in the rows or note for `word` from hunspell's output. Expects to start out cleared.
+    /// Returns false (leaving nothing to show) if the output couldn't be understood
+    fn load_hunspell_output(&mut self, word: &str, output_str: &str) -> bool {
+        match parse_hunspell_output(output_str, &mut self.rows) {
+            Some(SpellcheckOutcome::Correct) => self.rows.push(word),
+            Some(SpellcheckOutcome::Suggestions) => {}
+            Some(SpellcheckOutcome::NoSuggestions) => self.set_note(format_args!("No suggestions for '{word}'")),
+            None => return false,
+        }
+        true
+    }
+
+    /// Replaces the note, re-using its storage
+    fn set_note(&mut self, note_args: fmt::Arguments<'_>) {
+        self.results_note.clear();
+        // Note: Writing to a String can't fail
+        let _ = self.results_note.write_fmt(note_args);
+    }
+
+    fn set_unavailable_note(&mut self) {
+        self.set_note(format_args!(
+            "No answer from hunspell (is the {} dictionary installed?)",
+            conf::spellcheck::LOCALE
+        ));
+    }
+
+    fn get_num_rows(&self) -> usize {
+        self.rows.get_num_strings()
     }
 
     /// Up to `visible_rows` rows starting at the scroll position, each with its text
@@ -247,13 +272,13 @@ impl SpellcheckResults {
             .enumerate()
             .skip(self.selection.get_scroll())
             .take(visible_rows)
-            .map(|(i, row)| (row.as_str(), self.selection.is_selected(i)))
+            .map(|(i, row_str)| (row_str, self.selection.is_selected(i)))
     }
 
     /// The highlighted text, or `None` if there are no rows.
     fn get_selection(&self) -> Option<&str> {
         let row_idx = self.selection.get_selected()?;
-        self.rows.get(row_idx).map(String::as_str)
+        self.rows.try_get(row_idx)
     }
 
     /// A message for the footer, set when there are no rows to show.
@@ -265,21 +290,21 @@ impl SpellcheckResults {
     /// single steps wrap around and bigger jumps stop at the ends.
     /// Returns true if the selection changed.
     fn move_selection(&mut self, delta: isize, visible_rows: usize) -> bool {
-        self.selection.move_by(delta, self.rows.len(), visible_rows)
+        self.selection.move_by(delta, self.get_num_rows(), visible_rows)
     }
 
     fn move_selection_to_start(&mut self, visible_rows: usize) -> bool {
-        self.selection.move_to_start(self.rows.len(), visible_rows)
+        self.selection.move_to_start(self.get_num_rows(), visible_rows)
     }
 
     fn move_selection_to_end(&mut self, visible_rows: usize) -> bool {
-        self.selection.move_to_end(self.rows.len(), visible_rows)
+        self.selection.move_to_end(self.get_num_rows(), visible_rows)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SpellcheckResponse, SpellcheckResults, parse_hunspell_output, spell_query_word};
+    use super::{PackedString, SpellcheckOutcome, SpellcheckResults, parse_hunspell_output, spell_query_word};
 
     #[test]
     fn query_word_is_the_last_word() {
@@ -295,48 +320,86 @@ mod tests {
 
     const BANNER: &str = "@(#) International Ispell Version 3.2.06 (but really Hunspell 1.7.2)\n";
 
+    /// Parses `output_str`, returning the outcome and any suggestions pushed
+    fn parse(output_str: &str) -> (Option<SpellcheckOutcome>, Vec<String>) {
+        let mut rows = PackedString::with_capacity(0, 0);
+        let outcome = parse_hunspell_output(output_str, &mut rows);
+        (outcome, rows.iter().map(str::to_string).collect())
+    }
+
     #[test]
     fn parses_each_kind_of_hunspell_answer() {
         let correct = format!("{BANNER}*\n\n");
-        assert_eq!(parse_hunspell_output(&correct), Some(SpellcheckResponse::Correct));
+        assert_eq!(parse(&correct), (Some(SpellcheckOutcome::Correct), vec![]));
 
         let wrong = format!("{BANNER}& teh 3 0: the, tech, tea\n\n");
         assert_eq!(
-            parse_hunspell_output(&wrong),
-            Some(SpellcheckResponse::Suggestions(vec![
-                "the".into(),
-                "tech".into(),
-                "tea".into()
-            ]))
+            parse(&wrong),
+            (
+                Some(SpellcheckOutcome::Suggestions),
+                vec!["the".into(), "tech".into(), "tea".into()]
+            )
         );
 
         let none = format!("{BANNER}# qzxv 0\n\n");
-        assert_eq!(parse_hunspell_output(&none), Some(SpellcheckResponse::NoSuggestions));
+        assert_eq!(parse(&none), (Some(SpellcheckOutcome::NoSuggestions), vec![]));
     }
 
     #[test]
     fn unrecognized_or_empty_output_is_none() {
-        assert_eq!(parse_hunspell_output(""), None);
-        assert_eq!(parse_hunspell_output(BANNER), None);
-        assert_eq!(parse_hunspell_output("Can't open affix or dictionary files\n"), None);
+        assert_eq!(parse(""), (None, vec![]));
+        assert_eq!(parse(BANNER), (None, vec![]));
+        assert_eq!(parse("Can't open affix or dictionary files\n"), (None, vec![]));
     }
 
+    /// Results as they'd be after checking "teh" and getting these suggestions
     fn suggestions(words: &[&str]) -> SpellcheckResults {
-        let words = words.iter().map(|w| w.to_string()).collect();
-        SpellcheckResults::from_check("teh", SpellcheckResponse::Suggestions(words))
+        let mut list = SpellcheckResults::new();
+        list.selection.select_first();
+        let output_str = format!("{BANNER}& teh {} 0: {}\n\n", words.len(), words.join(", "));
+        assert!(list.load_hunspell_output("teh", &output_str));
+        list
     }
 
     #[test]
     fn correct_word_is_the_only_row() {
-        let list = SpellcheckResults::from_check("the", SpellcheckResponse::Correct);
+        let mut list = SpellcheckResults::new();
+        list.selection.select_first();
+        assert!(list.load_hunspell_output("the", &format!("{BANNER}*\n\n")));
         assert_eq!(list.get_visible_row_data(5).collect::<Vec<_>>(), [("the", true)]);
     }
 
     #[test]
     fn empty_results_explain_themselves_in_the_note() {
-        let list = SpellcheckResults::from_check("qzxv", SpellcheckResponse::NoSuggestions);
+        let mut list = SpellcheckResults::new();
+        list.selection.select_first();
+        assert!(list.load_hunspell_output("qzxv", &format!("{BANNER}# qzxv 0\n\n")));
         assert_eq!(list.get_selection(), None);
         assert_eq!(list.get_note(), (true, "No suggestions for 'qzxv'"));
+    }
+
+    #[test]
+    fn output_that_isnt_understood_leaves_nothing_loaded() {
+        let mut list = SpellcheckResults::new();
+        assert!(!list.load_hunspell_output("teh", "garbage\n"));
+        assert_eq!(list.get_num_rows(), 0);
+        list.set_unavailable_note();
+        assert!(list.get_note().0);
+    }
+
+    #[test]
+    fn clearing_results_removes_rows_note_and_selection() {
+        let mut list = suggestions(&["the", "tech"]);
+        list.set_note(format_args!("a note"));
+        list.clear();
+        assert_eq!(list.get_num_rows(), 0);
+        assert_eq!(list.get_selection(), None);
+        assert_eq!(list.get_note(), (false, ""));
+
+        // Reusing it works like a fresh one
+        assert!(list.load_hunspell_output("the", &format!("{BANNER}*\n\n")));
+        list.selection.select_first();
+        assert_eq!(list.get_selection(), Some("the"));
     }
 
     #[test]
