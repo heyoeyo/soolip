@@ -276,15 +276,14 @@ fn build_head_bytes(key_str: &str, bytes_per_icon: usize, columns: &AppDataColum
     );
 
     let mut head_bytes = Vec::with_capacity(HEADER_LEN + key_str.len() + num_apps + apps_bytes.len());
-    head_bytes.extend_from_slice(&MAGIC);
-    write_u32(&mut head_bytes, FORMAT_VERSION);
-    write_u32(&mut head_bytes, bytes_per_icon as u32);
-    write_u32(&mut head_bytes, num_apps as u32);
-    write_u32(&mut head_bytes, key_str.len() as u32);
-    write_u32(&mut head_bytes, apps_bytes.len() as u32);
-    for column in string_columns {
-        write_u32(&mut head_bytes, column.get_num_string_bytes() as u32);
-    }
+    let header = Header {
+        bytes_per_icon,
+        entry_count: num_apps,
+        key_len: key_str.len(),
+        apps_len: apps_bytes.len(),
+        text_lens: std::array::from_fn(|i| string_columns[i].get_num_string_bytes()),
+    };
+    header.write(&mut head_bytes);
     head_bytes.extend_from_slice(key_str.as_bytes());
     head_bytes.resize(head_bytes.len() + num_apps, STATE_NOT_LOADED);
     head_bytes.extend_from_slice(&apps_bytes);
@@ -294,31 +293,82 @@ fn build_head_bytes(key_str: &str, bytes_per_icon: usize, columns: &AppDataColum
     (head_bytes, layout)
 }
 
+/// The fixed-size start of a file (see the layout in the module docs). The key itself comes right after it
+/// Note: `write` and `read` are the only places that know the order of the fields
+struct Header {
+    bytes_per_icon: usize,
+    entry_count: usize,
+    key_len: usize,
+    apps_len: usize,                        // Length of the whole app section
+    text_lens: [usize; NUM_STRING_COLUMNS], // Text length in bytes of each string column
+}
+
+impl Header {
+    fn write(&self, out_bytes: &mut Vec<u8>) {
+        out_bytes.extend_from_slice(&MAGIC);
+        write_u32(out_bytes, FORMAT_VERSION);
+        write_u32(out_bytes, self.bytes_per_icon as u32);
+        write_u32(out_bytes, self.entry_count as u32);
+        write_u32(out_bytes, self.key_len as u32);
+        write_u32(out_bytes, self.apps_len as u32);
+        for &text_len in &self.text_lens {
+            write_u32(out_bytes, text_len as u32);
+        }
+    }
+
+    /// Returns None if the header is cut off or has the wrong magic or format version
+    fn read(reader: &mut ByteReader<'_>) -> Option<Self> {
+        if reader.read_bytes(MAGIC.len())? != MAGIC || reader.read_u32()? != FORMAT_VERSION {
+            return None;
+        }
+        let bytes_per_icon = reader.read_u32()? as usize;
+        let entry_count = reader.read_u32()? as usize;
+        let key_len = reader.read_u32()? as usize;
+        let apps_len = reader.read_u32()? as usize;
+        let mut text_lens = [0usize; NUM_STRING_COLUMNS];
+        for text_len in &mut text_lens {
+            *text_len = reader.read_u32()? as usize;
+        }
+        Some(Self { bytes_per_icon, entry_count, key_len, apps_len, text_lens })
+    }
+}
+
+/// Reads the app section, which has to be used up exactly. Returns None if it's damaged or cut off
+/// Note: Every read is checked against the bytes that are really in the section *before* anything is allocated,
+/// so a damaged count or length can't cause a huge allocation
+fn read_apps(apps_bytes: &[u8], header: &Header) -> Option<AppDataColumns> {
+    let mut apps_reader = ByteReader::new(apps_bytes);
+    let string_columns: Vec<PackedString> = header
+        .text_lens
+        .iter()
+        .map(|&text_len| read_column(&mut apps_reader, header.entry_count, text_len))
+        .collect::<Option<_>>()?;
+    let runtime_types: Vec<AppRuntimeType> = apps_reader
+        .read_bytes(header.entry_count)?
+        .iter()
+        .map(|&type_byte| AppRuntimeType::from_u8(type_byte))
+        .collect::<Option<_>>()?;
+    if apps_reader.get_remaining_len() != 0 {
+        return None;
+    }
+    AppDataColumns::from_columns(string_columns.try_into().ok()?, runtime_types)
+}
+
 /// Gets the app data and slot layout from a file's contents. Returns None if the file isn't usable: it was saved with
 /// a different key, format version or icon size, or anything in it is damaged or cut off
 fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> Option<(AppDataColumns, SlotLayout)> {
     let mut reader = ByteReader::new(file_bytes);
-    if reader.read_bytes(MAGIC.len())? != MAGIC
-        || reader.read_u32()? != FORMAT_VERSION
-        || reader.read_u32()? as usize != bytes_per_icon
-        || bytes_per_icon == 0
-    {
+    let header = Header::read(&mut reader)?;
+    if header.bytes_per_icon != bytes_per_icon || bytes_per_icon == 0 {
         return None;
     }
-    let entry_count = reader.read_u32()? as usize;
-    let key_len = reader.read_u32()? as usize;
-    let apps_len = reader.read_u32()? as usize;
-    let mut text_lens = [0usize; NUM_STRING_COLUMNS];
-    for text_len in &mut text_lens {
-        *text_len = reader.read_u32()? as usize;
-    }
-    if reader.read_bytes(key_len)? != key_str.as_bytes() {
+    if reader.read_bytes(header.key_len)? != key_str.as_bytes() {
         return None;
     }
-    let layout = SlotLayout::new(key_len, entry_count, apps_len)?;
+    let layout = SlotLayout::new(header.key_len, header.entry_count, header.apps_len)?;
 
     // Slot states: every one has to be a known value
-    let state_bytes = reader.read_bytes(entry_count)?;
+    let state_bytes = reader.read_bytes(header.entry_count)?;
     if state_bytes
         .iter()
         .any(|&state_byte| SlotState::from_byte(state_byte).is_none())
@@ -326,28 +376,13 @@ fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> 
         return None;
     }
 
-    // Apps: they have to use up the app section exactly
-    // Note: Every read is checked against the bytes that are really in the section *before* anything is allocated,
-    // so a damaged count or length can't cause a huge allocation
-    let mut apps_reader = ByteReader::new(reader.read_bytes(apps_len)?);
-    let string_columns: Vec<PackedString> = text_lens
-        .iter()
-        .map(|&text_len| read_column(&mut apps_reader, entry_count, text_len))
-        .collect::<Option<_>>()?;
-    let runtime_types: Vec<AppRuntimeType> = apps_reader
-        .read_bytes(entry_count)?
-        .iter()
-        .map(|&type_byte| AppRuntimeType::from_u8(type_byte))
-        .collect::<Option<_>>()?;
-    if apps_reader.get_remaining_len() != 0 {
-        return None;
-    }
+    // Apps
+    let columns = read_apps(reader.read_bytes(header.apps_len)?, &header)?;
 
     // Pixels: exactly one slot for each entry, and nothing after them
-    if reader.get_remaining_len() != entry_count.checked_mul(bytes_per_icon)? {
+    if reader.get_remaining_len() != header.entry_count.checked_mul(bytes_per_icon)? {
         return None;
     }
-    let columns = AppDataColumns::from_columns(string_columns.try_into().ok()?, runtime_types)?;
     Some((columns, layout))
 }
 
