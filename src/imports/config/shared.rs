@@ -42,8 +42,8 @@ pub const MODE_ICON_SIZE: i32 = 32; // Drawn size of the mode icon, centered in 
 pub const MODE_ICON_GAP: i32 = 12; // Space between the mode icon and the input text
 
 // Window border settings
-pub const BORDER_FOCUS_WIDTH: u8 = 1;
-pub const BORDER_BG_THICKNESS: u8 = 1;
+pub const BORDER_FOCUS_WIDTH: u8 = 2;
+pub const BORDER_BG_THICKNESS: u8 = 2;
 pub const BORDER_BG_BGRA: [u8; 4] = [0, 0, 0, 255];
 pub const BORDER_FG_FOCUSED_BGRA: [u8; 4] = [ACCENT_BGR[0], ACCENT_BGR[1], ACCENT_BGR[2], 255];
 pub const BORDER_FG_UNFOCUSED_BGRA: [u8; 4] = [125, 125, 125, 255];
@@ -56,7 +56,7 @@ pub const DIVIDER_BGRA: [u8; 4] = [0, 0, 0, 255];
 // Input query settings
 pub const INPUT_PADDING_X: i32 = 20;
 pub const INPUT_HEIGHT: i32 = 64;
-pub const INPUT_BG_BGRA: [u8; 4] = [65, 65, 65, 255];
+pub const INPUT_BG_BGRA: [u8; 4] = WINDOW_BG_BGRA;
 
 // Small tag drawn at the far right of the input box (e.g. 'off' when the clipboard daemon isn't running)
 pub const INPUT_BADGE_HEIGHT: i32 = 22;
