@@ -358,6 +358,7 @@ pub struct ClipboardMode {
     query_lower_buf: String,         // Scratch space for the lowercase query while filtering
     entry_lower_buf: String,         // Scratch space for each entry's lowercase text while filtering
     ui_icons: CBUiIcons,
+    last_drawn_tab: Option<(ClipboardTab, bool)>, // Prior tab draw state used to avoid unneeded re-renders
 }
 
 impl ClipboardMode {
@@ -394,6 +395,7 @@ impl ClipboardMode {
             query_lower_buf: String::with_capacity(64),
             entry_lower_buf: String::with_capacity(256),
             ui_icons,
+            last_drawn_tab: None,
         };
         mode.order_by_query("");
         mode
@@ -497,6 +499,68 @@ impl ClipboardMode {
     fn get_selected_entry(&self) -> Option<&ClipboardEntry> {
         let entry_idx = self.get_selected_entry_idx()?;
         Some(&self.get_active_list().store.get_entries()[entry_idx])
+    }
+
+    /// The area of one tab, as columns inset inside the header
+    fn get_tab_rect(&self, tab_idx: usize) -> Rect {
+        let num_tabs = ClipboardTab::TABS.len() as i32;
+        let tab_idx_i32 = tab_idx as i32;
+        let inset_header_rect = self
+            .content_region
+            .header_rect
+            .inset_xy(cbconf::TAB_INSET_X, cbconf::TAB_INSET_Y);
+        let tab_x1 = inset_header_rect.x + (inset_header_rect.w * tab_idx_i32) / num_tabs;
+        let tab_x2 = inset_header_rect.x + (inset_header_rect.w * (tab_idx_i32 + 1)) / num_tabs;
+        Rect { x: tab_x1, w: tab_x2 - tab_x1, ..inset_header_rect }
+    }
+
+    /// Draws one tab over the header's background (clearing whatever was in its area first)
+    fn draw_tab(&self, renderer: &mut Renderer, tab_idx: usize) {
+        let tab = ClipboardTab::TABS[tab_idx];
+        let tab_rect = self.get_tab_rect(tab_idx);
+        renderer.display_buffer.fill_rect(tab_rect, cbconf::TAB_BAR_BG_BGRA);
+
+        // Render indicators differently depending on tab vs. query focus state
+        let is_tab_selected = tab == self.active_tab;
+        if is_tab_selected && self.is_query_focused {
+            // Fill with hatching to indicate un-focused state (e.g. tabs can't be navigated)
+            renderer.display_buffer.fill_rect_hatched(
+                tab_rect.inset_xy(
+                    cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
+                    cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
+                ),
+                cbconf::TAB_HATCH_SPACING,
+                cbconf::TAB_HATCH_THICKNESS,
+                cbconf::TAB_HATCH_BGRA,
+            );
+        } else if is_tab_selected {
+            renderer.display_buffer.fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_BGRA);
+            renderer.display_buffer.draw_rect_outline(
+                tab_rect,
+                cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
+                cbconf::TAB_FOCUSED_OUTLINE_BGRA,
+            );
+        }
+
+        // Draw tab text label or icon (tinted to match text)
+        let txt_color = pick_text_color(sconf::QUERY_TXT_BGR, sconf::DIM_TXT_BGR, is_tab_selected);
+        match tab.get_icon(&self.ui_icons) {
+            Some(icon) => {
+                let icon_size_px = icon.get_size_px();
+                let icon_pos = (
+                    tab_rect.x + (tab_rect.w - icon_size_px) / 2,
+                    tab_rect.y + (tab_rect.h - icon_size_px) / 2,
+                );
+                renderer
+                    .display_buffer
+                    .draw_icon_tinted(icon.get_pixels(), icon_size_px, icon_pos, txt_color);
+            }
+            None => {
+                renderer
+                    .list_text
+                    .draw_text_center(&mut renderer.display_buffer, tab.get_label(), tab_rect, txt_color)
+            }
+        }
     }
 }
 
@@ -644,7 +708,7 @@ impl Mode for ClipboardMode {
         }
     }
 
-    /// Draws the row of category tabs for filtering clipboard entries
+    /// Draws the whole row of category tabs for filtering clipboard entries
     fn draw_header(&mut self, renderer: &mut Renderer) {
         // Draw a background behind all the tabs (to set them apart from the entry list)
         let header_rect = self.content_region.header_rect;
@@ -655,59 +719,33 @@ impl Mode for ClipboardMode {
             cbconf::TAB_FOCUSED_OUTLINE_BGRA,
         );
 
-        // Draw each tab inset inside of header (e.g. as columns along header row)
-        let num_tabs = ClipboardTab::TABS.len() as i32;
-        let inset_header_rect = header_rect.inset_xy(cbconf::TAB_INSET_X, cbconf::TAB_INSET_Y);
-        for (tab_idx, tab) in ClipboardTab::TABS.into_iter().enumerate() {
-            // Figure out tab location for drawing
-            let tab_idx_i32 = tab_idx as i32;
-            let tab_x1 = inset_header_rect.x + (inset_header_rect.w * tab_idx_i32) / num_tabs;
-            let tab_x2 = inset_header_rect.x + (inset_header_rect.w * (tab_idx_i32 + 1)) / num_tabs;
-            let tab_rect = Rect { x: tab_x1, w: tab_x2 - tab_x1, ..inset_header_rect };
+        // Draw each tab, then remember what state they were drawn in
+        for tab_idx in 0..ClipboardTab::TABS.len() {
+            self.draw_tab(renderer, tab_idx);
+        }
+        self.last_drawn_tab = Some((self.active_tab, self.is_query_focused));
+    }
 
-            // Render indicators differently depending on tab vs. query focus state
-            let is_tab_selected = tab == self.active_tab;
-            if is_tab_selected && self.is_query_focused {
-                // Fill with hatching to indicate un-focused state (e.g. tabs can't be navigated)
-                renderer.display_buffer.fill_rect_hatched(
-                    tab_rect.inset_xy(
-                        cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
-                        cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
-                    ),
-                    cbconf::TAB_HATCH_SPACING,
-                    cbconf::TAB_HATCH_THICKNESS,
-                    cbconf::TAB_HATCH_BGRA,
-                );
-            } else if is_tab_selected {
-                renderer.display_buffer.fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_BGRA);
-                renderer.display_buffer.draw_rect_outline(
-                    tab_rect,
-                    cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
-                    cbconf::TAB_FOCUSED_OUTLINE_BGRA,
-                );
-            }
+    /// Re-draws (and damages) only the tabs that look different from when the header was last drawn
+    fn update_header(&mut self, renderer: &mut Renderer) {
+        let Some((drawn_tab, drawn_is_query_focused)) = self.last_drawn_tab else {
+            self.draw_header(renderer);
+            renderer.add_damage(self.content_region.header_rect);
+            return;
+        };
 
-            // Draw tab text label or icon (tinted to match text)
-            let txt_color = pick_text_color(sconf::QUERY_TXT_BGR, sconf::DIM_TXT_BGR, is_tab_selected);
-            match tab.get_icon(&self.ui_icons) {
-                Some(icon) => {
-                    let icon_size_px = icon.get_size_px();
-                    let icon_pos = (
-                        tab_rect.x + (tab_rect.w - icon_size_px) / 2,
-                        tab_rect.y + (tab_rect.h - icon_size_px) / 2,
-                    );
-                    renderer
-                        .display_buffer
-                        .draw_icon_tinted(icon.get_pixels(), icon_size_px, icon_pos, txt_color);
+        // Note: Only the active tab's look depends on the state, so a tab change affects the old and new active tabs,
+        // while a focus change affects only the active tab
+        let is_changed = (drawn_tab, drawn_is_query_focused) != (self.active_tab, self.is_query_focused);
+        if is_changed {
+            for (tab_idx, tab) in ClipboardTab::TABS.into_iter().enumerate() {
+                if tab == drawn_tab || tab == self.active_tab {
+                    self.draw_tab(renderer, tab_idx);
+                    renderer.add_damage(self.get_tab_rect(tab_idx));
                 }
-                None => renderer.list_text.draw_text_center(
-                    &mut renderer.display_buffer,
-                    tab.get_label(),
-                    tab_rect,
-                    txt_color,
-                ),
             }
         }
+        self.last_drawn_tab = Some((self.active_tab, self.is_query_focused));
     }
 
     fn get_content_regions(&self) -> ContentRegions {
@@ -1219,5 +1257,73 @@ mod tests {
         mode.order_by_query("no stub entry has this text");
         assert!(mode.order.is_empty());
         assert!(mode.get_selected_entry().is_none());
+    }
+
+    /// A renderer over an in-memory buffer with the window background drawn
+    fn make_test_renderer() -> crate::imports::renderer::Renderer {
+        let layout = Layout::new();
+        let pixels = memmap2::MmapMut::map_anon((layout.size.0 * layout.size.1 * 4) as usize).unwrap();
+        let mut renderer = crate::imports::renderer::Renderer::new(pixels, layout);
+        renderer.display_buffer.fill(super::sconf::WINDOW_BG_BGRA);
+        renderer
+    }
+
+    #[test]
+    fn header_update_matches_a_full_draw_and_damages_every_change() {
+        let states: Vec<(super::ClipboardTab, bool)> = super::ClipboardTab::TABS
+            .into_iter()
+            .flat_map(|tab| [(tab, false), (tab, true)])
+            .collect();
+        let width = Layout::new().size.0 as usize;
+
+        for &(old_tab, old_is_query_focused) in &states {
+            for &(new_tab, new_is_query_focused) in &states {
+                // Draw the old state in full, then update to the new state
+                let mut mode = mode_with_entries(&["a"]);
+                let mut renderer = make_test_renderer();
+                mode.active_tab = old_tab;
+                mode.is_query_focused = old_is_query_focused;
+                mode.draw_header(&mut renderer);
+                let old_pixels = renderer.display_buffer.pixels.to_vec();
+                renderer.clear_damage();
+                mode.active_tab = new_tab;
+                mode.is_query_focused = new_is_query_focused;
+                mode.update_header(&mut renderer);
+
+                // Draw the new state from scratch
+                let mut expected_mode = mode_with_entries(&["a"]);
+                let mut expected_renderer = make_test_renderer();
+                expected_mode.active_tab = new_tab;
+                expected_mode.is_query_focused = new_is_query_focused;
+                expected_mode.draw_header(&mut expected_renderer);
+
+                let context_str = format!("{old_tab:?}/{old_is_query_focused} to {new_tab:?}/{new_is_query_focused}");
+                assert!(
+                    renderer.display_buffer.pixels[..] == expected_renderer.display_buffer.pixels[..],
+                    "pixels differ after updating {context_str}"
+                );
+
+                // Every changed pixel has to be inside the damage
+                let damage_rects = renderer.get_damage_rects();
+                let new_pixels = &renderer.display_buffer.pixels[..];
+                for (pixel_idx, (old_px, new_px)) in
+                    old_pixels.chunks_exact(4).zip(new_pixels.chunks_exact(4)).enumerate()
+                {
+                    let (x, y) = ((pixel_idx % width) as i32, (pixel_idx / width) as i32);
+                    let is_damaged = damage_rects
+                        .iter()
+                        .any(|rect| x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom());
+                    assert!(
+                        old_px == new_px || is_damaged,
+                        "changed pixel ({x}, {y}) isn't damaged when updating {context_str}"
+                    );
+                }
+
+                // An unchanged state shouldn't damage anything
+                if (old_tab, old_is_query_focused) == (new_tab, new_is_query_focused) {
+                    assert!(damage_rects.is_empty(), "damage for an unchanged header");
+                }
+            }
+        }
     }
 }

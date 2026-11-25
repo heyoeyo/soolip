@@ -112,8 +112,7 @@ impl LauncherState {
 
                 // Header & footer
                 if is_drawn && redraw_flags.contains(RedrawFlags::HEADER) {
-                    mode.draw_header(&mut self.renderer);
-                    self.renderer.add_damage(mode.get_content_regions().header_rect);
+                    mode.update_header(&mut self.renderer);
                 }
                 if is_drawn && redraw_flags.contains(RedrawFlags::FOOTER) {
                     self.renderer.clear_footer();

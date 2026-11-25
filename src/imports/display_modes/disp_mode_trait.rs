@@ -106,6 +106,13 @@ pub trait Mode {
     /// Draws the mode's header (above the list), if it has one. By default there isn't one
     fn draw_header(&mut self, _renderer: &mut Renderer) {}
 
+    /// Re-draws the header after its state changed (once it has been drawn in full), and damages what was drawn
+    /// Note: By default this re-draws the whole header. Modes can override it to only touch the parts that changed
+    fn update_header(&mut self, renderer: &mut Renderer) {
+        self.draw_header(renderer);
+        renderer.add_damage(self.get_content_regions().header_rect);
+    }
+
     /// How many list rows currently have something to draw (never more than fit on screen)
     fn get_num_visible_rows(&self) -> usize;
 
