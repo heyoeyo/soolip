@@ -205,8 +205,9 @@ pub enum RowAction {
 
 /// Works out what each slot needs, given the row keys (see `Mode::get_row_key`) shown at the last draw and now
 /// `old_selected_slot` and `new_selected_slot` are the slots of the selected rows (if visible)
-/// Note: Slots with a selection highlight are never kept. The old one has to lose its highlight, and the new
-/// one has to be drawn after the gaps around it are reset. Slots without a key can't be compared, so are drawn
+/// Note: Slots that gain or lose the selection highlight are always drawn. A slot that stays selected (with the same
+/// key) is kept, which is why `redraw_list_rows` leaves the gaps around it alone. Slots without a key can't be
+/// compared, so are drawn
 pub fn plan_row_updates(
     old_row_keys: &[Option<u32>],
     new_row_keys: &[Option<u32>],
@@ -219,8 +220,8 @@ pub fn plan_row_updates(
                 return RowAction::Clear;
             };
             let is_same_key = new_key.is_some() && old_row_keys.get(slot) == Some(new_key);
-            let is_selection_involved = Some(slot) == old_selected_slot || Some(slot) == new_selected_slot;
-            if is_same_key && !is_selection_involved {
+            let is_selection_changed = (Some(slot) == old_selected_slot) != (Some(slot) == new_selected_slot);
+            if is_same_key && !is_selection_changed {
                 RowAction::Keep
             } else {
                 RowAction::Draw
@@ -257,19 +258,22 @@ pub fn redraw_list_rows(
 
     // Reset the gaps that could be wrong: those the old highlight reached into, and those that appear or disappear
     // when the list grows or shrinks (the row actions below damage these, as they border the rows that change)
-    if let Some(slot) = old_selected_slot {
-        renderer.redraw_list_gap(&regions, slot, num_new_rows);
-        renderer.redraw_list_gap(&regions, slot + 1, num_new_rows);
-    }
+    // Note: A selected row that's kept still has its highlight in the gaps around it, so those are left alone
+    let kept_selected_slot = new_selected_slot.filter(|&slot| row_actions[slot] == RowAction::Keep);
+    let is_highlighted_gap =
+        |gap_idx: usize| kept_selected_slot.is_some_and(|slot| gap_idx == slot || gap_idx == slot + 1);
+    let mut gap_idxs = Vec::new();
+    gap_idxs.extend(old_selected_slot.into_iter().flat_map(|slot| [slot, slot + 1]));
     if num_old_rows != num_new_rows {
-        for gap_idx in num_old_rows.min(num_new_rows)..=num_old_rows.max(num_new_rows) {
-            renderer.redraw_list_gap(&regions, gap_idx, num_new_rows);
-        }
+        gap_idxs.extend(num_old_rows.min(num_new_rows)..=num_old_rows.max(num_new_rows));
+    }
+    for gap_idx in gap_idxs.into_iter().filter(|&gap_idx| !is_highlighted_gap(gap_idx)) {
+        renderer.redraw_list_gap(&regions, gap_idx, num_new_rows);
     }
 
     // Draw rows, with the selected one last since its highlight reaches into the gaps around it
     let mut row_timer = DebugRowRenderTimer::default();
-    for (slot, action) in row_actions.into_iter().enumerate() {
+    for (slot, &action) in row_actions.iter().enumerate() {
         match action {
             RowAction::Keep => {}
             RowAction::Clear => {
@@ -285,7 +289,7 @@ pub fn redraw_list_rows(
             }
         }
     }
-    if let Some(slot) = new_selected_slot {
+    if let Some(slot) = new_selected_slot.filter(|&slot| row_actions[slot] == RowAction::Draw) {
         row_timer.start_row();
         mode.draw_row(renderer, slot);
         row_timer.finish_row();
@@ -542,14 +546,19 @@ mod tests {
     }
 
     #[test]
-    fn row_plan_keeps_only_unchanged_unselected_rows() {
+    fn row_plan_keeps_only_unchanged_rows() {
         let keys = |ids: &[u32]| ids.iter().map(|&id| Some(id)).collect::<Vec<_>>();
         use RowAction::{Clear, Draw, Keep};
 
-        // Shrinking: matching leading rows are kept (except the selected one), the rest is cleared
+        // Shrinking: matching leading rows are kept (even the selected one), the rest is cleared
         assert_eq!(
             plan_row_updates(&keys(&[1, 2, 3, 4]), &keys(&[1, 2]), Some(0), Some(0)),
-            [Draw, Keep, Clear, Clear]
+            [Keep, Keep, Clear, Clear]
+        );
+        // The selected row is redrawn if it holds something else
+        assert_eq!(
+            plan_row_updates(&keys(&[1, 2]), &keys(&[5, 2]), Some(0), Some(0)),
+            [Draw, Keep]
         );
         // Growing, and a row that changed in the middle
         assert_eq!(
@@ -582,10 +591,11 @@ mod tests {
             all[5..20].to_vec(),
             all[1..].to_vec(),
             vec![7],
+            vec![0, 1, 2],
             vec![],
         ];
 
-        // Note: Selections have to be possible in both lists, and the new one is always reset (as a query does)
+        // Note: Selections have to be possible in the list they go with
         let mut num_checked = 0;
         for old_ids in &lists {
             let mut old_selections = vec![ListSelection::new(), ListSelection::new_unselected()];
@@ -594,7 +604,12 @@ mod tests {
             }
             for old_selection in old_selections {
                 for new_ids in &lists {
-                    for new_selection in [ListSelection::new(), ListSelection::new_unselected()] {
+                    // Note: A selection that stays on the same row exercises keeping the highlight in place
+                    let mut new_selections = vec![ListSelection::new(), ListSelection::new_unselected()];
+                    if new_ids.len() > 2 {
+                        new_selections.push(select(2, visible_rows));
+                    }
+                    for new_selection in new_selections {
                         // Draw the old list, then redraw just the changes
                         let (mut renderer, mut mode) = make_renderer_and_mode(old_selection);
                         mode.row_ids = old_ids.clone();
