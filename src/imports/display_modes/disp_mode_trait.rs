@@ -123,6 +123,13 @@ pub trait Mode {
         None
     }
 
+    /// The key of the selected row (see `get_row_key`), or None if nothing is selected or it's off screen
+    fn get_selected_row_key(&self) -> Option<u32> {
+        let selection = self.get_list_selection();
+        let slot = selection.get_selected()?.checked_sub(selection.get_scroll())?;
+        self.get_row_key(slot)
+    }
+
     /// Replaces `row_keys` with the key of each visible slot (see `get_row_key`)
     fn collect_row_keys(&self, row_keys: &mut Vec<Option<u32>>) {
         row_keys.clear();

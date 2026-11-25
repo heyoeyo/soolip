@@ -23,6 +23,7 @@ pub struct LauncherState {
     redraw_flags: RedrawFlags,
     last_drawn_selection: Option<ListSelection>,
     last_drawn_row_keys: Vec<Option<u32>>, // What each visible list slot showed at the last draw
+    last_drawn_selected_row_key: Option<u32>, // The key of the selected row at the last draw (what the footer shows)
     is_focused: bool,
     is_ui_switch_requested: bool, // True once we've launched the other UI (so a held key doesn't launch it repeatedly)
 }
@@ -42,6 +43,7 @@ impl LauncherState {
             redraw_flags: RedrawFlags::NONE,
             last_drawn_selection: None,
             last_drawn_row_keys: Vec::new(),
+            last_drawn_selected_row_key: None,
             is_focused: false,
             is_ui_switch_requested: false,
         }
@@ -125,8 +127,17 @@ impl LauncherState {
                     mode.update_header(&mut self.renderer);
                 }
                 if is_drawn && redraw_flags.contains(RedrawFlags::FOOTER) {
-                    self.renderer.clear_footer();
-                    mode.draw_footer(&mut self.renderer);
+                    // Note: When rows were just re-filtered, the footer is the same if the same entry is still selected
+                    // (the clipboard's age text may go stale, which is fine). A selection with no key never matches
+                    let selected_row_key = mode.get_selected_row_key();
+                    let is_footer_unchanged = redraw_flags.contains(RedrawFlags::LIST_ROWS)
+                        && !redraw_flags.contains(RedrawFlags::LIST_AREA)
+                        && selected_row_key.is_some()
+                        && selected_row_key == self.last_drawn_selected_row_key;
+                    if !is_footer_unchanged {
+                        self.renderer.clear_footer();
+                        mode.draw_footer(&mut self.renderer);
+                    }
                 }
 
                 // Query box
@@ -151,6 +162,7 @@ impl LauncherState {
         let mode = self.mode_data.get_mut();
         self.last_drawn_selection = Some(mode.get_list_selection());
         mode.collect_row_keys(&mut self.last_drawn_row_keys);
+        self.last_drawn_selected_row_key = mode.get_selected_row_key();
 
         self.renderer.draw_render_time(redraw_start);
         self.renderer.print_glyph_cache_stats();
