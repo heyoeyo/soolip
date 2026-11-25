@@ -395,15 +395,26 @@ mod tests {
         let width = renderer.layout.size.0 as usize;
         let damage_rects = renderer.get_damage_rects();
         let new_pixels = &renderer.display_buffer.pixels[..];
-        for (pixel_idx, (old_px, new_px)) in old_pixels.chunks_exact(4).zip(new_pixels.chunks_exact(4)).enumerate() {
-            let (x, y) = ((pixel_idx % width) as i32, (pixel_idx / width) as i32);
-            let is_damaged = damage_rects
-                .iter()
-                .any(|rect| x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom());
-            assert!(
-                old_px == new_px || is_damaged,
-                "changed pixel ({x}, {y}) is outside the damage when moving {context_str}"
-            );
+        let row_len = width * 4;
+        for (y, (old_row, new_row)) in old_pixels
+            .chunks_exact(row_len)
+            .zip(new_pixels.chunks_exact(row_len))
+            .enumerate()
+        {
+            // Note: Whole unchanged rows are skipped with a fast compare, since nearly everything is unchanged
+            if old_row == new_row {
+                continue;
+            }
+            for (x, (old_px, new_px)) in old_row.chunks_exact(4).zip(new_row.chunks_exact(4)).enumerate() {
+                let (x, y) = (x as i32, y as i32);
+                let is_damaged = damage_rects
+                    .iter()
+                    .any(|rect| x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom());
+                assert!(
+                    old_px == new_px || is_damaged,
+                    "changed pixel ({x}, {y}) is outside the damage when moving {context_str}"
+                );
+            }
         }
     }
 
@@ -595,49 +606,48 @@ mod tests {
             vec![],
         ];
 
-        // Note: Selections have to be possible in the list they go with
-        let mut num_checked = 0;
-        for old_ids in &lists {
-            let mut old_selections = vec![ListSelection::new(), ListSelection::new_unselected()];
-            if old_ids.len() > 2 {
-                old_selections.push(select(2, visible_rows));
+        // Draw each state (a list and a selection that's possible in it) in full once, as a snapshot of its pixels
+        // Note: Selecting row 2 exercises a highlight that stays in place while rows around it change
+        let (mut renderer, mut mode) = make_renderer_and_mode(ListSelection::new());
+        let mut frames = Vec::new();
+        for row_ids in &lists {
+            let mut selections = vec![ListSelection::new(), ListSelection::new_unselected()];
+            if row_ids.len() > 2 {
+                selections.push(select(2, visible_rows));
             }
-            for old_selection in old_selections {
-                for new_ids in &lists {
-                    // Note: A selection that stays on the same row exercises keeping the highlight in place
-                    let mut new_selections = vec![ListSelection::new(), ListSelection::new_unselected()];
-                    if new_ids.len() > 2 {
-                        new_selections.push(select(2, visible_rows));
-                    }
-                    for new_selection in new_selections {
-                        // Draw the old list, then redraw just the changes
-                        let (mut renderer, mut mode) = make_renderer_and_mode(old_selection);
-                        mode.row_ids = old_ids.clone();
-                        mode.draw_all(&mut renderer, &UserTextInput::new());
-                        let old_pixels = renderer.display_buffer.pixels.to_vec();
-                        let mut old_row_keys = Vec::new();
-                        mode.collect_row_keys(&mut old_row_keys);
-                        renderer.clear_damage();
-                        mode.row_ids = new_ids.clone();
-                        mode.selection = new_selection;
-                        redraw_list_rows(&mut mode, &mut renderer, old_selection, &old_row_keys);
-
-                        let context_str = format!("changing {old_ids:?} to {new_ids:?}");
-                        assert_changes_are_damaged(&renderer, &old_pixels, &context_str);
-
-                        // Draw the new list from scratch
-                        let (mut expected_renderer, mut expected_mode) = make_renderer_and_mode(new_selection);
-                        expected_mode.row_ids = new_ids.clone();
-                        expected_mode.draw_all(&mut expected_renderer, &UserTextInput::new());
-                        assert!(
-                            renderer.display_buffer.pixels[..] == expected_renderer.display_buffer.pixels[..],
-                            "pixels differ after {context_str}"
-                        );
-                        num_checked += 1;
-                    }
-                }
+            for selection in selections {
+                reset_background(&mut renderer);
+                mode.row_ids = row_ids.clone();
+                mode.selection = selection;
+                mode.draw_all(&mut renderer, &UserTextInput::new());
+                let mut row_keys = Vec::new();
+                mode.collect_row_keys(&mut row_keys);
+                frames.push((
+                    row_ids.clone(),
+                    selection,
+                    row_keys,
+                    renderer.display_buffer.pixels.to_vec(),
+                ));
             }
         }
-        assert!(num_checked > 100);
+
+        // Go from each frame to each other one with a partial redraw, and compare to the full draw
+        for (old_ids, old_selection, old_row_keys, old_pixels) in &frames {
+            for (new_ids, new_selection, _, expected_pixels) in &frames {
+                renderer.display_buffer.pixels.copy_from_slice(old_pixels);
+                renderer.clear_damage();
+                mode.row_ids = new_ids.clone();
+                mode.selection = *new_selection;
+                redraw_list_rows(&mut mode, &mut renderer, *old_selection, old_row_keys);
+
+                let context_str = format!("changing {old_ids:?} to {new_ids:?}");
+                assert_changes_are_damaged(&renderer, old_pixels, &context_str);
+                assert!(
+                    renderer.display_buffer.pixels[..] == expected_pixels[..],
+                    "pixels differ after {context_str}"
+                );
+            }
+        }
+        assert!(frames.len() > 20);
     }
 }
