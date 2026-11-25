@@ -582,11 +582,16 @@ impl Mode for ClipboardMode {
         self.order_by_query(query_str);
 
         // Note: The tabs are only drawn differently when focus moved
-        let mut redraw_flags = RedrawFlags::LIST_AREA | RedrawFlags::FOOTER;
+        let mut redraw_flags = RedrawFlags::LIST_ROWS | RedrawFlags::FOOTER;
         if self.is_query_focused != was_query_focused {
             redraw_flags |= RedrawFlags::HEADER;
         }
         redraw_flags
+    }
+
+    fn get_row_key(&self, slot: usize) -> Option<u32> {
+        // Note: Keys are entry indices within the active tab's list. Changing tab redraws the whole list
+        self.order.get(self.selection.get_scroll() + slot).copied()
     }
 
     fn get_mode_indicator(&self) -> ModeIndicator<'_> {

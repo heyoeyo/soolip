@@ -133,7 +133,14 @@ impl Mode for AppSearchMode {
 
     fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
         self.apps_list.order_by_query(query_str);
-        RedrawFlags::LIST_AREA | RedrawFlags::FOOTER
+        RedrawFlags::LIST_ROWS | RedrawFlags::FOOTER
+    }
+
+    fn get_row_key(&self, slot: usize) -> Option<u32> {
+        let (app_index, _, _) = self
+            .apps_list
+            .get_visible_row(slot, self.content_region.num_list_rows)?;
+        Some(app_index as u32)
     }
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags {

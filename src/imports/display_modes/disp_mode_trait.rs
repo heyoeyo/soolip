@@ -116,6 +116,19 @@ pub trait Mode {
     /// How many list rows currently have something to draw (never more than fit on screen)
     fn get_num_visible_rows(&self) -> usize;
 
+    /// A number identifying what the row in visible slot `slot` shows (e.g. an index into the mode's entries), or None
+    /// if the slot is empty. Two rows with the same key (when the mode returned `RedrawFlags::LIST_ROWS`) must look
+    /// identical apart from selection. By default there aren't any, so every row is redrawn
+    fn get_row_key(&self, _slot: usize) -> Option<u32> {
+        None
+    }
+
+    /// Replaces `row_keys` with the key of each visible slot (see `get_row_key`)
+    fn collect_row_keys(&self, row_keys: &mut Vec<Option<u32>>) {
+        row_keys.clear();
+        row_keys.extend((0..self.get_num_visible_rows()).map(|slot| self.get_row_key(slot)));
+    }
+
     /// Draws just the icon & text of the list row in visible slot `slot` (0 is the first visible row), based on the
     /// mode's current state. Assumes the row background is already drawn
     fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize);

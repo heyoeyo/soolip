@@ -7,7 +7,7 @@ use imports::display_modes::{ActiveMode, DisplayModeData, EnterAction, Selection
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
 use imports::list_selection::ListSelection;
-use imports::redraw::{RedrawFlags, redraw_selection_change};
+use imports::redraw::{RedrawFlags, redraw_list_rows, redraw_selection_change};
 use imports::renderer::Renderer;
 use imports::system_access::{paste_from_clipboard, spawn_self};
 use imports::user_input::UserTextInput;
@@ -22,6 +22,7 @@ pub struct LauncherState {
     renderer: Renderer,
     redraw_flags: RedrawFlags,
     last_drawn_selection: Option<ListSelection>,
+    last_drawn_row_keys: Vec<Option<u32>>, // What each visible list slot showed at the last draw
     is_focused: bool,
     is_ui_switch_requested: bool, // True once we've launched the other UI (so a held key doesn't launch it repeatedly)
 }
@@ -40,6 +41,7 @@ impl LauncherState {
             renderer,
             redraw_flags: RedrawFlags::NONE,
             last_drawn_selection: None,
+            last_drawn_row_keys: Vec::new(),
             is_focused: false,
             is_ui_switch_requested: false,
         }
@@ -106,6 +108,14 @@ impl LauncherState {
                 if redraw_flags.contains(RedrawFlags::LIST_AREA) {
                     self.renderer.clear_list_area(&mode.get_content_regions());
                     mode.draw_list(&mut self.renderer);
+                } else if redraw_flags.contains(RedrawFlags::LIST_ROWS) {
+                    // Note: This also covers any selection change flagged in the same frame
+                    redraw_list_rows(
+                        mode,
+                        &mut self.renderer,
+                        last_drawn_selection,
+                        &self.last_drawn_row_keys,
+                    );
                 } else if redraw_flags.contains(RedrawFlags::SELECTION) {
                     is_drawn = redraw_selection_change(mode, &mut self.renderer, last_drawn_selection);
                 }
@@ -138,7 +148,9 @@ impl LauncherState {
         }
 
         // Remember what the list looked like, so the next selection change can be compared against it
-        self.last_drawn_selection = Some(self.mode_data.get_mut().get_list_selection());
+        let mode = self.mode_data.get_mut();
+        self.last_drawn_selection = Some(mode.get_list_selection());
+        mode.collect_row_keys(&mut self.last_drawn_row_keys);
 
         self.renderer.draw_render_time(redraw_start);
         self.renderer.print_glyph_cache_stats();
