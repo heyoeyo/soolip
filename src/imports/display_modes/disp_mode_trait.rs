@@ -116,9 +116,19 @@ pub trait Mode {
     /// How many list rows currently have something to draw (never more than fit on screen)
     fn get_num_visible_rows(&self) -> usize;
 
-    /// Draws the list row in visible slot `slot` (0 is the first visible row), based on the mode's current state.
-    /// Note: Draws everything for the row (including its selection highlight or divider) and stays inside the row
-    fn draw_row(&mut self, renderer: &mut Renderer, slot: usize);
+    /// Draws just the icon & text of the list row in visible slot `slot` (0 is the first visible row), based on the
+    /// mode's current state. Assumes the row background is already drawn
+    fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize);
+
+    /// Draws the list row in visible slot `slot`: its background (plain or selection highlight), then its content
+    /// Note: A highlight also covers the dividers around the row, so de-selecting a row means re-drawing those too
+    fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
+        let selection = self.get_list_selection();
+        let is_selected = selection.is_selected(selection.get_scroll() + slot);
+        let row_rect = self.get_content_regions().get_list_row_rect(slot);
+        renderer.draw_list_row_background(row_rect, is_selected);
+        self.draw_row_foreground(renderer, slot);
+    }
 
     /// Draws any text for the footer. By default there isn't any
     fn draw_footer(&mut self, _renderer: &mut Renderer) {}

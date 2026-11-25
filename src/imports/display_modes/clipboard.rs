@@ -20,7 +20,7 @@ use imports::text_rendering::{Overflow, pick_text_color};
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 use ui_icons::{CBUiIcons, UiIconData};
 
-/// Draws one clipboard entry (background/divider, kind icon and single-line preview) inside `row_rect`
+/// Draws one clipboard entry's content (kind icon and single-line preview) inside `row_rect`
 fn draw_clipboard_row(
     renderer: &mut Renderer,
     ui_icons: &CBUiIcons,
@@ -29,9 +29,6 @@ fn draw_clipboard_row(
     preview_str: &str,
     is_selected: bool,
 ) {
-    // Draw the entry divider line or selection highlight
-    renderer.draw_list_row_background(row_rect, is_selected);
-
     // Draw the entry kind icon on far left
     let entry_draw_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
     // Note: The icon is centered in the same slot the app icons use, so the text lines up
@@ -773,7 +770,7 @@ impl Mode for ClipboardMode {
         num_rows_below_scroll.min(self.content_region.num_list_rows)
     }
 
-    fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {
         // Get the clipboard entry shown in this slot (based on tab and scrolling)
         let row_idx = self.selection.get_scroll() + slot;
         let Some(&entry_idx_u32) = self.order.get(row_idx) else {

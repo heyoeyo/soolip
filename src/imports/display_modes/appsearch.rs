@@ -17,7 +17,7 @@ use imports::system_access::show_notification;
 use imports::text_rendering::{Overflow, pick_text_color};
 use launch::launch;
 
-/// Draws one app entry (background/divider, icon, name and type indicator) inside `list_row_rect`.
+/// Draws one app entry's content (icon, name and type indicator) inside `list_row_rect`.
 /// Note: Everything stays inside the row's rect, so a row can be re-drawn alone
 fn draw_app_row(
     renderer: &mut Renderer,
@@ -29,7 +29,6 @@ fn draw_app_row(
 ) {
     // Get inset region for drawing icon & text (+ divider line)
     let entry_draw_rect = list_row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-    renderer.draw_list_row_background(list_row_rect, is_selected);
 
     // Draw app icon on far left
     let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
@@ -181,7 +180,7 @@ impl Mode for AppSearchMode {
         self.apps_list.get_num_visible(self.content_region.num_list_rows)
     }
 
-    fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {
         let num_rows = self.content_region.num_list_rows;
         let Some((app_index, app, is_selected)) = self.apps_list.get_visible_row(slot, num_rows) else {
             return;

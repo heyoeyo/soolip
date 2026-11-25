@@ -16,10 +16,9 @@ use imports::renderer::{ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
 
-/// Draws one suggestion (background/divider and centered text) inside `row_rect`
+/// Draws one suggestion's centered text inside `row_rect`
 fn draw_spellcheck_row(renderer: &mut Renderer, row_rect: Rect, text_str: &str, is_selected: bool) {
     let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-    renderer.draw_list_row_background(row_rect, is_selected);
 
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     renderer
@@ -159,7 +158,7 @@ impl Mode for SpellcheckMode {
         self.results.get_num_visible_rows(self.content_region.num_list_rows)
     }
 
-    fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {
         let mut visible_rows = self.results.get_visible_row_data(self.content_region.num_list_rows);
         if let Some((text_str, is_selected)) = visible_rows.nth(slot) {
             let row_rect = self.content_region.get_list_row_rect(slot);

@@ -100,10 +100,8 @@ impl CalculatorMode {
     }
 }
 
-/// Draws one history entry (background/divider, expression, equals sign and result) inside `row_rect`
+/// Draws one history entry's content (expression, equals sign and result) inside `row_rect`
 fn draw_history_row(renderer: &mut Renderer, row_rect: Rect, expr_str: &str, result_str: &str, is_selected: bool) {
-    // Draw the row's divider line and selection highlight
-    renderer.draw_list_row_background(row_rect, is_selected);
     let content_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
 
     // Split the row into expression (left half), equals sign (center) and result (right half)
@@ -255,7 +253,7 @@ impl Mode for CalculatorMode {
             .get_num_visible_rows(self.layout.content_region.num_list_rows)
     }
 
-    fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {
         let mut visible_rows = self.history.get_visible_rows(self.layout.content_region.num_list_rows);
         if let Some((expr_str, result_str, is_selected)) = visible_rows.nth(slot) {
             let row_rect = self.layout.content_region.get_list_row_rect(slot);

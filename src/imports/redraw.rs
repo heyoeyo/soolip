@@ -241,11 +241,10 @@ mod tests {
                 .min(NUM_TEST_ROWS - self.selection.get_scroll())
         }
 
-        fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
+        fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {
             let row_idx = self.selection.get_scroll() + slot;
             let is_selected = self.selection.is_selected(row_idx);
             let row_rect = self.regions.get_list_row_rect(slot);
-            renderer.draw_list_row_background(row_rect, is_selected);
             let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
             let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
             renderer.list_text.draw_text(
