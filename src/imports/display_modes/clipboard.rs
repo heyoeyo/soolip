@@ -520,20 +520,9 @@ impl ClipboardMode {
         let tab_rect = self.get_tab_rect(tab_idx);
         renderer.display_buffer.fill_rect(tab_rect, cbconf::TAB_BAR_BG_BGRA);
 
-        // Render indicators differently depending on tab vs. query focus state
+        // Draw the active tab's highlight
         let is_tab_selected = tab == self.active_tab;
-        if is_tab_selected && self.is_query_focused {
-            // Fill with hatching to indicate un-focused state (e.g. tabs can't be navigated)
-            renderer.display_buffer.fill_rect_hatched(
-                tab_rect.inset_xy(
-                    cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
-                    cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
-                ),
-                cbconf::TAB_HATCH_SPACING,
-                cbconf::TAB_HATCH_THICKNESS,
-                cbconf::TAB_HATCH_BGRA,
-            );
-        } else if is_tab_selected {
+        if is_tab_selected {
             renderer.display_buffer.fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_BGRA);
             renderer.display_buffer.draw_rect_outline(
                 tab_rect,
@@ -544,6 +533,29 @@ impl ClipboardMode {
 
         // Draw tab text label or icon (tinted to match text)
         let txt_color = pick_text_color(sconf::QUERY_TXT_BGR, sconf::DIM_TXT_BGR, is_tab_selected);
+
+        // Draw left/right arrows on the active tab while the tabs have focus (e.g. left/right switches tabs)
+        if is_tab_selected && !self.is_query_focused {
+            let arrow_size_px = cbconf::TAB_ARROW_ICON_SIZE;
+            let arrow_y = tab_rect.y + (tab_rect.h - arrow_size_px) / 2;
+            let left_arrow_x = tab_rect.x + cbconf::TAB_ARROW_INSET_X;
+            let right_arrow_x = tab_rect.right() - cbconf::TAB_ARROW_INSET_X - arrow_size_px;
+            let left_arrow = self.ui_icons.get_arrow_left_icon();
+            let right_arrow = self.ui_icons.get_arrow_right_icon();
+            renderer.display_buffer.draw_icon_tinted(
+                left_arrow.get_pixels(),
+                arrow_size_px,
+                (left_arrow_x, arrow_y),
+                txt_color,
+            );
+            renderer.display_buffer.draw_icon_tinted(
+                right_arrow.get_pixels(),
+                arrow_size_px,
+                (right_arrow_x, arrow_y),
+                txt_color,
+            );
+        }
+
         match tab.get_icon(&self.ui_icons) {
             Some(icon) => {
                 let icon_size_px = icon.get_size_px();
