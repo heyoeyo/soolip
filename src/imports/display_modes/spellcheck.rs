@@ -32,6 +32,7 @@ pub struct SpellcheckMode {
     content_region: ContentRegions,
     hunspell_proc: Option<HunspellProcess>, // Background process used to handle actual spellchecking
     spawn_failed: bool,                     // Set when hunspell couldn't be started, so we stop retrying
+    results_generation: u16,                // Changes whenever the results are replaced (see `get_row_key`)
 }
 
 impl SpellcheckMode {
@@ -41,6 +42,7 @@ impl SpellcheckMode {
             content_region: layout.get_content_regions(0),
             hunspell_proc: None,
             spawn_failed: false,
+            results_generation: 0,
         }
     }
 
@@ -94,6 +96,7 @@ impl Mode for SpellcheckMode {
     fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
         let old_note_str = self.results.get_note().map(str::to_owned);
         self.results.clear();
+        self.results_generation = self.results_generation.wrapping_add(1);
         if let Some(word) = spell_query_word(query_str) {
             let start = Instant::now();
             self.check_word(word);
@@ -103,7 +106,7 @@ impl Mode for SpellcheckMode {
         }
 
         // Note: The footer only shows a note in some cases, so it's often the same as before
-        let mut redraw_flags = RedrawFlags::FULL_LIST_AREA;
+        let mut redraw_flags = RedrawFlags::PARTIAL_LIST_ROWS;
         if old_note_str.as_deref() != self.results.get_note() {
             redraw_flags |= RedrawFlags::FOOTER;
         }
@@ -160,9 +163,11 @@ impl Mode for SpellcheckMode {
 
     fn get_row_key(&self, slot: usize) -> Option<u32> {
         // Note: The key is the suggestion's position in the results, so it's only comparable while the results stay
-        // the same. A query change replaces them (and redraws the whole list)
+        // the same. The generation (upper bits) changes on a query change, so then no key matches and every row is
+        // drawn again (but rows that stay empty aren't touched)
         let scroll = self.results.selection.get_scroll();
-        (slot < self.get_num_visible_rows()).then(|| (scroll + slot) as u32)
+        let position = ((scroll + slot) as u32).min(u16::MAX as u32);
+        (slot < self.get_num_visible_rows()).then(|| (self.results_generation as u32) << 16 | position)
     }
 
     fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {
