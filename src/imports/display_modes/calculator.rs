@@ -31,11 +31,41 @@ impl CalcLayout {
     }
 }
 
+/// What the header's preview box last showed on screen
+struct LastDrawnPreview {
+    text_str: String,
+    is_invalid: bool,
+    dirty_rect: Rect, // Everything the text touched (so it can be cleared and damaged on the next change)
+}
+
 /// Storage for calculator mode display
 pub struct CalculatorMode {
     history: CalcHistory,
     preview_state: CalcPreviewState,
+    last_drawn_preview: Option<LastDrawnPreview>,
     layout: CalcLayout,
+}
+
+/// The smallest rect containing both `a` and `b`
+fn get_union(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect {
+        x,
+        y,
+        w: a.right().max(b.right()) - x,
+        h: a.bottom().max(b.bottom()) - y,
+    }
+}
+
+/// The part of `a` inside `b` (empty if they don't overlap)
+fn get_clipped(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    Rect {
+        x,
+        y,
+        w: (a.right().min(b.right()) - x).max(0),
+        h: (a.bottom().min(b.bottom()) - y).max(0),
+    }
 }
 
 impl CalculatorMode {
@@ -43,8 +73,48 @@ impl CalculatorMode {
         Self {
             history: CalcHistory::new(),
             preview_state: CalcPreviewState::for_expression(""),
+            last_drawn_preview: None,
             layout: CalcLayout::new(layout),
         }
+    }
+
+    /// Draws the preview text, centered in the preview box (over whatever background is already there)
+    fn draw_preview_text(&self, renderer: &mut Renderer) {
+        let text_rect = self.layout.preview_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
+        let txt_color = pick_text_color(
+            sconf::DIM_TXT_BGR,
+            sconf::QUERY_TXT_BGR,
+            self.preview_state.is_invalid(),
+        );
+        renderer.list_text.draw_text_center(
+            &mut renderer.display_buffer,
+            self.preview_state.get_preview_text(),
+            text_rect,
+            txt_color,
+        );
+    }
+
+    /// Everything the current preview text can touch: its glyphs' horizontal reach, at the full height of the box
+    /// Note: Follows the placement rule of `draw_text_center`
+    fn get_preview_dirty_rect(&self, renderer: &mut Renderer) -> Rect {
+        let text_str = self.preview_state.get_preview_text();
+        let text_rect = self.layout.preview_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
+        let text_w = renderer.list_text.text_width(text_str).round() as i32;
+        let placed_rect = Rect {
+            x: text_rect.x + ((text_rect.w - text_w) / 2).max(0),
+            w: text_w,
+            ..text_rect
+        };
+        let left_x = renderer.list_text.get_glyph_left_x(text_str, 0, placed_rect);
+        let right_x = renderer.list_text.get_glyph_right_x(text_str, 0, placed_rect);
+
+        // Note: A pixel of slack either side. Text too wide for the box overflows it, so stay within the header only
+        let dirty_rect = Rect {
+            x: left_x - 1,
+            w: right_x - left_x + 2,
+            ..self.layout.preview_rect
+        };
+        get_clipped(dirty_rect, self.layout.content_region.header_rect)
     }
 
     /// Saves the history for the next launch (only if it changed)
@@ -151,24 +221,45 @@ impl Mode for CalculatorMode {
 
     // Draws the calculation preview
     fn draw_header(&mut self, renderer: &mut Renderer) {
-        // Fill in background
+        // Fill in background, then the text
         renderer
             .display_buffer
             .fill_rect(self.layout.preview_rect, calcconf::PREVIEW_BG_BGRA);
+        self.draw_preview_text(renderer);
 
-        // Draw text
-        let text_rect = self.layout.preview_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-        let txt_color = pick_text_color(
-            sconf::DIM_TXT_BGR,
-            sconf::QUERY_TXT_BGR,
-            self.preview_state.is_invalid(),
-        );
-        renderer.list_text.draw_text_center(
-            &mut renderer.display_buffer,
-            self.preview_state.get_preview_text(),
-            text_rect,
-            txt_color,
-        );
+        // Remember what's on screen, for `update_header`
+        self.last_drawn_preview = Some(LastDrawnPreview {
+            text_str: self.preview_state.get_preview_text().to_string(),
+            is_invalid: self.preview_state.is_invalid(),
+            dirty_rect: self.get_preview_dirty_rect(renderer),
+        });
+    }
+
+    // Only re-draws (and damages) the area around the preview text, and nothing at all if it looks the same
+    fn update_header(&mut self, renderer: &mut Renderer) {
+        let Some(last) = &self.last_drawn_preview else {
+            // Nothing is known to be on screen yet, so do it in full
+            self.draw_header(renderer);
+            renderer.add_damage(self.layout.preview_rect);
+            return;
+        };
+        if last.text_str == self.preview_state.get_preview_text() && last.is_invalid == self.preview_state.is_invalid()
+        {
+            return;
+        }
+
+        // Clear everything the old and new text touch, then draw the new text
+        let dirty_rect = get_union(last.dirty_rect, self.get_preview_dirty_rect(renderer));
+        let clear_rect = get_clipped(dirty_rect, self.layout.preview_rect);
+        renderer.display_buffer.fill_rect(clear_rect, calcconf::PREVIEW_BG_BGRA);
+        self.draw_preview_text(renderer);
+        renderer.add_damage(dirty_rect);
+
+        self.last_drawn_preview = Some(LastDrawnPreview {
+            text_str: self.preview_state.get_preview_text().to_string(),
+            is_invalid: self.preview_state.is_invalid(),
+            dirty_rect: self.get_preview_dirty_rect(renderer),
+        });
     }
 
     fn get_mode_indicator(&self) -> ModeIndicator<'_> {
@@ -203,7 +294,71 @@ impl Mode for CalculatorMode {
 
 #[cfg(test)]
 mod tests {
-    use super::CalculatorMode;
+    use super::{CalcPreviewState, CalculatorMode, Mode, sconf};
+    use crate::imports::layout::Layout;
+    use crate::imports::renderer::Renderer;
+
+    fn make_test_renderer(layout: &Layout) -> Renderer {
+        let pixels = memmap2::MmapMut::map_anon((layout.size.0 * layout.size.1 * 4) as usize).unwrap();
+        let mut renderer = Renderer::new(pixels, Layout::new());
+        renderer.display_buffer.fill(sconf::WINDOW_BG_BGRA);
+        renderer
+    }
+
+    #[test]
+    fn header_updates_match_a_full_draw_and_only_damage_the_text() {
+        let layout = Layout::new();
+        let width = layout.size.0 as usize;
+        let mut renderer = make_test_renderer(&layout);
+        let mut mode = CalculatorMode::new(&layout);
+        mode.draw_header(&mut renderer);
+
+        // Includes repeats (no change), a different length, an error (dimmed) and back to the hint
+        let expressions = ["", "1+2", "1+2", "(1+2)*3/7", "5 +", "1+2", "", "foo", "12345678"];
+        for expr_str in expressions {
+            let old_pixels = renderer.display_buffer.pixels.to_vec();
+            renderer.clear_damage();
+            let old_text = mode.preview_state.get_preview_text().to_string();
+            mode.preview_state = CalcPreviewState::for_expression(expr_str);
+            mode.update_header(&mut renderer);
+
+            // The result should look the same as a full draw of the new state
+            let mut expected_renderer = make_test_renderer(&layout);
+            let mut expected_mode = CalculatorMode::new(&layout);
+            expected_mode.preview_state = CalcPreviewState::for_expression(expr_str);
+            expected_mode.draw_header(&mut expected_renderer);
+            assert!(
+                renderer.display_buffer.pixels[..] == expected_renderer.display_buffer.pixels[..],
+                "update to '{expr_str}' doesn't match a full draw"
+            );
+
+            // Every changed pixel has to be damaged, and no damage reaches outside the preview box's height
+            let damage_rects = renderer.get_damage_rects();
+            let preview_rect = mode.layout.preview_rect;
+            for rect in damage_rects.iter() {
+                assert!(rect.y >= preview_rect.y && rect.bottom() <= preview_rect.bottom());
+            }
+            let new_pixels = &renderer.display_buffer.pixels[..];
+            for (pixel_idx, (old_px, new_px)) in old_pixels.chunks_exact(4).zip(new_pixels.chunks_exact(4)).enumerate()
+            {
+                let (x, y) = ((pixel_idx % width) as i32, (pixel_idx / width) as i32);
+                let is_damaged = damage_rects
+                    .iter()
+                    .any(|rect| x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom());
+                assert!(
+                    old_px == new_px || is_damaged,
+                    "pixel ({x}, {y}) changed but isn't damaged"
+                );
+            }
+
+            // Unchanged text shouldn't damage anything. Short text should leave most of the box alone
+            if old_text == mode.preview_state.get_preview_text() {
+                assert!(damage_rects.is_empty(), "damage for unchanged text '{expr_str}'");
+            } else if expr_str.len() < 4 {
+                assert!(damage_rects.iter().all(|rect| rect.w < preview_rect.w / 2));
+            }
+        }
+    }
 
     #[test]
     fn valid_expressions_are_detected() {
