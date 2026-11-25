@@ -73,6 +73,7 @@ pub const LIST_SELECTED_BG_BGRA: [u8; 4] = [80, 85, 95, 255];
 pub const LIST_DIVIDER_BGRA: [u8; 4] = [90, 90, 90, 255];
 pub const LIST_DIVIDER_THICKNESS: i32 = 1;
 pub const LIST_DIVIDER_INSET_X: i32 = 10;
+pub const DRAW_SELECTION_HIGHLIGHT: bool = true;
 
 // Shared footer settings
 pub const FOOTER_HEIGHT: i32 = 32;

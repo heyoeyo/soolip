@@ -1,8 +1,8 @@
 use memmap2::MmapMut;
 use std::time::Instant;
 
-use crate::imports;
-use imports::config::debug::{ENABLE_ALWAYS_FULL_REDRAW, PRINT_REDRAW_FLAGS};
+use crate::imports::{self, config};
+use imports::config::debug::{ENABLE_ALWAYS_FULL_REDRAW, HIDE_FOOTER, PRINT_REDRAW_FLAGS};
 use imports::display_modes::{ActiveMode, DisplayModeData, EnterAction, SelectionChangeRequest, UiKind};
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
@@ -124,7 +124,7 @@ impl LauncherState {
                 if redraw_flags.contains(RedrawFlags::HEADER) {
                     mode.update_header(&mut self.renderer);
                 }
-                if redraw_flags.contains(RedrawFlags::FOOTER) {
+                if redraw_flags.contains(RedrawFlags::FOOTER) && !HIDE_FOOTER {
                     // Note: When only the rows changed, the footer is the same if the same entry is still selected
                     // (the clipboard's age text may go stale, which is fine). A selection with no key never matches
                     let selected_row_key = mode.get_selected_row_key();
@@ -140,7 +140,9 @@ impl LauncherState {
 
                 // Query box
                 if redraw_flags.contains(RedrawFlags::QUERY) {
-                    mode.update_query_text(&mut self.renderer, &self.user_input);
+                    if !config::debug::HIDE_QUERY_AREA {
+                        mode.update_query_text(&mut self.renderer, &self.user_input);
+                    }
                 }
 
                 // Outer-most border (used to indicate focus)

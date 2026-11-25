@@ -170,9 +170,13 @@ pub trait Mode {
 
     /// Draws the query box, header, all visible rows and the footer over the shared background
     fn draw_all(&mut self, renderer: &mut Renderer, user_input: &UserTextInput) {
-        self.draw_query_area(renderer, user_input);
+        if !imports::config::debug::HIDE_QUERY_AREA {
+            self.draw_query_area(renderer, user_input);
+        }
         self.draw_header(renderer);
         self.draw_list(renderer);
-        self.draw_footer(renderer);
+        if !imports::config::debug::HIDE_FOOTER {
+            self.draw_footer(renderer);
+        }
     }
 }

@@ -14,3 +14,8 @@ pub const ENABLE_ALWAYS_FULL_REDRAW: bool = false;
 
 pub const EXIT_AFTER_FIRST_FRAME_COMMIT: bool = false;
 pub const EXIT_AFTER_FIRST_FRAME_DISPLAYED: bool = false; // Includes compositor!
+
+// Used to test rendering times
+pub const HIDE_QUERY_AREA: bool = false;
+pub const HIDE_APPNAMES: bool = false;
+pub const HIDE_FOOTER: bool = false;

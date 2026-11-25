@@ -340,7 +340,7 @@ impl Renderer {
     /// Note: Only the row itself is cleared. A highlight also covers the dividers above & below the row, so
     /// de-selecting a row means re-drawing those with `redraw_list_gap`
     pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
-        if is_selected {
+        if is_selected && sconf::DRAW_SELECTION_HIGHLIGHT {
             let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
             self.draw_selected_region(Rect {
                 y: row_rect.y - div_thickness,

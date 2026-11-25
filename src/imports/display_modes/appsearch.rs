@@ -31,23 +31,34 @@ fn draw_app_row(
     let entry_draw_rect = list_row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
 
     // Draw app icon on far left
-    let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
-    renderer.display_buffer.draw_icon(
-        icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader),
-        sconf::ICON_SIZE,
-        (entry_draw_rect.x, icon_y_cen),
-    );
+    if appconf::DRAW_ICONS {
+        let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
+        renderer.display_buffer.draw_icon(
+            icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader),
+            sconf::ICON_SIZE,
+            (entry_draw_rect.x, icon_y_cen),
+        );
+    }
+
+    // Decide where to place app name text
+    let icon_spacing = if appconf::DRAW_ICONS {
+        sconf::ICON_SIZE + sconf::ICON_TEXT_GAP
+    } else {
+        0
+    };
 
     // Draw app name (to the right of the icon)
-    let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-    let name_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
-    renderer.list_text.draw_text(
-        &mut renderer.display_buffer,
-        app.display_name,
-        name_rect,
-        txt_color,
-        Overflow::Clip,
-    );
+    let name_rect = entry_draw_rect.skip_left(icon_spacing);
+    if !imports::config::debug::HIDE_APPNAMES {
+        let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
+        renderer.list_text.draw_text(
+            &mut renderer.display_buffer,
+            app.display_name,
+            name_rect,
+            txt_color,
+            Overflow::Clip,
+        );
+    }
 
     // Draw app type indicator (e.g. flatpak/terminal) if needed on far right
     if appconf::INDICATE_APP_TYPES {
