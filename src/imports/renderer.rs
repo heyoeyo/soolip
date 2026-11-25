@@ -220,32 +220,33 @@ impl Renderer {
             .get_input_content_rect()
             .skip_left(sconf::ICON_SIZE + sconf::MODE_ICON_GAP);
         let shown_text = if text.is_empty() { placeholder_str } else { text };
-        let clear_left_x = self
+        let new_bounds = self
             .input_text
-            .get_glyph_left_x(shown_text, redraw_byte, query_txt_rect)
-            .max(query_txt_rect.x - sconf::MODE_ICON_GAP);
+            .get_bounding_rect(shown_text, redraw_byte, query_txt_rect);
         let input_rect = self.layout.input;
         let clear_right_x = match incremental_last {
             Some(last) => {
-                let old_right_x = self
+                let old_bounds = self
                     .input_text
-                    .get_glyph_right_x(&last.text, redraw_byte, query_txt_rect);
-                let new_right_x = self.input_text.get_glyph_right_x(text, redraw_byte, query_txt_rect);
+                    .get_bounding_rect(&last.text, redraw_byte, query_txt_rect);
                 let old_caret_x = self.input_text.caret_x(query_txt_rect, &last.text[..last.caret_idx]);
                 let new_caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
                 // Note: The carets are one pixel wide, so the region has to reach one past them
-                old_right_x
-                    .max(new_right_x)
+                old_bounds
+                    .right()
+                    .max(new_bounds.right())
                     .max(old_caret_x + 1)
                     .max(new_caret_x + 1)
                     .min(input_rect.right())
             }
             None => input_rect.right(),
         };
-        let clear_rect = Rect::new(
-            (clear_left_x, input_rect.y),
-            ((clear_right_x - clear_left_x).max(0), input_rect.h),
-        );
+        let clear_left_x = new_bounds.x.max(query_txt_rect.x - sconf::MODE_ICON_GAP);
+        let clear_rect = Rect {
+            x: clear_left_x,
+            w: (clear_right_x - clear_left_x).max(0),
+            ..new_bounds
+        };
         self.display_buffer.fill_rect(clear_rect, sconf::INPUT_BG_BGRA);
         self.add_damage(clear_rect);
 

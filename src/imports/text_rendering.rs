@@ -10,6 +10,7 @@ const ELLIPSIS_STR: &str = "...";
 
 const ASCII_FIRST: u32 = 32; // Space, the first printable ASCII char
 const ASCII_COUNT: usize = 95; // Printable ASCII is 32..=126
+const REDRAW_Y_BOUNDS_PADDING_PX: i32 = 2; // Additional space (in y) to use for partial redraw regions
 
 /// The per-glyph measurements we use, in a compact form that doesn't depend on the font crate.
 /// Note: the bitmap is `width * height` bytes. `ymin` is the distance from the baseline up to the bitmap's bottom.
@@ -322,28 +323,37 @@ impl TextBoxDrawer {
         self.draw_fitted(buffer, &fitted, start_x, rect, color_bgr);
     }
 
-    /// The leftmost screen x that any of the characters from byte `from_byte` of `text` can touch, when drawn into
-    /// `rect` (clearing from here on makes room to redraw them with `draw_text_from`)
-    pub fn get_glyph_left_x(&mut self, text: &str, from_byte: usize, rect: Rect) -> i32 {
-        let start_x = self.get_advanced_x(rect.x as f32, &text[..from_byte]).round() as i32;
-        match text[from_byte..].chars().next() {
-            // Note: A glyph can reach left of its own starting position (negative xmin)
-            Some(ch) => start_x + (self.font.rasterize(ch).0.xmin as i32).min(0),
-            None => start_x,
-        }
-    }
-
-    /// The screen x just past the rightmost pixel that any of the characters from byte `from_byte` of `text` can touch,
-    /// when drawn into `rect` (never less than where the text ends)
-    pub fn get_glyph_right_x(&mut self, text: &str, from_byte: usize, rect: Rect) -> i32 {
+    /// Get the rectangle that (roughly) surrounds a piece of text (e.g. like a text box)
+    /// This is meant for use in clearing the background behind a piece of text, with a relatively tight fit.
+    /// Note that the y-bounds are approximate, based on the font (e.g. it's not measured from the text directly)
+    /// A byte offset can be given, which will skip the left-most characters when finding the rectangle
+    pub fn get_bounding_rect(&mut self, text: &str, from_byte: usize, rect: Rect) -> Rect {
+        // Horizontal: advance once over the unchanged prefix, then scan the remaining characters
         let mut x = self.get_advanced_x(rect.x as f32, &text[..from_byte]);
-        let mut right_x = x.round() as i32;
-        for ch in text[from_byte..].chars() {
+        let mut left_x = x.round() as i32;
+        let mut right_x = left_x;
+        for (idx, ch) in text[from_byte..].chars().enumerate() {
             let metrics = self.font.rasterize(ch).0;
+            // Note: Only the first glyph can set the left edge, and it can reach left of its start (negative xmin)
+            if idx == 0 {
+                left_x += (metrics.xmin as i32).min(0);
+            }
             right_x = right_x.max(x.round() as i32 + metrics.xmin as i32 + metrics.width as i32);
             x += metrics.advance_width;
         }
-        right_x.max(x.round() as i32)
+        right_x = right_x.max(x.round() as i32);
+
+        // Vertical: the font's ascent-to-descent span, with a little slack since a glyph can overshoot it slightly
+        let (caret_top_y, caret_bottom_y) = self.caret_y_range(rect);
+        let top_y = (caret_top_y - REDRAW_Y_BOUNDS_PADDING_PX).max(rect.y);
+        let bottom_y = (caret_bottom_y + REDRAW_Y_BOUNDS_PADDING_PX).min(rect.bottom());
+
+        Rect {
+            x: left_x,
+            y: top_y,
+            w: (right_x - left_x).max(0),
+            h: (bottom_y - top_y).max(0),
+        }
     }
 
     /// Where drawing continues after `text` was drawn starting at `start_x`
@@ -434,6 +444,36 @@ pub fn pick_text_color(color_a: [u8; 3], color_b: [u8; 3], use_color_a: bool) ->
 mod tests {
     use super::{Overflow, TextBoxDrawer, load_font};
     use crate::imports::config::shared as sconf;
+
+    #[test]
+    fn bounding_rect_covers_every_drawn_pixel() {
+        use crate::imports::layout::Rect;
+        use crate::imports::pixel_buffer::PixelBuffer;
+
+        let mut drawer = TextBoxDrawer::new_from_font(load_font(sconf::FONT_BYTES), sconf::LIST_FONT_SIZE_REGULAR);
+        let rect = Rect::new((20, 10), (300, 30));
+        let text_str = "jgy|(Té) WAVy";
+        let from_byte = 3;
+
+        // Draw only from `from_byte` on, and find which pixels got touched
+        let mut buffer = PixelBuffer::new(memmap2::MmapMut::map_anon(400 * 60 * 4).unwrap(), (400, 60));
+        drawer.draw_text_from(&mut buffer, text_str, from_byte, rect, [255, 255, 255]);
+        let bounds = drawer.get_bounding_rect(text_str, from_byte, rect);
+        let (buf_w, _) = buffer.get_wh();
+        let mut num_drawn = 0;
+        for (idx, px) in buffer.pixels.chunks_exact(4).enumerate() {
+            if px[..3] != [0, 0, 0] {
+                let (x, y) = (idx as i32 % buf_w, idx as i32 / buf_w);
+                num_drawn += 1;
+                assert!(
+                    x >= bounds.x && x < bounds.right() && y >= bounds.y && y < bounds.bottom(),
+                    "drawn pixel ({x}, {y}) is outside {bounds:?}"
+                );
+            }
+        }
+        assert!(num_drawn > 0);
+        assert!(bounds.y >= rect.y && bounds.bottom() <= rect.bottom());
+    }
 
     #[test]
     fn truncating_the_start_keeps_the_end() {

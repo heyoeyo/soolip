@@ -46,28 +46,6 @@ pub struct CalculatorMode {
     layout: CalcLayout,
 }
 
-/// The smallest rect containing both `a` and `b`
-fn get_union(a: Rect, b: Rect) -> Rect {
-    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-    Rect {
-        x,
-        y,
-        w: a.right().max(b.right()) - x,
-        h: a.bottom().max(b.bottom()) - y,
-    }
-}
-
-/// The part of `a` inside `b` (empty if they don't overlap)
-fn get_clipped(a: Rect, b: Rect) -> Rect {
-    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
-    Rect {
-        x,
-        y,
-        w: (a.right().min(b.right()) - x).max(0),
-        h: (a.bottom().min(b.bottom()) - y).max(0),
-    }
-}
-
 impl CalculatorMode {
     pub fn new(layout: &Layout) -> Self {
         Self {
@@ -105,16 +83,10 @@ impl CalculatorMode {
             w: text_w,
             ..text_rect
         };
-        let left_x = renderer.list_text.get_glyph_left_x(text_str, 0, placed_rect);
-        let right_x = renderer.list_text.get_glyph_right_x(text_str, 0, placed_rect);
+        let text_bounds = renderer.list_text.get_bounding_rect(text_str, 0, placed_rect);
 
         // Note: A pixel of slack either side. Text too wide for the box overflows it, so stay within the header only
-        let dirty_rect = Rect {
-            x: left_x - 1,
-            w: right_x - left_x + 2,
-            ..self.layout.preview_rect
-        };
-        get_clipped(dirty_rect, self.layout.content_region.header_rect)
+        text_bounds.get_clipped(self.layout.content_region.header_rect)
     }
 
     /// Saves the history for the next launch (only if it changed)
@@ -249,8 +221,8 @@ impl Mode for CalculatorMode {
         }
 
         // Clear everything the old and new text touch, then draw the new text
-        let dirty_rect = get_union(last.dirty_rect, self.get_preview_dirty_rect(renderer));
-        let clear_rect = get_clipped(dirty_rect, self.layout.preview_rect);
+        let dirty_rect = last.dirty_rect.get_union(self.get_preview_dirty_rect(renderer));
+        let clear_rect = dirty_rect.get_clipped(self.layout.preview_rect);
         renderer.display_buffer.fill_rect(clear_rect, calcconf::PREVIEW_BG_BGRA);
         self.draw_preview_text(renderer);
         renderer.add_damage(dirty_rect);
@@ -314,7 +286,19 @@ mod tests {
         mode.draw_header(&mut renderer);
 
         // Includes repeats (no change), a different length, an error (dimmed) and back to the hint
-        let expressions = ["", "1+2", "1+2", "(1+2)*3/7", "5 +", "1+2", "", "foo", "12345678"];
+        let expressions = [
+            "",
+            "1+2",
+            "1+2",
+            "(1+2)*3/7",
+            "5 +",
+            "1+2",
+            "",
+            "foo",
+            "12345678",
+            "jgy|",
+            "(1+2)",
+        ];
         for expr_str in expressions {
             let old_pixels = renderer.display_buffer.pixels.to_vec();
             renderer.clear_damage();

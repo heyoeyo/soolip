@@ -28,6 +28,28 @@ impl Rect {
         self.y + self.h
     }
 
+    /// The smallest rectangle containing both this one and `other`
+    pub fn get_union(&self, other: Rect) -> Rect {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Rect::new(
+            (x, y),
+            (
+                self.right().max(other.right()) - x,
+                self.bottom().max(other.bottom()) - y,
+            ),
+        )
+    }
+
+    /// The part of this rectangle that's inside `other` (zero-sized if they don't overlap)
+    pub fn get_clipped(&self, other: Rect) -> Rect {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let (w, h) = (
+            self.right().min(other.right()) - x,
+            self.bottom().min(other.bottom()) - y,
+        );
+        Rect::new((x, y), (w.max(0), h.max(0)))
+    }
+
     /// Returns a new rectangle with pixels symmetrically trimmed off the left/right (x) and top/bottom (y) sides
     pub fn inset_xy(&self, x: i32, y: i32) -> Rect {
         Rect::new((self.x + x, self.y + y), (self.w - 2 * x, self.h - 2 * y))
