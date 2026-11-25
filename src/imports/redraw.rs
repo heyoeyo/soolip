@@ -14,9 +14,8 @@ impl RedrawFlags {
     pub const QUERY: Self = Self(2);
     pub const FOOTER: Self = Self(4);
     pub const HEADER: Self = Self(8);
-    pub const SELECTION: Self = Self(16);
-    pub const LIST_ROWS: Self = Self(32);
-    pub const LIST_AREA: Self = Self(64);
+    pub const PARTIAL_LIST_ROWS: Self = Self(16);
+    pub const FULL_LIST_AREA: Self = Self(32);
     pub const FULL: Self = Self(128);
 
     pub fn is_empty(self) -> bool {
@@ -77,14 +76,11 @@ impl std::fmt::Debug for RedrawFlags {
             if self.contains(RedrawFlags::HEADER) {
                 set.entry(&format_args!("HEADER"));
             }
-            if self.contains(RedrawFlags::SELECTION) {
-                set.entry(&format_args!("SELECTION"));
+            if self.contains(RedrawFlags::PARTIAL_LIST_ROWS) {
+                set.entry(&format_args!("PARTIAL_LIST_ROWS"));
             }
-            if self.contains(RedrawFlags::LIST_ROWS) {
-                set.entry(&format_args!("LIST_ROWS"));
-            }
-            if self.contains(RedrawFlags::LIST_AREA) {
-                set.entry(&format_args!("LIST_AREA"));
+            if self.contains(RedrawFlags::FULL_LIST_AREA) {
+                set.entry(&format_args!("FULL_LIST_AREA"));
             }
             if self.contains(RedrawFlags::FULL) {
                 set.entry(&format_args!("FULL"));
@@ -92,107 +88,6 @@ impl std::fmt::Debug for RedrawFlags {
         }
         set.finish()
     }
-}
-
-/// Redraws only the parts of the frames altered by selection changes. For example, when an entry is
-/// selected, it needs a highlighted region, but also the previously select region needs it's highlight cleared.
-/// Returns false (having drawn nothing) if the change was too big for this, in which case do a full redraw.
-/// `last_drawn_selection` is what the list's selection & scroll were when the screen was last drawn
-/// Note: The shared background (input box etc.) is not touched here. Draw the render time over the footer afterwards
-pub fn redraw_selection_change(
-    mode: &mut dyn Mode,
-    renderer: &mut Renderer,
-    last_drawn_selection: ListSelection,
-) -> bool {
-    // Work out how far the list scrolled (positive is down, which moves the rows up on screen)
-    // Note: A scroll of the whole list or more (or a list that doesn't fill the screen) means nothing can be re-used
-    let selection = mode.get_list_selection();
-    let scroll = selection.get_scroll();
-    let regions = mode.get_content_regions();
-    let num_visible_rows = mode.get_num_visible_rows();
-    let scroll_delta = scroll as isize - last_drawn_selection.get_scroll() as isize;
-    let num_scrolled_rows = scroll_delta.unsigned_abs();
-
-    // Force a redraw if there are row entries and a large scroll occurs (e.g. we have to replace all entries)
-    if num_scrolled_rows > 0 && num_scrolled_rows >= num_visible_rows {
-        return false;
-    }
-
-    // Find which visible slots hold the old & new selected rows
-    // Note: The old row's slot is where it is now, so after any scroll this is where its (old) highlight was copied to
-    let get_slot = |row_idx: Option<usize>| {
-        row_idx
-            .and_then(|row_idx| row_idx.checked_sub(scroll))
-            .filter(|&slot| slot < num_visible_rows)
-    };
-    let old_slot = get_slot(last_drawn_selection.get_selected());
-    let new_slot = get_slot(selection.get_selected());
-
-    // If scrolled, slide the rows that are still visible and draw just the rows (and dividers) that were uncovered
-    let mut row_timer = DebugRowRenderTimer::default();
-    if scroll_delta != 0 {
-        let last_slot = num_visible_rows - 1;
-        let is_down = scroll_delta > 0;
-        let (kept_first_slot, kept_last_slot, kept_dest_slot) = if is_down {
-            (num_scrolled_rows, last_slot, 0)
-        } else {
-            (0, last_slot - num_scrolled_rows, num_scrolled_rows)
-        };
-        let kept_top_y = regions.get_list_row_rect(kept_first_slot).y;
-        let kept_bottom_y = regions.get_list_row_rect(kept_last_slot).bottom();
-        let dest_y = regions.get_list_row_rect(kept_dest_slot).y;
-        let num_rows_to_copy = kept_bottom_y - kept_top_y;
-        renderer.display_buffer.copy_rows(num_rows_to_copy, kept_top_y, dest_y);
-
-        // Draw the uncovered rows, along with the dividers around them
-        let uncovered_slots = if is_down {
-            (num_visible_rows - num_scrolled_rows)..num_visible_rows
-        } else {
-            0..num_scrolled_rows
-        };
-        for slot in uncovered_slots.clone() {
-            row_timer.start_row();
-            mode.draw_row(renderer, slot);
-            row_timer.finish_row();
-        }
-        for gap_idx in uncovered_slots.start..=uncovered_slots.end {
-            renderer.redraw_list_gap(&regions, gap_idx, num_visible_rows);
-        }
-
-        // The list's outer gaps might have a highlight from a row that just scrolled out of view
-        // Note: Only the one on the side where rows were uncovered is already done
-        let outer_gap_idx = if is_down { 0 } else { num_visible_rows };
-        renderer.redraw_list_gap(&regions, outer_gap_idx, num_visible_rows);
-    }
-
-    // Selection highlights. The old row is drawn first because the new row's highlight reaches into the dividers
-    // around it, so it has to be drawn last
-    if old_slot != new_slot {
-        if let Some(slot) = old_slot {
-            row_timer.start_row();
-            mode.draw_row(renderer, slot);
-
-            // The old highlight also covered the dividers above & below the row
-            // Note: For the first row, the gap above is just the empty space above the list
-            renderer.redraw_list_gap(&regions, slot, num_visible_rows);
-            renderer.redraw_list_gap(&regions, slot + 1, num_visible_rows);
-            row_timer.finish_row();
-            renderer.add_list_row_damage(&regions, slot);
-        }
-        if let Some(slot) = new_slot {
-            row_timer.start_row();
-            mode.draw_row(renderer, slot);
-            row_timer.finish_row();
-            renderer.add_list_row_damage(&regions, slot);
-        }
-    }
-    row_timer.print();
-
-    // Note: A scroll moves nearly every row, so that damages the whole list area
-    if scroll_delta != 0 {
-        renderer.add_list_area_damage(&regions);
-    }
-    true
 }
 
 /// What to do with one visible list slot when the rows shown change (e.g. after a query filters the list)
@@ -485,9 +380,11 @@ mod tests {
                 let (mut renderer, mut mode) = make_renderer_and_mode(old_selection);
                 mode.draw_all(&mut renderer, &UserTextInput::new());
                 let old_pixels = renderer.display_buffer.pixels.to_vec();
+                let mut old_row_keys = Vec::new();
+                mode.collect_row_keys(&mut old_row_keys);
                 renderer.clear_damage();
                 mode.selection = new_selection;
-                assert!(redraw_selection_change(&mut mode, &mut renderer, old_selection));
+                redraw_list_rows(&mut mode, &mut renderer, old_selection, &old_row_keys);
                 assert_changes_are_damaged(
                     &renderer,
                     &old_pixels,
@@ -546,7 +443,7 @@ mod tests {
     fn scrolling_matches_a_full_redraw() {
         let (mut renderer, mut mode) = make_renderer_and_mode(ListSelection::new());
         let visible_rows = mode.regions.num_list_rows;
-        let (mut num_partial, mut num_scrolled_partial) = (0, 0);
+        let mut num_scrolled = 0;
 
         // A handful of rows: the ends, around the first scroll, and the middle (so scrolls of many sizes both ways)
         let mut row_idxs = vec![0, 1, visible_rows - 1, visible_rows, visible_rows + 1];
@@ -554,39 +451,29 @@ mod tests {
         row_idxs.dedup();
 
         // Draw each frame in full once, as a snapshot of its pixels
-        let frames: Vec<(ListSelection, Vec<u8>)> = row_idxs
+        let frames: Vec<(ListSelection, Vec<Option<u32>>, Vec<u8>)> = row_idxs
             .iter()
             .map(|&row_idx| {
                 let selection = select(row_idx, visible_rows);
                 reset_background(&mut renderer);
                 mode.selection = selection;
                 mode.draw_all(&mut renderer, &UserTextInput::new());
-                (selection, renderer.display_buffer.pixels.to_vec())
+                let mut row_keys = Vec::new();
+                mode.collect_row_keys(&mut row_keys);
+                (selection, row_keys, renderer.display_buffer.pixels.to_vec())
             })
             .collect();
 
         // Go from each frame to each other one with a partial redraw, and compare to the full draw
-        for (old_idx, (old_selection, old_pixels)) in frames.iter().enumerate() {
-            for (new_idx, (new_selection, expected_pixels)) in frames.iter().enumerate() {
-                let num_scrolled = new_selection.get_scroll().abs_diff(old_selection.get_scroll());
-
+        for (old_idx, (old_selection, old_row_keys, old_pixels)) in frames.iter().enumerate() {
+            for (new_idx, (new_selection, _, expected_pixels)) in frames.iter().enumerate() {
                 renderer.display_buffer.pixels.copy_from_slice(old_pixels);
                 renderer.clear_damage();
                 mode.selection = *new_selection;
-                let is_partial = redraw_selection_change(&mut mode, &mut renderer, *old_selection);
+                redraw_list_rows(&mut mode, &mut renderer, *old_selection, old_row_keys);
 
-                // A scroll of the whole list or more has nothing to re-use, and everything smaller should be handled
                 let (old_row_idx, new_row_idx) = (row_idxs[old_idx], row_idxs[new_idx]);
-                assert_eq!(
-                    is_partial,
-                    num_scrolled < visible_rows,
-                    "moving {old_row_idx} to {new_row_idx}"
-                );
-                if !is_partial {
-                    continue;
-                }
-                num_partial += 1;
-                num_scrolled_partial += (num_scrolled > 0) as usize;
+                num_scrolled += (new_selection.get_scroll() != old_selection.get_scroll()) as usize;
                 assert!(
                     renderer.display_buffer.pixels[..] == expected_pixels[..],
                     "pixels differ after moving selection from {old_row_idx} to {new_row_idx}"
@@ -594,10 +481,7 @@ mod tests {
                 assert_changes_are_damaged(&renderer, old_pixels, &format!("{old_row_idx} to {new_row_idx}"));
             }
         }
-        assert!(
-            num_partial > 0 && num_scrolled_partial > 0,
-            "scrolling cases weren't tested"
-        );
+        assert!(num_scrolled > 0, "scrolling cases weren't tested");
     }
 
     #[test]

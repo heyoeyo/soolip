@@ -103,7 +103,7 @@ impl Mode for SpellcheckMode {
         }
 
         // Note: The footer only shows a note in some cases, so it's often the same as before
-        let mut redraw_flags = RedrawFlags::LIST_AREA;
+        let mut redraw_flags = RedrawFlags::FULL_LIST_AREA;
         if old_note_str.as_deref() != self.results.get_note() {
             redraw_flags |= RedrawFlags::FOOTER;
         }
@@ -118,7 +118,7 @@ impl Mode for SpellcheckMode {
             SelectionChangeRequest::ToStart => results.move_selection_to_start(num_rows),
             SelectionChangeRequest::ToEnd => results.move_selection_to_end(num_rows),
         };
-        RedrawFlags::SELECTION.when(is_moved)
+        RedrawFlags::PARTIAL_LIST_ROWS.when(is_moved)
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
@@ -156,6 +156,13 @@ impl Mode for SpellcheckMode {
 
     fn get_num_visible_rows(&self) -> usize {
         self.results.get_num_visible_rows(self.content_region.num_list_rows)
+    }
+
+    fn get_row_key(&self, slot: usize) -> Option<u32> {
+        // Note: The key is the suggestion's position in the results, so it's only comparable while the results stay
+        // the same. A query change replaces them (and redraws the whole list)
+        let scroll = self.results.selection.get_scroll();
+        (slot < self.get_num_visible_rows()).then(|| (scroll + slot) as u32)
     }
 
     fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {

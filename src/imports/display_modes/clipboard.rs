@@ -582,7 +582,7 @@ impl Mode for ClipboardMode {
         self.order_by_query(query_str);
 
         // Note: The tabs are only drawn differently when focus moved
-        let mut redraw_flags = RedrawFlags::LIST_ROWS | RedrawFlags::FOOTER;
+        let mut redraw_flags = RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER;
         if self.is_query_focused != was_query_focused {
             redraw_flags |= RedrawFlags::HEADER;
         }
@@ -627,7 +627,7 @@ impl Mode for ClipboardMode {
         self.move_tab(delta, query_str);
 
         // Note: The new tab changes the list (and so the selected entry shown in the footer), but not the query box
-        Some(RedrawFlags::HEADER | RedrawFlags::LIST_AREA | RedrawFlags::FOOTER)
+        Some(RedrawFlags::HEADER | RedrawFlags::FULL_LIST_AREA | RedrawFlags::FOOTER)
     }
 
     /// Saves the selected entry as the newest favorite (saving the favorites to file), then shows the Favorite tab
@@ -705,7 +705,7 @@ impl Mode for ClipboardMode {
             SelectionChangeRequest::ToEnd => self.selection.move_to_end(num_query_results, num_list_rows),
         };
         RedrawFlags::HEADER.when(is_focus_changed)
-            | (RedrawFlags::SELECTION | RedrawFlags::FOOTER).when(is_selection_changed)
+            | (RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER).when(is_selection_changed)
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
@@ -1171,7 +1171,7 @@ mod tests {
 
         // Left goes to the (empty) favorites tab, and another left wraps around to the last tab (Text)
         // Note: Changing tab redraws the header, list and footer, but never the query box
-        let tab_change_flags = Some(RedrawFlags::HEADER | RedrawFlags::LIST_AREA | RedrawFlags::FOOTER);
+        let tab_change_flags = Some(RedrawFlags::HEADER | RedrawFlags::FULL_LIST_AREA | RedrawFlags::FOOTER);
         assert_eq!(mode.on_horizontal_arrow(-1, ""), tab_change_flags);
         assert!(mode.order.is_empty());
         assert_eq!(mode.on_horizontal_arrow(-1, ""), tab_change_flags);

@@ -7,7 +7,7 @@ use imports::display_modes::{ActiveMode, DisplayModeData, EnterAction, Selection
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
 use imports::list_selection::ListSelection;
-use imports::redraw::{RedrawFlags, redraw_list_rows, redraw_selection_change};
+use imports::redraw::{RedrawFlags, redraw_list_rows};
 use imports::renderer::Renderer;
 use imports::system_access::{paste_from_clipboard, spawn_self};
 use imports::user_input::UserTextInput;
@@ -104,34 +104,32 @@ impl LauncherState {
         let mut is_drawn = false;
         if let Some(last_drawn_selection) = self.last_drawn_selection {
             if redraw_flags.is_partial() {
-                // Mode's list: all rows re-done if the contents changed, otherwise just the selection changes
+                // Mode's list: all rows re-done if flagged, otherwise only those that changed (filtering, selection
+                // or scrolling)
                 let mode = self.mode_data.get_mut();
                 is_drawn = true;
-                if redraw_flags.contains(RedrawFlags::LIST_AREA) {
+                if redraw_flags.contains(RedrawFlags::FULL_LIST_AREA) {
                     self.renderer.clear_list_area(&mode.get_content_regions());
                     mode.draw_list(&mut self.renderer);
-                } else if redraw_flags.contains(RedrawFlags::LIST_ROWS) {
-                    // Note: This also covers any selection change flagged in the same frame
+                } else if redraw_flags.contains(RedrawFlags::PARTIAL_LIST_ROWS) {
                     redraw_list_rows(
                         mode,
                         &mut self.renderer,
                         last_drawn_selection,
                         &self.last_drawn_row_keys,
                     );
-                } else if redraw_flags.contains(RedrawFlags::SELECTION) {
-                    is_drawn = redraw_selection_change(mode, &mut self.renderer, last_drawn_selection);
                 }
 
                 // Header & footer
-                if is_drawn && redraw_flags.contains(RedrawFlags::HEADER) {
+                if redraw_flags.contains(RedrawFlags::HEADER) {
                     mode.update_header(&mut self.renderer);
                 }
-                if is_drawn && redraw_flags.contains(RedrawFlags::FOOTER) {
-                    // Note: When rows were just re-filtered, the footer is the same if the same entry is still selected
+                if redraw_flags.contains(RedrawFlags::FOOTER) {
+                    // Note: When only the rows changed, the footer is the same if the same entry is still selected
                     // (the clipboard's age text may go stale, which is fine). A selection with no key never matches
                     let selected_row_key = mode.get_selected_row_key();
-                    let is_footer_unchanged = redraw_flags.contains(RedrawFlags::LIST_ROWS)
-                        && !redraw_flags.contains(RedrawFlags::LIST_AREA)
+                    let is_footer_unchanged = redraw_flags.contains(RedrawFlags::PARTIAL_LIST_ROWS)
+                        && !redraw_flags.contains(RedrawFlags::FULL_LIST_AREA)
                         && selected_row_key.is_some()
                         && selected_row_key == self.last_drawn_selected_row_key;
                     if !is_footer_unchanged {
@@ -141,12 +139,12 @@ impl LauncherState {
                 }
 
                 // Query box
-                if is_drawn && redraw_flags.contains(RedrawFlags::QUERY) {
+                if redraw_flags.contains(RedrawFlags::QUERY) {
                     mode.update_query_text(&mut self.renderer, &self.user_input);
                 }
 
                 // Outer-most border (used to indicate focus)
-                if is_drawn && redraw_flags.contains(RedrawFlags::BORDER) {
+                if redraw_flags.contains(RedrawFlags::BORDER) {
                     self.renderer.draw_focus_border(self.is_focused);
                 }
             }
@@ -158,7 +156,7 @@ impl LauncherState {
             self.mode_data.get_mut().draw_all(&mut self.renderer, &self.user_input);
         }
 
-        // Remember what the list looked like, so the next selection change can be compared against it
+        // Remember what the list looked like, so the next list change can be compared against it
         let mode = self.mode_data.get_mut();
         self.last_drawn_selection = Some(mode.get_list_selection());
         mode.collect_row_keys(&mut self.last_drawn_row_keys);

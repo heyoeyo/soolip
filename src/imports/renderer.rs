@@ -398,12 +398,6 @@ impl Renderer {
         self.add_damage(list_area);
     }
 
-    /// Marks everything under the header as changed (for list redraws, which draw rows directly into the buffer)
-    pub fn add_list_area_damage(&mut self, regions: &ContentRegions) {
-        let list_area = self.get_list_area_rect(regions);
-        self.add_damage(list_area);
-    }
-
     /// Marks the row in visible slot `slot` as changed, along with the gaps above & below it (which a selection
     /// highlight reaches into)
     pub fn add_list_row_damage(&mut self, regions: &ContentRegions, slot: usize) {

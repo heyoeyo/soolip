@@ -151,7 +151,7 @@ impl Mode for CalculatorMode {
         self.preview_state = CalcPreviewState::for_expression(query_str.trim());
 
         // Note: The history list itself doesn't depend on the query, so it only needs a redraw if the selection moved
-        RedrawFlags::HEADER | RedrawFlags::SELECTION.when(was_selected)
+        RedrawFlags::HEADER | RedrawFlags::PARTIAL_LIST_ROWS.when(was_selected)
     }
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags {
@@ -161,7 +161,7 @@ impl Mode for CalculatorMode {
             SelectionChangeRequest::ToStart => self.history.move_selection_to_start(num_rows),
             SelectionChangeRequest::ToEnd => self.history.move_selection_to_end(num_rows),
         };
-        RedrawFlags::SELECTION.when(is_moved)
+        RedrawFlags::PARTIAL_LIST_ROWS.when(is_moved)
     }
 
     /// A selected history row is recalled; otherwise the live expression is saved.
@@ -251,6 +251,13 @@ impl Mode for CalculatorMode {
     fn get_num_visible_rows(&self) -> usize {
         self.history
             .get_num_visible_rows(self.layout.content_region.num_list_rows)
+    }
+
+    fn get_row_key(&self, slot: usize) -> Option<u32> {
+        // Note: The key is the entry's position in the history, which only stays meaningful while the history is the
+        // same (a new entry is saved with a full redraw)
+        let scroll = self.history.get_list_selection().get_scroll();
+        (slot < self.get_num_visible_rows()).then(|| (scroll + slot) as u32)
     }
 
     fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {

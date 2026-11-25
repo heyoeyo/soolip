@@ -133,7 +133,7 @@ impl Mode for AppSearchMode {
 
     fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
         self.apps_list.order_by_query(query_str);
-        RedrawFlags::LIST_ROWS | RedrawFlags::FOOTER
+        RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER
     }
 
     fn get_row_key(&self, slot: usize) -> Option<u32> {
@@ -150,7 +150,7 @@ impl Mode for AppSearchMode {
             SelectionChangeRequest::ToStart => self.apps_list.move_selection_to_start(num_rows),
             SelectionChangeRequest::ToEnd => self.apps_list.move_selection_to_end(num_rows),
         };
-        (RedrawFlags::SELECTION | RedrawFlags::FOOTER).when(is_moved)
+        (RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER).when(is_moved)
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
