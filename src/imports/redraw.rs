@@ -198,9 +198,10 @@ pub fn redraw_selection_change(
 /// What to do with one visible list slot when the rows shown change (e.g. after a query filters the list)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RowAction {
-    Keep,  // Already on screen exactly as it should be
-    Draw,  // Needs its background and foreground drawn
-    Clear, // Was in use, but there's no row for it anymore
+    Keep,            // Already on screen exactly as it should be
+    CopyFrom(usize), // On screen in this other slot, so the row's pixels can be copied over
+    Draw,            // Needs its background and foreground drawn
+    Clear,           // Was in use, but there's no row for it anymore
 }
 
 /// Works out what each slot needs, given the row keys (see `Mode::get_row_key`) shown at the last draw and now
@@ -208,24 +209,46 @@ pub enum RowAction {
 /// Note: Slots that gain or lose the selection highlight are always drawn. A slot that stays selected (with the same
 /// key) is kept, which is why `redraw_list_rows` leaves the gaps around it alone. Slots without a key can't be
 /// compared, so are drawn
+/// Note: A row that moved to another slot is copied from where it was, unless it's selected (before or after, as the
+/// highlight reaches into the gaps around it). All copies in one plan move the same way (up or down), so they can be
+/// done in an order where no copy overwrites a row that is still waiting to be copied. Keys are expected to be unique
 pub fn plan_row_updates(
     old_row_keys: &[Option<u32>],
     new_row_keys: &[Option<u32>],
     old_selected_slot: Option<usize>,
     new_selected_slot: Option<usize>,
 ) -> Vec<RowAction> {
+    let mut is_moving_up: Option<bool> = None; // Set by the first copy
     (0..old_row_keys.len().max(new_row_keys.len()))
         .map(|slot| {
-            let Some(new_key) = new_row_keys.get(slot) else {
+            let Some(&new_key) = new_row_keys.get(slot) else {
                 return RowAction::Clear;
             };
-            let is_same_key = new_key.is_some() && old_row_keys.get(slot) == Some(new_key);
-            let is_selection_changed = (Some(slot) == old_selected_slot) != (Some(slot) == new_selected_slot);
-            if is_same_key && !is_selection_changed {
-                RowAction::Keep
-            } else {
-                RowAction::Draw
+            let Some(new_key) = new_key else {
+                return RowAction::Draw;
+            };
+
+            // Same row as before, in the same slot
+            let is_new_selected = Some(slot) == new_selected_slot;
+            if old_row_keys.get(slot) == Some(&Some(new_key)) {
+                let is_selection_changed = (Some(slot) == old_selected_slot) != is_new_selected;
+                return if is_selection_changed {
+                    RowAction::Draw
+                } else {
+                    RowAction::Keep
+                };
             }
+
+            // Same row as before, but in a different slot
+            let Some(old_slot) = old_row_keys.iter().position(|&old_key| old_key == Some(new_key)) else {
+                return RowAction::Draw;
+            };
+            let is_old_selected = Some(old_slot) == old_selected_slot;
+            let is_up = old_slot > slot;
+            if is_old_selected || is_new_selected || *is_moving_up.get_or_insert(is_up) != is_up {
+                return RowAction::Draw;
+            }
+            RowAction::CopyFrom(old_slot)
         })
         .collect()
 }
@@ -271,11 +294,32 @@ pub fn redraw_list_rows(
         renderer.redraw_list_gap(&regions, gap_idx, num_new_rows);
     }
 
-    // Draw rows, with the selected one last since its highlight reaches into the gaps around it
+    // Copy the rows that moved, before anything is drawn over the rows they come from
+    // Note: Copies all move the same way. Going up, the top one goes first, and going down the bottom one does, so
+    // no copy overwrites a row that's still waiting to be copied
+    let mut copies: Vec<(usize, usize)> = row_actions
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, &action)| match action {
+            RowAction::CopyFrom(from_slot) => Some((slot, from_slot)),
+            _ => None,
+        })
+        .collect();
+    if copies.first().is_some_and(|&(slot, from_slot)| from_slot < slot) {
+        copies.reverse();
+    }
+    for (slot, from_slot) in copies {
+        let from_rect = regions.get_list_row_rect(from_slot);
+        let to_rect = regions.get_list_row_rect(slot);
+        renderer.display_buffer.copy_rows(to_rect.h, from_rect.y, to_rect.y);
+        renderer.add_list_row_damage(&regions, slot);
+    }
+
+    // Draw the other rows, with the selected one last since its highlight reaches into the gaps around it
     let mut row_timer = DebugRowRenderTimer::default();
     for (slot, &action) in row_actions.iter().enumerate() {
         match action {
-            RowAction::Keep => {}
+            RowAction::Keep | RowAction::CopyFrom(_) => {}
             RowAction::Clear => {
                 renderer.draw_list_row_background(regions.get_list_row_rect(slot), false);
                 renderer.add_list_row_damage(&regions, slot);
@@ -559,7 +603,30 @@ mod tests {
     #[test]
     fn row_plan_keeps_only_unchanged_rows() {
         let keys = |ids: &[u32]| ids.iter().map(|&id| Some(id)).collect::<Vec<_>>();
-        use RowAction::{Clear, Draw, Keep};
+        use RowAction::{Clear, CopyFrom, Draw, Keep};
+
+        // Rows that moved are copied, when they all move the same way
+        assert_eq!(
+            plan_row_updates(&keys(&[1, 2, 3, 4, 5]), &keys(&[1, 3, 5]), None, None),
+            [Keep, CopyFrom(2), CopyFrom(4), Clear, Clear]
+        );
+        assert_eq!(
+            plan_row_updates(&keys(&[1, 2]), &keys(&[9, 1, 2]), None, None),
+            [Draw, CopyFrom(0), CopyFrom(1)]
+        );
+        assert_eq!(
+            plan_row_updates(&keys(&[1, 2, 3]), &keys(&[2, 1]), None, None),
+            [CopyFrom(1), Draw, Clear]
+        );
+        // A row that is selected (before or after) is drawn instead of copied
+        assert_eq!(
+            plan_row_updates(&keys(&[1, 2, 3]), &keys(&[2, 3]), Some(1), None),
+            [Draw, CopyFrom(2), Clear]
+        );
+        assert_eq!(
+            plan_row_updates(&keys(&[1, 2, 3]), &keys(&[2, 3]), None, Some(1)),
+            [CopyFrom(1), Draw, Clear]
+        );
 
         // Shrinking: matching leading rows are kept (even the selected one), the rest is cleared
         assert_eq!(
