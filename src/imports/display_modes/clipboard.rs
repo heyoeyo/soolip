@@ -356,6 +356,7 @@ pub struct ClipboardMode {
     entry_lower_buf: String,         // Scratch space for each entry's lowercase text while filtering
     ui_icons: CBUiIcons,
     last_drawn_tab: Option<(ClipboardTab, bool)>, // Prior tab draw state used to avoid unneeded re-renders
+    tab_generation: u16,                          // Increments on tab switch, used for efficient row re-rendering
 }
 
 impl ClipboardMode {
@@ -393,6 +394,7 @@ impl ClipboardMode {
             entry_lower_buf: String::with_capacity(256),
             ui_icons,
             last_drawn_tab: None,
+            tab_generation: 0,
         };
         mode.order_by_query("");
         mode
@@ -476,6 +478,7 @@ impl ClipboardMode {
             .unwrap_or(0);
         let new_tab_idx = (tab_idx as isize + delta).rem_euclid(num_tabs) as usize;
         self.active_tab = ClipboardTab::TABS[new_tab_idx];
+        self.tab_generation = self.tab_generation.wrapping_add(1);
         self.order_by_query(query_str);
     }
 
@@ -590,8 +593,11 @@ impl Mode for ClipboardMode {
     }
 
     fn get_row_key(&self, slot: usize) -> Option<u32> {
-        // Note: Keys are entry indices within the active tab's list. Changing tab redraws the whole list
-        self.order.get(self.selection.get_scroll() + slot).copied()
+        // Note: The key is the entry index within the active tab's list, so it's only comparable within one tab. The
+        // generation (upper bits) changes on a tab switch, so then no key matches and every row is drawn again (but
+        // rows that stay empty aren't touched). Note: Entry indices are small (history is capped), so 16 bits is plenty
+        let entry_idx = *self.order.get(self.selection.get_scroll() + slot)?;
+        Some((self.tab_generation as u32) << 16 | entry_idx)
     }
 
     fn get_mode_indicator(&self) -> ModeIndicator<'_> {
@@ -627,7 +633,7 @@ impl Mode for ClipboardMode {
         self.move_tab(delta, query_str);
 
         // Note: The new tab changes the list (and so the selected entry shown in the footer), but not the query box
-        Some(RedrawFlags::HEADER | RedrawFlags::FULL_LIST_AREA | RedrawFlags::FOOTER)
+        Some(RedrawFlags::HEADER | RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER)
     }
 
     /// Saves the selected entry as the newest favorite (saving the favorites to file), then shows the Favorite tab
@@ -650,6 +656,7 @@ impl Mode for ClipboardMode {
         self.save_favorites();
 
         self.active_tab = ClipboardTab::Favorite;
+        self.tab_generation = self.tab_generation.wrapping_add(1);
         self.is_query_focused = false;
         self.order_by_query(query_str);
         true
@@ -1171,7 +1178,7 @@ mod tests {
 
         // Left goes to the (empty) favorites tab, and another left wraps around to the last tab (Text)
         // Note: Changing tab redraws the header, list and footer, but never the query box
-        let tab_change_flags = Some(RedrawFlags::HEADER | RedrawFlags::FULL_LIST_AREA | RedrawFlags::FOOTER);
+        let tab_change_flags = Some(RedrawFlags::HEADER | RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER);
         assert_eq!(mode.on_horizontal_arrow(-1, ""), tab_change_flags);
         assert!(mode.order.is_empty());
         assert_eq!(mode.on_horizontal_arrow(-1, ""), tab_change_flags);
