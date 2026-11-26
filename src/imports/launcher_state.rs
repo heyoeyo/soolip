@@ -270,6 +270,8 @@ impl LauncherState {
                 if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
                     appsearch.clear_caches();
                     needs_full_redraw = true;
+                } else {
+                    needs_full_redraw = self.mode_data.get_mut().on_clear_caches();
                 }
             }
             KeyAction::DebugDesktopEntry => {

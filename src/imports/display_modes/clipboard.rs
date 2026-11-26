@@ -6,6 +6,7 @@ use std::fmt::Write;
 use std::path::PathBuf;
 
 use crate::imports;
+use imports::caching::cb_icon_cache::clear_cb_icon_cache_file;
 use imports::config::{clipboard as cbconf, shared as sconf};
 use imports::daemon::ipc::{DaemonRequest, send_request};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
@@ -637,6 +638,14 @@ impl Mode for ClipboardMode {
 
         // Note: The new tab changes the list (and so the selected entry shown in the footer), but not the query box
         Some(RedrawFlags::HEADER | RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER)
+    }
+
+    /// Removes the saved icon cache, so the next launch renders the icons again
+    fn on_clear_caches(&mut self) -> bool {
+        if let Err(err) = clear_cb_icon_cache_file() {
+            eprintln!("Failed to clear the clipboard icon cache: {err}");
+        }
+        false
     }
 
     /// Saves the selected entry as the newest favorite (saving the favorites to file), then shows the Favorite tab

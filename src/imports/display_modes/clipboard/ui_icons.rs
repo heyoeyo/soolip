@@ -2,12 +2,15 @@
 //! them, so they're all loaded up front at their true sizes (no atlas, slots or lazy loading).
 
 use crate::imports;
+use imports::caching::cb_icon_cache::{load_icon_pixels, save_icon_pixels};
 use imports::config::{clipboard as cbconf, shared as sconf};
 use imports::icons::pixel_ops::render_svg_data;
 use imports::pixel_buffer::BYTES_PER_PIXEL;
 use imports::renderer::ModeIndicator;
 
 use super::store::EntryKind;
+
+const NUM_ICONS: usize = 9;
 
 const MAGENTA_BGRA: [u8; BYTES_PER_PIXEL] = [255, 0, 255, 255]; // Opaque (so also valid premultiplied)
 
@@ -18,18 +21,19 @@ pub struct UiIconData {
 }
 
 impl UiIconData {
-    /// Renders the SVG at `size_px` x `size_px`. If it can't be rendered, it's a magenta square instead
-    fn load(svg_bytes: &[u8], size_px: i32) -> Self {
-        let mut icon = Self::make_placeholder(size_px);
-        if render_svg_data(svg_bytes, size_px, &mut icon.pixels).is_none() {
-            // Note: A failed load can leave the pixels partly written
-            icon = Self::make_placeholder(size_px);
-        }
-        icon
+    /// Renders the SVG at `size_px` x `size_px`. Returns None if it can't be rendered
+    fn render(svg_bytes: &[u8], size_px: i32) -> Option<Self> {
+        let mut pixels = vec![0; Self::get_byte_len(size_px)];
+        render_svg_data(svg_bytes, size_px, &mut pixels)?;
+        Some(Self { pixels, size_px })
+    }
+
+    fn get_byte_len(size_px: i32) -> usize {
+        size_px as usize * size_px as usize * BYTES_PER_PIXEL
     }
 
     fn make_placeholder(size_px: i32) -> Self {
-        let mut pixels = vec![0; size_px as usize * size_px as usize * BYTES_PER_PIXEL];
+        let mut pixels = vec![0; Self::get_byte_len(size_px)];
         for px in pixels.chunks_exact_mut(BYTES_PER_PIXEL) {
             px.copy_from_slice(&MAGENTA_BGRA);
         }
@@ -59,21 +63,80 @@ pub struct CBUiIcons {
 }
 
 impl CBUiIcons {
-    /// Renders all of the (baked-in) icons
-    pub fn load() -> Self {
+    /// The (svg bytes, size) of every icon, in the order they're stored in the cache file
+    fn get_icon_specs() -> [(&'static [u8], i32); NUM_ICONS] {
         let kind_size = cbconf::KIND_ICON_SIZE;
         let arrow_size = cbconf::TAB_ARROW_ICON_SIZE;
+        [
+            (cbconf::TAB_L_ARROW_ICON_BYTES, arrow_size),
+            (cbconf::TAB_R_ARROW_ICON_BYTES, arrow_size),
+            (cbconf::MODE_ICON_BYTES, sconf::MODE_ICON_SIZE),
+            (cbconf::KIND_ICON_SMALL_TEXT_BYTES, kind_size),
+            (cbconf::KIND_ICON_LARGE_TEXT_BYTES, kind_size),
+            (cbconf::KIND_ICON_URL_BYTES, kind_size),
+            (cbconf::KIND_ICON_PATH_BYTES, kind_size),
+            (cbconf::KIND_ICON_MULTI_PATH_BYTES, kind_size),
+            (cbconf::FAVICON_BYTES, cbconf::FAVORITE_ICON_SIZE),
+        ]
+    }
 
+    /// Loads all of the icons from the icon cache file, or renders the (baked-in) SVGs if there's no usable cache.
+    /// An icon that can't be rendered is a magenta square (and keeps the rendered icons from being cached)
+    pub fn load() -> Self {
+        let specs = Self::get_icon_specs();
+        let total_len: usize = specs
+            .iter()
+            .map(|&(_, size_px)| UiIconData::get_byte_len(size_px))
+            .sum();
+
+        let icons = match load_icon_pixels(total_len) {
+            Some(all_pixels) => {
+                // Split the cached bytes back into icons
+                let mut remaining_pixels = all_pixels.as_slice();
+                specs.map(|(_, size_px)| {
+                    let (icon_pixels, rest) = remaining_pixels.split_at(UiIconData::get_byte_len(size_px));
+                    remaining_pixels = rest;
+                    UiIconData { pixels: icon_pixels.to_vec(), size_px }
+                })
+            }
+            None => {
+                let mut all_rendered = true;
+                let icons = specs.map(|(svg_bytes, size_px)| {
+                    UiIconData::render(svg_bytes, size_px).unwrap_or_else(|| {
+                        all_rendered = false;
+                        UiIconData::make_placeholder(size_px)
+                    })
+                });
+                if all_rendered {
+                    // Note: Failing to save only costs the next launch a re-render
+                    let all_pixels: Vec<u8> = icons.iter().flat_map(|icon| icon.pixels.iter().copied()).collect();
+                    let _ = save_icon_pixels(&all_pixels);
+                }
+                icons
+            }
+        };
+
+        let [
+            arrow_left,
+            arrow_right,
+            mode_indicator,
+            small_text,
+            large_text,
+            url,
+            path,
+            multi_path,
+            favorite,
+        ] = icons;
         Self {
-            arrow_left: UiIconData::load(cbconf::TAB_L_ARROW_ICON_BYTES, arrow_size),
-            arrow_right: UiIconData::load(cbconf::TAB_R_ARROW_ICON_BYTES, arrow_size),
-            mode_indicator: UiIconData::load(cbconf::MODE_ICON_BYTES, sconf::MODE_ICON_SIZE),
-            small_text: UiIconData::load(cbconf::KIND_ICON_SMALL_TEXT_BYTES, kind_size),
-            large_text: UiIconData::load(cbconf::KIND_ICON_LARGE_TEXT_BYTES, kind_size),
-            url: UiIconData::load(cbconf::KIND_ICON_URL_BYTES, kind_size),
-            path: UiIconData::load(cbconf::KIND_ICON_PATH_BYTES, kind_size),
-            multi_path: UiIconData::load(cbconf::KIND_ICON_MULTI_PATH_BYTES, kind_size),
-            favorite: UiIconData::load(cbconf::FAVICON_BYTES, cbconf::FAVORITE_ICON_SIZE),
+            mode_indicator,
+            small_text,
+            large_text,
+            url,
+            path,
+            multi_path,
+            favorite,
+            arrow_left,
+            arrow_right,
         }
     }
 

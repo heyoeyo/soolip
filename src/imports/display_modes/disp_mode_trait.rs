@@ -78,6 +78,12 @@ pub trait Mode {
         false
     }
 
+    /// Ctrl+R was pressed (remove the mode's saved cache files). Returns true if anything changed on screen (so a
+    /// redraw is needed). By default nothing happens
+    fn on_clear_caches(&mut self) -> bool {
+        false
+    }
+
     /// Adjust selection of current mode. Returns what needs redrawing as a result
     fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags;
 

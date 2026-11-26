@@ -9,6 +9,7 @@ use wl_seat::WlSeat;
 mod imports;
 use imports::caching::appsearch_cache::clear_app_cache_file;
 use imports::caching::binary_io::get_cache_folder_path;
+use imports::caching::cb_icon_cache::clear_cb_icon_cache_file;
 use imports::caching::icon_theme_cache::clear_icon_theme_cache_file;
 use imports::config as conf;
 use imports::daemon::run_clipboard_daemon;
@@ -83,6 +84,11 @@ fn main() {
                 Ok(true) => println!("Cleared the icon theme cache"),
                 Ok(false) => println!("No icon theme cache to clear"),
                 Err(err) => eprintln!("Failed to clear the icon theme cache: {err}"),
+            }
+            match clear_cb_icon_cache_file() {
+                Ok(true) => println!("Cleared the clipboard icon cache"),
+                Ok(false) => println!("No clipboard icon cache to clear"),
+                Err(err) => eprintln!("Failed to clear the clipboard icon cache: {err}"),
             }
             println!("@ {}", get_cache_folder_path());
             return;

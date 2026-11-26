@@ -22,12 +22,12 @@ pub struct IconLoader {
 
 impl IconLoader {
     pub fn new(icon_size_px: i32) -> Self {
-        let init_capacity = BYTES_PER_PIXEL * 1024 * 1024;
+        // Note: The scratch buffers start empty and grow on first use, so nothing is allocated if no icons get loaded
         Self {
             size_px: icon_size_px,
             theming: None,
-            load_cache: Vec::with_capacity(init_capacity),
-            full_png_buffer: Vec::with_capacity(init_capacity),
+            load_cache: Vec::new(),
+            full_png_buffer: Vec::new(),
         }
     }
 
