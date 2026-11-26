@@ -3,7 +3,7 @@ use imports::pixel_buffer::BYTES_PER_PIXEL;
 
 /// Renders SVG `svg` (the file's bytes) at `size_px` x `size_px` as pre-multiplied
 /// BGRA bytes into `dst`. Returns `None` if the SVG can't be parsed.
-pub(super) fn render_svg_data(svg: &[u8], size_px: i32, dst: &mut [u8]) -> Option<()> {
+pub fn render_svg_data(svg: &[u8], size_px: i32, dst: &mut [u8]) -> Option<()> {
     let tree = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default()).ok()?;
 
     // For convenience

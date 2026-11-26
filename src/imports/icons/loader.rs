@@ -7,7 +7,6 @@ use crate::imports;
 use imports::config::shared as sconf;
 use imports::icons::pixel_ops::{premultiply_alpha, render_svg_data, resize_with_avg};
 use imports::icons::theme_index::IconThemeIndex;
-use imports::icons::types::IconSource;
 use imports::pixel_buffer::BYTES_PER_PIXEL;
 
 /// Helper used to load icon data without excessive memory allocations
@@ -43,14 +42,6 @@ impl IconLoader {
             }
             theme_index
         })
-    }
-
-    /// Load an icon from the given source into the given buffer
-    pub fn load_from_source(&mut self, source: &IconSource, size_px: i32, into_buf: &mut [u8]) -> Option<()> {
-        match source {
-            IconSource::Named(name) => self.load_named_icon(name, size_px, into_buf),
-            IconSource::Embedded(svg_bytes) => render_svg_data(svg_bytes, size_px, into_buf),
-        }
     }
 
     /// Loads the icon named by a `.desktop` `Icon=` value as `size_px` x `size_px`

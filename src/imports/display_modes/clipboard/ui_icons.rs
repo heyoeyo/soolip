@@ -3,8 +3,7 @@
 
 use crate::imports;
 use imports::config::{clipboard as cbconf, shared as sconf};
-use imports::icons::loader::IconLoader;
-use imports::icons::types::IconSource;
+use imports::icons::pixel_ops::render_svg_data;
 use imports::pixel_buffer::BYTES_PER_PIXEL;
 use imports::renderer::ModeIndicator;
 
@@ -19,10 +18,10 @@ pub struct UiIconData {
 }
 
 impl UiIconData {
-    /// Loads the icon at `size_px` x `size_px`. If it can't be loaded, it's a magenta square instead
-    fn load(loader: &mut IconLoader, source: IconSource, size_px: i32) -> Self {
+    /// Renders the SVG at `size_px` x `size_px`. If it can't be rendered, it's a magenta square instead
+    fn load(svg_bytes: &[u8], size_px: i32) -> Self {
         let mut icon = Self::make_placeholder(size_px);
-        if loader.load_from_source(&source, size_px, &mut icon.pixels).is_none() {
+        if render_svg_data(svg_bytes, size_px, &mut icon.pixels).is_none() {
             // Note: A failed load can leave the pixels partly written
             icon = Self::make_placeholder(size_px);
         }
@@ -60,37 +59,25 @@ pub struct CBUiIcons {
 }
 
 impl CBUiIcons {
-    /// Loads all of the icons (the first load also builds the loader's theme index)
-    pub fn load(loader: &mut IconLoader) -> Self {
-        let embedded = |svg_bytes: &'static [u8]| IconSource::Embedded(svg_bytes);
+    /// Renders all of the (baked-in) icons
+    pub fn load() -> Self {
         let kind_size = cbconf::KIND_ICON_SIZE;
+        let arrow_size = cbconf::TAB_ARROW_ICON_SIZE;
 
         Self {
-            arrow_left: UiIconData::load(
-                loader,
-                IconSource::Embedded(cbconf::TAB_L_ARROW_ICON_BYTES),
-                cbconf::TAB_ARROW_ICON_SIZE,
-            ),
-            arrow_right: UiIconData::load(
-                loader,
-                IconSource::Embedded(cbconf::TAB_R_ARROW_ICON_BYTES),
-                cbconf::TAB_ARROW_ICON_SIZE,
-            ),
-            mode_indicator: UiIconData::load(loader, embedded(cbconf::MODE_ICON_BYTES), sconf::MODE_ICON_SIZE),
-            small_text: UiIconData::load(loader, embedded(cbconf::KIND_ICON_SMALL_TEXT_BYTES), kind_size),
-            large_text: UiIconData::load(loader, embedded(cbconf::KIND_ICON_LARGE_TEXT_BYTES), kind_size),
-            url: UiIconData::load(loader, embedded(cbconf::KIND_ICON_URL_BYTES), kind_size),
-            path: UiIconData::load(loader, embedded(cbconf::KIND_ICON_PATH_BYTES), kind_size),
-            multi_path: UiIconData::load(loader, embedded(cbconf::KIND_ICON_MULTI_PATH_BYTES), kind_size),
-            favorite: UiIconData::load(
-                loader,
-                IconSource::Embedded(cbconf::FAVICON_BYTES),
-                cbconf::FAVORITE_ICON_SIZE,
-            ),
+            arrow_left: UiIconData::load(cbconf::TAB_L_ARROW_ICON_BYTES, arrow_size),
+            arrow_right: UiIconData::load(cbconf::TAB_R_ARROW_ICON_BYTES, arrow_size),
+            mode_indicator: UiIconData::load(cbconf::MODE_ICON_BYTES, sconf::MODE_ICON_SIZE),
+            small_text: UiIconData::load(cbconf::KIND_ICON_SMALL_TEXT_BYTES, kind_size),
+            large_text: UiIconData::load(cbconf::KIND_ICON_LARGE_TEXT_BYTES, kind_size),
+            url: UiIconData::load(cbconf::KIND_ICON_URL_BYTES, kind_size),
+            path: UiIconData::load(cbconf::KIND_ICON_PATH_BYTES, kind_size),
+            multi_path: UiIconData::load(cbconf::KIND_ICON_MULTI_PATH_BYTES, kind_size),
+            favorite: UiIconData::load(cbconf::FAVICON_BYTES, cbconf::FAVORITE_ICON_SIZE),
         }
     }
 
-    /// All placeholders, for tests (which have no loader)
+    /// All placeholders, for tests
     #[cfg(test)]
     pub fn new_placeholders() -> Self {
         let kind_size = cbconf::KIND_ICON_SIZE;

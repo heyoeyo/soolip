@@ -371,7 +371,7 @@ impl ClipboardMode {
             ClipboardStore::load_from_favorites_file(),
             get_favorites_path(),
             renderer.layout.get_content_regions(cbconf::HEADER_HEIGHT_NROWS),
-            CBUiIcons::load(&mut renderer.icon_loader),
+            CBUiIcons::load(),
         )
     }
 
