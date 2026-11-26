@@ -102,11 +102,6 @@ impl AppSearchMode {
         self.apps_list.get_num_queried()
     }
 
-    /// Saves anything worth keeping for the next launch (e.g. newly loaded icons). Call this before exiting
-    pub fn save_caches(&self) {
-        self.icons.save_cache_if_changed();
-    }
-
     /// Prints (and shows a notification of) where the selected app's desktop file is
     pub fn debug_desktop_entry(&self, icon_loader: &mut IconLoader) {
         if let Some((app, details)) = self.apps_list.get_selection() {
@@ -122,6 +117,11 @@ impl AppSearchMode {
 }
 
 impl Mode for AppSearchMode {
+    /// Saves the icons that were newly loaded this run
+    fn save_caches(&self) {
+        self.icons.save_cache_if_changed();
+    }
+
     /// Throws away the saved caches (and what was loaded from them), so everything is loaded again from scratch.
     /// Note: The app list itself isn't re-scanned until the next launch, only the icons are reloaded right away
     fn on_clear_caches(&mut self) -> bool {

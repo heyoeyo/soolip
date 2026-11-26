@@ -78,6 +78,10 @@ pub trait Mode {
         false
     }
 
+    /// The process is about to exit: save anything worth keeping for the next launch (e.g. newly loaded icons or
+    /// history). By default nothing is saved
+    fn save_caches(&self) {}
+
     /// Ctrl+R was pressed (remove the mode's saved cache files). Returns true if anything changed on screen (so a
     /// redraw is needed). By default nothing happens
     fn on_clear_caches(&mut self) -> bool {

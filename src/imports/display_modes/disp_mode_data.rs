@@ -162,9 +162,13 @@ impl DisplayModeData {
     /// Lets the modes save anything worth keeping for the next launch. Call this before exiting
     /// Note: This includes modes that aren't being shown (e.g. the app list when in calculator mode)
     pub fn save_caches(&self) {
-        if let DisplayModeData::Launcher(modes) = self {
-            modes.appsearch.save_caches();
-            modes.calculator.save_caches();
+        match self {
+            DisplayModeData::Launcher(modes) => {
+                modes.appsearch.save_caches();
+                modes.spellcheck.save_caches();
+                modes.calculator.save_caches();
+            }
+            DisplayModeData::Clipboard { mode } => mode.save_caches(),
         }
     }
 

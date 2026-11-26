@@ -89,11 +89,6 @@ impl CalculatorMode {
         text_bounds.get_clipped(self.layout.content_region.header_rect)
     }
 
-    /// Saves the history for the next launch (only if it changed)
-    pub fn save_caches(&self) {
-        self.history.save_if_changed();
-    }
-
     /// Whether `query_str` is a complete expression that evaluates to a valid result
     pub fn is_valid_expression(query_str: &str) -> bool {
         evaluate(query_str.trim()).is_ok()
@@ -141,6 +136,11 @@ fn draw_history_row(renderer: &mut Renderer, row_rect: Rect, expr_str: &str, res
 }
 
 impl Mode for CalculatorMode {
+    /// Saves the history (only if it changed)
+    fn save_caches(&self) {
+        self.history.save_if_changed();
+    }
+
     fn on_mode_selected(&mut self) {
         self.history.load_if_needed();
     }
