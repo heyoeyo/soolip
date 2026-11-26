@@ -17,7 +17,6 @@ pub const KIND_ICON_PATH_NAME: &str = "folder-documents-symbolic";
 pub const KIND_ICON_MULTI_PATH_NAME: &str = "view-list-ordered-symbolic";
 pub const KIND_ICON_SIZE: i32 = 24;
 pub const FAVORITE_ICON_SIZE: i32 = 20;
-pub const FAVICON_BYTES: &[u8] = include_bytes!("../../resources/favorites_icon.svg");
 
 // Visuals
 pub const PLACEHOLDER_TEXT: &str = "Clipboard";
@@ -30,6 +29,10 @@ pub const TAB_BAR_BG_BGRA: [u8; 4] = [55, 55, 55, 255];
 pub const TAB_FOCUSED_BG_BGRA: [u8; 4] = shared::LIST_SELECTED_BG_BGRA;
 pub const TAB_FOCUSED_OUTLINE_THICKNESS: i32 = 1;
 pub const TAB_FOCUSED_OUTLINE_BGRA: [u8; 4] = [0, 0, 0, 255];
-pub const TAB_ARROW_ICON_BYTES: &[u8] = include_bytes!("../../resources/r_arrow_icon.svg");
 pub const TAB_ARROW_ICON_SIZE: i32 = 16;
 pub const TAB_ARROW_INSET_X: i32 = 2;
+
+// Baked-in icon paths
+pub const FAVICON_BYTES: &[u8] = include_bytes!("../../resources/cb_favorites_icon.svg");
+pub const TAB_L_ARROW_ICON_BYTES: &[u8] = include_bytes!("../../resources/cb_tab_l_arrow_icon.svg");
+pub const TAB_R_ARROW_ICON_BYTES: &[u8] = include_bytes!("../../resources/cb_tab_r_arrow_icon.svg");

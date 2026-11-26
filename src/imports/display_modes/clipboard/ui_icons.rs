@@ -37,18 +37,6 @@ impl UiIconData {
         Self { pixels, size_px }
     }
 
-    /// A new copy of this icon flipped left to right
-    fn flip_lr(&self) -> Self {
-        let row_len = self.size_px as usize * BYTES_PER_PIXEL;
-        let mut pixels = Vec::with_capacity(self.pixels.len());
-        for row_bytes in self.pixels.chunks_exact(row_len) {
-            for px in row_bytes.chunks_exact(BYTES_PER_PIXEL).rev() {
-                pixels.extend_from_slice(px);
-            }
-        }
-        Self { pixels, size_px: self.size_px }
-    }
-
     pub fn get_pixels(&self) -> &[u8] {
         &self.pixels
     }
@@ -77,15 +65,17 @@ impl CBUiIcons {
         let named = |name: &str| IconSource::Named(name.to_string());
         let kind_size = cbconf::KIND_ICON_SIZE;
 
-        // Note: The SVG points right, and the left arrow is just its mirror image
-        let arrow_right = UiIconData::load(
-            loader,
-            IconSource::Embedded(cbconf::TAB_ARROW_ICON_BYTES),
-            cbconf::TAB_ARROW_ICON_SIZE,
-        );
         Self {
-            arrow_left: arrow_right.flip_lr(),
-            arrow_right,
+            arrow_left: UiIconData::load(
+                loader,
+                IconSource::Embedded(cbconf::TAB_L_ARROW_ICON_BYTES),
+                cbconf::TAB_ARROW_ICON_SIZE,
+            ),
+            arrow_right: UiIconData::load(
+                loader,
+                IconSource::Embedded(cbconf::TAB_R_ARROW_ICON_BYTES),
+                cbconf::TAB_ARROW_ICON_SIZE,
+            ),
             mode_indicator: UiIconData::load(loader, named(cbconf::MODE_ICON_NAME), sconf::MODE_ICON_SIZE),
             small_text: UiIconData::load(loader, named(cbconf::KIND_ICON_SMALL_TEXT_NAME), kind_size),
             large_text: UiIconData::load(loader, named(cbconf::KIND_ICON_LARGE_TEXT_NAME), kind_size),
@@ -145,22 +135,5 @@ impl CBUiIcons {
             pixels: self.mode_indicator.get_pixels(),
             size_px: self.mode_indicator.get_size_px(),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mirroring_flips_rows_and_keeps_channels() {
-        // A 2x2 icon with a distinct value in every byte
-        let icon = UiIconData { pixels: (0..16).collect(), size_px: 2 };
-        let mirrored = icon.flip_lr();
-        assert_eq!(
-            mirrored.pixels,
-            vec![4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11]
-        );
-        assert_eq!(mirrored.flip_lr().pixels, icon.pixels);
     }
 }
