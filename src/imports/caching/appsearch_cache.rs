@@ -23,13 +23,16 @@
 
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 use memmap2::Mmap;
 
 use crate::imports;
-use imports::caching::binary_io::{ByteReader, get_cache_file_path, remove_file_if_exists, write_u32};
+use imports::caching::binary_io::{
+    ByteReader, describe_modified_time, get_cache_file_path, read_column, remove_file_if_exists, write_column,
+    write_u32,
+};
 use imports::config::appsearch as appconf;
 use imports::display_modes::appsearch::app_data_columns::{AppDataColumns, NUM_STRING_COLUMNS};
 use imports::display_modes::appsearch::app_list::AppRuntimeType;
@@ -70,14 +73,6 @@ pub fn build_app_key(has_terminal: bool, app_dirs: &[PathBuf]) -> String {
         appconf::MAX_COMMENT_CHARS,
         dir_strs.join("|")
     )
-}
-
-/// The directory's last-modified time as text (seconds and nanoseconds), or 'absent' if it can't be checked
-fn describe_modified_time(dir_path: &Path) -> String {
-    match fs::metadata(dir_path) {
-        Ok(metadata) => format!("{}.{:09}", metadata.mtime(), metadata.mtime_nsec()),
-        Err(_) => "absent".to_string(),
-    }
 }
 
 /// What the file knows about one app's icon
@@ -384,27 +379,6 @@ fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> 
         return None;
     }
     Some((columns, layout))
-}
-
-/// Writes a string column as it is in memory: its offsets (u32s), then its text
-fn write_column(out_bytes: &mut Vec<u8>, column: &PackedString) {
-    let (offsets, text) = column.get_parts();
-    for &offset in offsets {
-        write_u32(out_bytes, offset);
-    }
-    out_bytes.extend_from_slice(text.as_bytes());
-}
-
-/// Reads a column written by `write_column`, holding `num_items` strings and `text_len` bytes of text.
-/// Returns None if the bytes run out or don't make a valid column
-fn read_column(reader: &mut ByteReader<'_>, num_items: usize, text_len: usize) -> Option<PackedString> {
-    let offset_bytes = reader.read_bytes(num_items.checked_add(1)?.checked_mul(size_of::<u32>())?)?;
-    let offsets: Vec<u32> = offset_bytes
-        .chunks_exact(size_of::<u32>())
-        .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect();
-    let text = std::str::from_utf8(reader.read_bytes(text_len)?).ok()?.to_string();
-    PackedString::from_parts(offsets, text)
 }
 
 #[cfg(test)]

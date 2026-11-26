@@ -4,7 +4,7 @@ mod launch;
 
 use crate::imports;
 use app_list::{AppList, AppRow, AppRuntimeType, print_desktop_entry_info};
-use imports::caching::appsearch_cache;
+use imports::caching::{appsearch_cache, icon_theme_cache};
 use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::atlas::{IconAtlas, build_icon_key};
@@ -113,6 +113,9 @@ impl AppSearchMode {
         self.icons.clear_cache();
         if let Err(err) = appsearch_cache::clear_app_cache_file() {
             eprintln!("Failed to remove the app cache: {err}");
+        }
+        if let Err(err) = icon_theme_cache::clear_icon_theme_cache_file() {
+            eprintln!("Failed to remove the icon theme cache: {err}");
         }
     }
 

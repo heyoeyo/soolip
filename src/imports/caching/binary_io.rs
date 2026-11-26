@@ -3,12 +3,43 @@
 
 use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use crate::imports;
 use imports::config::shared as sconf;
+use imports::packed_string::PackedString;
 use imports::xdg_pathing::cache_home;
+
+/// The last-modified time of the given file path, as <seconds.nanoseconds> or 'absent' if it can't be checked
+pub fn describe_modified_time(file_path: &Path) -> String {
+    match fs::metadata(file_path) {
+        Ok(metadata) => format!("{}.{:09}", metadata.mtime(), metadata.mtime_nsec()),
+        Err(_) => "absent".to_string(),
+    }
+}
+
+/// Writes a packed string as it is in memory: its offsets (u32s), then its text
+pub fn write_column(out_bytes: &mut Vec<u8>, column: &PackedString) {
+    let (offsets, text) = column.get_parts();
+    for &offset in offsets {
+        write_u32(out_bytes, offset);
+    }
+    out_bytes.extend_from_slice(text.as_bytes());
+}
+
+/// Reads a packed string (written by 'write_column'), holding `num_items` strings and `text_len` bytes of text.
+/// Returns None if the bytes run out or don't make a valid column
+pub fn read_column(reader: &mut ByteReader<'_>, num_items: usize, text_len: usize) -> Option<PackedString> {
+    let offset_bytes = reader.read_bytes(num_items.checked_add(1)?.checked_mul(size_of::<u32>())?)?;
+    let offsets: Vec<u32> = offset_bytes
+        .chunks_exact(size_of::<u32>())
+        .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect();
+    let text = std::str::from_utf8(reader.read_bytes(text_len)?).ok()?.to_string();
+    PackedString::from_parts(offsets, text)
+}
 
 /// Helper used for providing user feedback about pathing
 pub fn get_cache_folder_path() -> String {

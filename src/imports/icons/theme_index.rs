@@ -2,63 +2,136 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::imports;
+use imports::caching::binary_io::get_cache_file_path;
+use imports::caching::icon_theme_cache::{ThemeScanData, load_theme_cache, save_theme_cache};
+use imports::config::shared as sconf;
+use imports::packed_string::PackedString;
 use imports::xdg_pathing;
 
 const FALLBACK_THEME: &str = "hicolor";
 const EXTENSIONS: [&str; 2] = ["png", "svg"];
+const AVG_FOLDER_PATH_BYTES: usize = 64; // Rough guess, only used to pre-allocate
 
 /// Holds pre-sorted list of paths to check to find icons
 /// Pathing is handled in order of preferred icon theming
+/// Note: Folders that don't exist on disk are kept (the theme says they're there), as skipping them would cost a check
 pub struct IconThemeIndex {
-    sorted_icon_folders: Vec<PathBuf>,
-    theme_order: Vec<String>,
+    sorted_icon_folders: PackedString,
+    theme_order: PackedString,
 }
 
 impl IconThemeIndex {
-    /// Takes a name of a theme (not a path!) and target icon size,
-    /// then reads all theme info from disk (including fallbacks)
+    /// Takes a name of a theme (not a path!) and target icon size, then gets all theme info (including fallbacks)
+    /// from the saved scan if it's fresh enough, and from disk otherwise (which also saves a new scan)
     pub fn load_preferred_theme(preferred_theme_name: &str, target_size: u16) -> Self {
-        let (all_theme_folders, theme_order) = get_theme_icon_folders(preferred_theme_name);
+        let base_folders = get_icon_base_folders();
+        let pixmap_folders = get_pixmap_folders();
+        let config_key = build_config_key(preferred_theme_name, target_size, &base_folders, &pixmap_folders);
+        let cache_path = get_cache_file_path(sconf::ICON_THEME_CACHE_FILE_NAME);
 
-        // Figure out how many icon folders we expect to have, to pre-allocate space
-        let root_pixmap_paths = get_pixmap_folders();
-        let num_icon_folders = root_pixmap_paths.len() + all_theme_folders.iter().map(Vec::len).sum::<usize>();
-
-        // For each theme, we generate the full list of (sized) icon folder paths, sorted by best size match
-        // Looks like: [..., /usr/share/icons/hicolor/32x32/apps, ..., /usr/share/icons/hicolor/96x96/apps, etc.]
-        const UNDERSIZE_PENALTY: u16 = 4;
-        let mut all_icon_folders: Vec<IconFolder> = Vec::with_capacity(num_icon_folders);
-        for mut theme_folders in all_theme_folders {
-            theme_folders.sort_by_key(|folder| {
-                let icon_size = folder.size;
-                let icon_size_mismatch = if icon_size >= target_size {
-                    icon_size - target_size
-                } else {
-                    (target_size - icon_size) * UNDERSIZE_PENALTY
-                };
-                (!folder.is_applications, icon_size_mismatch)
-            });
-            all_icon_folders.extend(theme_folders);
+        // Use the saved scan if there is one
+        let max_age = Duration::from_secs(sconf::ICON_THEME_CACHE_MAX_AGE_SECS);
+        let saved_scan = cache_path
+            .as_deref()
+            .and_then(|path| load_theme_cache(path, &config_key, max_age));
+        if let Some(scan) = saved_scan {
+            return Self::from_scan(scan);
         }
 
-        // Store sorted paths and add 'pixmaps' as a last resort
-        let mut sorted_icon_folders = Vec::with_capacity(num_icon_folders);
-        sorted_icon_folders.extend(all_icon_folders.into_iter().map(|folder| folder.path));
-        sorted_icon_folders.extend(root_pixmap_paths);
-
-        return Self { sorted_icon_folders: sorted_icon_folders, theme_order };
+        // If we get here, there is no theme cache (or it's outdated) so scan and cache for next time
+        let scan = scan_themes(preferred_theme_name, target_size, &base_folders, pixmap_folders);
+        if let Some(path) = cache_path.as_deref() {
+            if let Err(err) = save_theme_cache(path, &config_key, &scan) {
+                eprintln!("Failed to save the icon theme cache: {err}");
+            }
+        }
+        Self::from_scan(scan)
     }
 
+    fn from_scan(scan: ThemeScanData) -> Self {
+        Self {
+            sorted_icon_folders: scan.folders,
+            theme_order: scan.theme_order,
+        }
+    }
+}
+
+/// Create a 'key' that's used to represent the unique data held in a cached theme.
+/// This is used to quickly invalidate caching (e.g. mismatched current config vs. config used in cache)
+fn build_config_key(
+    theme_name: &str,
+    target_size: u16,
+    base_folders: &[PathBuf],
+    pixmap_folders: &[PathBuf],
+) -> String {
+    let join_paths = |paths: &[PathBuf]| {
+        paths
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(":")
+    };
+    format!(
+        "theme={theme_name};size={target_size};bases={};pixmaps={}",
+        join_paths(base_folders),
+        join_paths(pixmap_folders)
+    )
+}
+
+/// Reads the themes from disk and works out the sorted folder list
+fn scan_themes(
+    preferred_theme_name: &str,
+    target_size: u16,
+    base_folders: &[PathBuf],
+    root_pixmap_paths: Vec<PathBuf>,
+) -> ThemeScanData {
+    let (all_theme_folders, theme_order) = get_theme_icon_folders(preferred_theme_name, base_folders);
+
+    // Figure out how many icon folders we expect to have, to pre-allocate space
+    let num_icon_folders = root_pixmap_paths.len() + all_theme_folders.iter().map(Vec::len).sum::<usize>();
+
+    // For each theme, we generate the full list of (sized) icon folder paths, sorted by best size match
+    // Looks like: [..., /usr/share/icons/hicolor/32x32/apps, ..., /usr/share/icons/hicolor/96x96/apps, etc.]
+    const UNDERSIZE_PENALTY: u16 = 4;
+    let mut all_icon_folders: Vec<IconFolder> = Vec::with_capacity(num_icon_folders);
+    for mut theme_folders in all_theme_folders {
+        theme_folders.sort_by_key(|folder| {
+            let icon_size = folder.size;
+            let icon_size_mismatch = if icon_size >= target_size {
+                icon_size - target_size
+            } else {
+                (target_size - icon_size) * UNDERSIZE_PENALTY
+            };
+            (!folder.is_applications, icon_size_mismatch)
+        });
+        all_icon_folders.extend(theme_folders);
+    }
+
+    // Store sorted paths and add 'pixmaps' as a last resort
+    let mut sorted_icon_folders =
+        PackedString::with_capacity(num_icon_folders, num_icon_folders * AVG_FOLDER_PATH_BYTES);
+    for folder in &all_icon_folders {
+        sorted_icon_folders.push(&folder.path.to_string_lossy());
+    }
+    for pixmap_path in &root_pixmap_paths {
+        sorted_icon_folders.push(&pixmap_path.to_string_lossy());
+    }
+
+    ThemeScanData { folders: sorted_icon_folders, theme_order }
+}
+
+impl IconThemeIndex {
     /// Searches through (sorted) icon folders for the target icon
     pub fn get_icon_path(&self, icon_name: &str) -> Option<PathBuf> {
         let file_names = EXTENSIONS.map(|ext| format!("{icon_name}.{ext}"));
         let mut path = PathBuf::new();
-        for folder in &self.sorted_icon_folders {
+        for folder_str in self.sorted_icon_folders.iter() {
             for file_name in &file_names {
                 path.clear();
-                path.push(folder);
+                path.push(folder_str);
                 path.push(file_name);
                 if path.is_file() {
                     return Some(path);
@@ -71,8 +144,8 @@ impl IconThemeIndex {
     pub fn debug_summary(&self) -> String {
         format!(
             "{} directories, themes:\n{}",
-            self.sorted_icon_folders.len(),
-            self.theme_order.join(" -> ")
+            self.sorted_icon_folders.get_num_strings(),
+            self.theme_order.iter().collect::<Vec<_>>().join(" -> ")
         )
     }
 }
@@ -88,7 +161,7 @@ impl IndexThemeParser {
     }
 
     /// Reads `<theme_root_path>/index.theme` into the buffer and parses it.
-    /// Returns None if the file can't be read.
+    /// Returns None if it can't be read
     fn load_and_parse(&mut self, theme_root_path: &Path) -> Option<ParsedTheme> {
         self.file_buf.clear();
         File::open(theme_root_path.join("index.theme"))
@@ -190,14 +263,16 @@ impl<'a> SectionState<'a> {
 
 /// Walks the theme inherits chain, returning the (unsorted) sized icon folders of each theme
 /// found on disk, along with the theme names in search order
-fn get_theme_icon_folders(preferred_theme_name: &str) -> (Vec<Vec<IconFolder>>, Vec<String>) {
+fn get_theme_icon_folders(
+    preferred_theme_name: &str,
+    base_icon_folders: &[PathBuf],
+) -> (Vec<Vec<IconFolder>>, PackedString) {
     // Initialize outputs
     let mut all_theme_folders = Vec::with_capacity(10);
     let mut theme_search_chain: Vec<String> = Vec::with_capacity(10);
 
     // Handle inherits chain, parsing each theme's index.theme (re-using one text buffer)
     let mut parser = IndexThemeParser::new();
-    let base_icon_folders = get_icon_base_folders();
     let mut need_to_handle_fallback = true;
     let mut next_themes = VecDeque::with_capacity(4);
     next_themes.push_back(preferred_theme_name.to_string());
@@ -218,7 +293,7 @@ fn get_theme_icon_folders(preferred_theme_name: &str) -> (Vec<Vec<IconFolder>>, 
         }
 
         // Try to parse the index.theme file for each theme in inherit sequence, and store results
-        for base_folder in &base_icon_folders {
+        for base_folder in base_icon_folders {
             let root_theme_path = base_folder.join(&theme_name);
             let Some(parsed_theme) = parser.load_and_parse(&root_theme_path) else {
                 continue;
@@ -231,7 +306,11 @@ fn get_theme_icon_folders(preferred_theme_name: &str) -> (Vec<Vec<IconFolder>>, 
         theme_search_chain.push(theme_name);
     }
 
-    (all_theme_folders, theme_search_chain)
+    let mut theme_order = PackedString::with_capacity(theme_search_chain.len(), 0);
+    for theme_name in &theme_search_chain {
+        theme_order.push(theme_name);
+    }
+    (all_theme_folders, theme_order)
 }
 
 /// Where icon themes live, highest priority first, roughly:

@@ -35,6 +35,8 @@ pub const LIST_FONT_SIZE_SMALL: f32 = 14.0;
 pub const FOOTER_FONT_SIZE: f32 = 12.0;
 
 // Icon themeing
+pub const ICON_THEME_CACHE_FILE_NAME: &str = "icon_theme_cache";
+pub const ICON_THEME_CACHE_MAX_AGE_SECS: u64 = 24 * 60 * 60;
 pub const ICON_SIZE: i32 = 32;
 pub const ICON_TEXT_GAP: i32 = 12; // Space between the icon and the app name
 pub const ICON_THEME: &str = "default";
