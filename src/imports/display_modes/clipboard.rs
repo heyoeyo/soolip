@@ -36,9 +36,12 @@ fn draw_clipboard_row(
     let icon_size_px = kind_icon.get_size_px();
     let icon_x = entry_draw_rect.x + (sconf::ICON_SIZE - icon_size_px) / 2;
     let icon_y = entry_draw_rect.y + (entry_draw_rect.h - icon_size_px) / 2;
-    renderer
-        .display_buffer
-        .draw_icon(kind_icon.get_pixels(), icon_size_px, (icon_x, icon_y));
+    renderer.display_buffer.draw_icon_tinted(
+        kind_icon.get_pixels(),
+        icon_size_px,
+        (icon_x, icon_y),
+        cbconf::KIND_ICON_TINT_BGR,
+    );
 
     // The preview is a single line, so it only needs fitting to the row's width
     // Note: Paths lose their start instead of their end, so the file name stays visible

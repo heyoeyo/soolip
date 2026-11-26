@@ -13,8 +13,13 @@ use imports::user_input::UserTextInput;
 /// What is drawn at the left of the input box to show which mode is active
 #[derive(Clone, Copy)]
 pub enum ModeIndicator<'a> {
-    Glyph(&'static str),                     // The character typed to enter the mode, drawn as text
-    Icon { pixels: &'a [u8], size_px: i32 }, // A square icon (premultiplied BGRA), centered in the indicator's slot
+    Glyph(&'static str), // The character typed to enter the mode, drawn as text
+    // A square icon (premultiplied BGRA), centered in the indicator's slot and drawn in a single tint color
+    Icon {
+        pixels: &'a [u8],
+        size_px: i32,
+        tint_bgr: [u8; 3],
+    },
 }
 
 /// A small tag drawn at the right of the input box, which a mode can use to show some status
@@ -164,10 +169,11 @@ impl Renderer {
                     sconf::MODE_INDICATOR_BGR,
                 );
             }
-            ModeIndicator::Icon { pixels, size_px } => {
+            ModeIndicator::Icon { pixels, size_px, tint_bgr } => {
                 let icon_x = full_query_rect.x + (sconf::ICON_SIZE - size_px) / 2;
                 let icon_y = full_query_rect.y + (full_query_rect.h - size_px) / 2;
-                self.display_buffer.draw_icon(pixels, size_px, (icon_x, icon_y));
+                self.display_buffer
+                    .draw_icon_tinted(pixels, size_px, (icon_x, icon_y), tint_bgr);
             }
         }
 

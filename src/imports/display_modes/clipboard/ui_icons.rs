@@ -62,7 +62,7 @@ pub struct CBUiIcons {
 impl CBUiIcons {
     /// Loads all of the icons (the first load also builds the loader's theme index)
     pub fn load(loader: &mut IconLoader) -> Self {
-        let named = |name: &str| IconSource::Named(name.to_string());
+        let embedded = |svg_bytes: &'static [u8]| IconSource::Embedded(svg_bytes);
         let kind_size = cbconf::KIND_ICON_SIZE;
 
         Self {
@@ -76,12 +76,12 @@ impl CBUiIcons {
                 IconSource::Embedded(cbconf::TAB_R_ARROW_ICON_BYTES),
                 cbconf::TAB_ARROW_ICON_SIZE,
             ),
-            mode_indicator: UiIconData::load(loader, named(cbconf::MODE_ICON_NAME), sconf::MODE_ICON_SIZE),
-            small_text: UiIconData::load(loader, named(cbconf::KIND_ICON_SMALL_TEXT_NAME), kind_size),
-            large_text: UiIconData::load(loader, named(cbconf::KIND_ICON_LARGE_TEXT_NAME), kind_size),
-            url: UiIconData::load(loader, named(cbconf::KIND_ICON_URL_NAME), kind_size),
-            path: UiIconData::load(loader, named(cbconf::KIND_ICON_PATH_NAME), kind_size),
-            multi_path: UiIconData::load(loader, named(cbconf::KIND_ICON_MULTI_PATH_NAME), kind_size),
+            mode_indicator: UiIconData::load(loader, embedded(cbconf::MODE_ICON_BYTES), sconf::MODE_ICON_SIZE),
+            small_text: UiIconData::load(loader, embedded(cbconf::KIND_ICON_SMALL_TEXT_BYTES), kind_size),
+            large_text: UiIconData::load(loader, embedded(cbconf::KIND_ICON_LARGE_TEXT_BYTES), kind_size),
+            url: UiIconData::load(loader, embedded(cbconf::KIND_ICON_URL_BYTES), kind_size),
+            path: UiIconData::load(loader, embedded(cbconf::KIND_ICON_PATH_BYTES), kind_size),
+            multi_path: UiIconData::load(loader, embedded(cbconf::KIND_ICON_MULTI_PATH_BYTES), kind_size),
             favorite: UiIconData::load(
                 loader,
                 IconSource::Embedded(cbconf::FAVICON_BYTES),
@@ -134,6 +134,7 @@ impl CBUiIcons {
         ModeIndicator::Icon {
             pixels: self.mode_indicator.get_pixels(),
             size_px: self.mode_indicator.get_size_px(),
+            tint_bgr: cbconf::MODE_ICON_TINT_BGR,
         }
     }
 }
