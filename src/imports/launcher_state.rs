@@ -266,14 +266,7 @@ impl LauncherState {
             KeyAction::Save => needs_full_redraw = self.mode_data.get_mut().on_save(user_input.as_str()),
             KeyAction::Hide => needs_full_redraw = self.mode_data.get_mut().on_hide(user_input.as_str()),
             KeyAction::SwitchUi => self.request_ui_switch(),
-            KeyAction::ClearCaches => {
-                if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
-                    appsearch.clear_caches();
-                    needs_full_redraw = true;
-                } else {
-                    needs_full_redraw = self.mode_data.get_mut().on_clear_caches();
-                }
-            }
+            KeyAction::ClearCaches => needs_full_redraw = self.mode_data.get_mut().on_clear_caches(),
             KeyAction::DebugDesktopEntry => {
                 if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
                     appsearch.debug_desktop_entry(&mut self.renderer.icon_loader);

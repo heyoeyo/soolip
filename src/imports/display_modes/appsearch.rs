@@ -107,18 +107,6 @@ impl AppSearchMode {
         self.icons.save_cache_if_changed();
     }
 
-    /// Throws away the saved caches (and what was loaded from them), so everything is loaded again from scratch.
-    /// Note: The app list itself isn't re-scanned until the next launch, only the icons are reloaded right away
-    pub fn clear_caches(&mut self) {
-        self.icons.clear_cache();
-        if let Err(err) = appsearch_cache::clear_app_cache_file() {
-            eprintln!("Failed to remove the app cache: {err}");
-        }
-        if let Err(err) = icon_theme_cache::clear_icon_theme_cache_file() {
-            eprintln!("Failed to remove the icon theme cache: {err}");
-        }
-    }
-
     /// Prints (and shows a notification of) where the selected app's desktop file is
     pub fn debug_desktop_entry(&self, icon_loader: &mut IconLoader) {
         if let Some((app, details)) = self.apps_list.get_selection() {
@@ -134,6 +122,19 @@ impl AppSearchMode {
 }
 
 impl Mode for AppSearchMode {
+    /// Throws away the saved caches (and what was loaded from them), so everything is loaded again from scratch.
+    /// Note: The app list itself isn't re-scanned until the next launch, only the icons are reloaded right away
+    fn on_clear_caches(&mut self) -> bool {
+        self.icons.clear_cache();
+        if let Err(err) = appsearch_cache::clear_app_cache_file() {
+            eprintln!("Failed to remove the app cache: {err}");
+        }
+        if let Err(err) = icon_theme_cache::clear_icon_theme_cache_file() {
+            eprintln!("Failed to remove the icon theme cache: {err}");
+        }
+        true
+    }
+
     fn on_alt_enter(&mut self, _query_str: &str) -> bool {
         // Reports the 'exec' command for the selected application
         if let Some((app, details)) = self.apps_list.get_selection() {
