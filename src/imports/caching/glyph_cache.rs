@@ -52,6 +52,12 @@ impl GlyphCacheFile {
         Self { font_key: font_key.to_string(), entries }
     }
 
+    /// A cache with nothing saved in it, for tests that shouldn't depend on the real file
+    #[cfg(test)]
+    pub fn new_empty(font_key: &str) -> Self {
+        Self { font_key: font_key.to_string(), entries: Vec::new() }
+    }
+
     /// The saved glyphs for this size, if there are any
     pub fn find_store(&self, size: f32) -> Option<&AsciiGlyphStore> {
         self.entries

@@ -3,8 +3,11 @@ use std::rc::Rc;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 
-use crate::imports::layout::Rect;
-use crate::imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
+use crate::imports;
+use imports::caching::glyph_cache::{EMBEDDED_FONT_KEY, GlyphCacheFile};
+use imports::config::shared as sconf;
+use imports::layout::Rect;
+use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
 
 const ELLIPSIS_STR: &str = "...";
 
@@ -126,6 +129,7 @@ impl AsciiGlyphStore {
 /// through the `non_ascii_bitmaps` map.
 pub struct GlyphCache {
     font: Rc<FontRef<'static>>, // Shared with the other sizes
+    size: f32,                  // Pixels per em
     scale: PxScale,             // The pixel size converted to ab_glyph's scale
     line_metrics: LineMetrics,  // Computed once, since it only depends on the font and scale
     ascii_store: AsciiGlyphStore,
@@ -136,6 +140,51 @@ pub struct GlyphCache {
 /// Note: ab_glyph parses glyph outlines lazily from `font_bytes`, which is why these must be 'static
 pub fn load_font(font_bytes: &'static [u8]) -> Rc<FontRef<'static>> {
     Rc::new(FontRef::try_from_slice(font_bytes).expect("Failed to parse embedded font"))
+}
+
+/// The one font that all text is drawn with, plus its saved glyphs (see `GlyphCacheFile`). Make every drawer with
+/// `make_drawer`, then call `save_glyph_cache` once with all of them, so a changed set of sizes is written in one go.
+pub struct TextFonts {
+    font: Rc<FontRef<'static>>,
+    glyph_file: GlyphCacheFile,
+}
+
+impl TextFonts {
+    pub fn new_embedded() -> Self {
+        Self {
+            font: load_font(sconf::FONT_BYTES),
+            glyph_file: GlyphCacheFile::load(EMBEDDED_FONT_KEY),
+        }
+    }
+
+    /// Like `new_embedded`, but with no saved glyphs (so tests don't depend on the cache file)
+    #[cfg(test)]
+    pub fn new_embedded_uncached() -> Self {
+        Self {
+            font: load_font(sconf::FONT_BYTES),
+            glyph_file: GlyphCacheFile::new_empty(EMBEDDED_FONT_KEY),
+        }
+    }
+
+    /// A drawer for text at `size` (pixels per em), using the saved glyphs for that size if there are any
+    pub fn make_drawer(&self, size: f32) -> TextBoxDrawer {
+        TextBoxDrawer::new(GlyphCache::new(
+            self.font.clone(),
+            size,
+            self.glyph_file.find_store(size),
+        ))
+    }
+
+    /// Saves the glyphs of `drawers` if their sizes differ from what was loaded. Failing to save isn't fatal
+    pub fn save_glyph_cache(&self, drawers: &[&TextBoxDrawer]) {
+        let used_stores: Vec<(f32, &AsciiGlyphStore)> = drawers
+            .iter()
+            .map(|drawer| (drawer.font.get_size(), drawer.font.get_ascii_store()))
+            .collect();
+        if let Err(err) = self.glyph_file.save_if_changed(&used_stores) {
+            eprintln!("Failed to save the glyph cache: {err}");
+        }
+    }
 }
 
 /// Rasterizes one glyph into a coverage bitmap (`width * height` bytes, row by row)
@@ -183,11 +232,16 @@ impl GlyphCache {
         };
         Self {
             font,
+            size,
             scale,
             line_metrics,
             ascii_store,
             non_ascii_bitmaps: HashMap::new(),
         }
+    }
+
+    pub fn get_size(&self) -> f32 {
+        self.size
     }
 
     /// The ASCII glyphs, e.g. to save them in the glyph cache file
@@ -287,15 +341,6 @@ impl TextBoxDrawer {
     /// (cached glyph count, bitmap bytes) for this drawer's glyph cache
     pub fn get_cache_stats(&self) -> (usize, usize) {
         self.font.get_cache_stats()
-    }
-
-    pub fn new_from_font(font: Rc<FontRef<'static>>, size: f32, saved_store: Option<&AsciiGlyphStore>) -> Self {
-        Self::new(GlyphCache::new(font, size, saved_store))
-    }
-
-    /// The ASCII glyphs of this drawer's font, e.g. to save them in the glyph cache file
-    pub fn get_ascii_store(&self) -> &AsciiGlyphStore {
-        self.font.get_ascii_store()
     }
 
     /// Width in pixels of `text`, advancing exactly as `draw_text` does.
@@ -537,7 +582,7 @@ pub fn pick_text_color(color_a: [u8; 3], color_b: [u8; 3], use_color_a: bool) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{Overflow, TextBoxDrawer, load_font};
+    use super::{Overflow, TextFonts, load_font};
     use crate::imports::config::shared as sconf;
 
     #[test]
@@ -545,8 +590,7 @@ mod tests {
         use crate::imports::layout::Rect;
         use crate::imports::pixel_buffer::PixelBuffer;
 
-        let mut drawer =
-            TextBoxDrawer::new_from_font(load_font(sconf::FONT_BYTES), sconf::LIST_FONT_SIZE_REGULAR, None);
+        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
         let rect = Rect::new((20, 10), (300, 30));
         let text_str = "jgy|(Té) WAVy";
         let from_byte = 3;
@@ -596,8 +640,7 @@ mod tests {
 
     #[test]
     fn truncating_the_start_keeps_the_end() {
-        let mut drawer =
-            TextBoxDrawer::new_from_font(load_font(sconf::FONT_BYTES), sconf::LIST_FONT_SIZE_REGULAR, None);
+        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
         let path_str = "/some/path/to/folder/filename.txt";
         let full_w = drawer.text_width(path_str).ceil() as i32;
 

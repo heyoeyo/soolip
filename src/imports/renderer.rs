@@ -3,12 +3,11 @@ use std::fmt::Write;
 use std::time::Instant;
 
 use crate::imports;
-use imports::caching::glyph_cache::{EMBEDDED_FONT_KEY, GlyphCacheFile};
 use imports::config::shared as sconf;
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
-use imports::text_rendering::{Overflow, TextBoxDrawer, load_font};
+use imports::text_rendering::{Overflow, TextBoxDrawer, TextFonts};
 use imports::user_input::UserTextInput;
 
 /// What is drawn at the left of the input box to show which mode is active
@@ -81,24 +80,13 @@ fn build_divider_strip(gap_w: i32) -> Vec<u8> {
 
 impl Renderer {
     pub fn new(pixels: MmapMut, layout: Layout) -> Self {
-        // Text drawers: re-use saved glyphs where possible, and save the glyphs if the sizes used changed (in one
-        // write)
-        let font = load_font(sconf::FONT_BYTES);
-        let glyph_file = GlyphCacheFile::load(EMBEDDED_FONT_KEY);
-        let make_drawer = |size: f32| TextBoxDrawer::new_from_font(font.clone(), size, glyph_file.find_store(size));
-        let input_text = make_drawer(sconf::INPUT_FONT_SIZE);
-        let footer_text = make_drawer(sconf::FOOTER_FONT_SIZE);
-        let list_text = make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
-        let list_text_small = make_drawer(sconf::LIST_FONT_SIZE_SMALL);
-        let used_stores = [
-            (sconf::INPUT_FONT_SIZE, input_text.get_ascii_store()),
-            (sconf::FOOTER_FONT_SIZE, footer_text.get_ascii_store()),
-            (sconf::LIST_FONT_SIZE_REGULAR, list_text.get_ascii_store()),
-            (sconf::LIST_FONT_SIZE_SMALL, list_text_small.get_ascii_store()),
-        ];
-        if let Err(err) = glyph_file.save_if_changed(&used_stores) {
-            eprintln!("Failed to save the glyph cache: {err}");
-        }
+        // Text drawers (the glyph cache file is only written if the set of sizes changed)
+        let fonts = TextFonts::new_embedded();
+        let input_text = fonts.make_drawer(sconf::INPUT_FONT_SIZE);
+        let footer_text = fonts.make_drawer(sconf::FOOTER_FONT_SIZE);
+        let list_text = fonts.make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
+        let list_text_small = fonts.make_drawer(sconf::LIST_FONT_SIZE_SMALL);
+        fonts.save_glyph_cache(&[&input_text, &footer_text, &list_text, &list_text_small]);
 
         Self {
             display_buffer: PixelBuffer::new(pixels, layout.size),
