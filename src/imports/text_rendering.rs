@@ -30,18 +30,17 @@ pub struct LineMetrics {
     pub descent: f32,
 }
 
-/// Where a cached ASCII glyph's coverage bitmap lives within `FontConfig::ascii_arena`
+/// Where a cached ASCII glyph's coverage bitmap lives within `GlyphCache::ascii_arena`
 struct GlyphSlot {
     metrics: GlyphMetrics,
     start: usize, // Byte offset of the bitmap in the arena (its length is metrics.width * metrics.height)
 }
 
-/// A font together with the pixel size it is rendered at, plus a cache of the
-/// glyphs rasterized so far. The cache doesn't need to key on size because the
-/// size is fixed for the lifetime of the config.
-/// Printable ASCII glyphs are looked up by index in `ascii_slots`, with all of their bitmaps stored
-/// back to back in one `arena` (filled lazily). Any other char goes through the `other_cache` map.
-pub struct FontConfig {
+/// A font at one fixed pixel size, which rasterizes glyphs on request and caches the results (so there is no need
+/// to key on size). Also answers measurement questions that only depend on glyphs (advance widths, line metrics).
+/// Printable ASCII glyphs are looked up by index in `ascii_indexing`, with all of their bitmaps stored
+/// back to back in `ascii_arena` (filled lazily). Any other char goes through the `non_ascii_bitmaps` map.
+pub struct GlyphCache {
     font: Rc<FontRef<'static>>, // Shared with the other sizes
     scale: PxScale,             // The pixel size converted to ab_glyph's scale
     line_metrics: LineMetrics,  // Computed once, since it only depends on the font and scale
@@ -84,7 +83,7 @@ fn rasterize_glyph(font: &FontRef<'static>, scale: PxScale, ch: char) -> (GlyphM
     (metrics, bitmap)
 }
 
-impl FontConfig {
+impl GlyphCache {
     pub fn new(font: Rc<FontRef<'static>>, size: f32) -> Self {
         // Note: ab_glyph's scale is the ascent-to-descent height in pixels, whereas `size` is pixels per em,
         // so convert to get the expected text size
@@ -145,6 +144,26 @@ impl FontConfig {
     pub fn get_line_metrics(&self) -> LineMetrics {
         self.line_metrics
     }
+
+    /// Offset from the top of a `height`-tall row down to the text baseline,
+    /// placing the font's ascent-to-descent span in the middle of the row.
+    pub fn get_baseline(&self, height: i32) -> i32 {
+        let m = self.line_metrics;
+        ((height as f32 + m.descent + m.ascent) * 0.5).round() as i32
+    }
+
+    /// Total advance width in pixels of `chars` drawn one after another
+    pub fn get_chars_width(&mut self, chars: impl Iterator<Item = char>) -> f32 {
+        chars.map(|ch| self.rasterize(ch).0.advance_width).sum()
+    }
+
+    /// Where drawing continues after `text` was drawn starting at `start_x`
+    /// Note: Adds the advances one at a time in drawing order, so the result is exactly the position drawing has
+    /// reached (a different order of float additions could round to a different pixel)
+    pub fn get_advanced_x(&mut self, start_x: f32, text: &str) -> f32 {
+        text.chars()
+            .fold(start_x, |x, ch| x + self.rasterize(ch).0.advance_width)
+    }
 }
 
 /// What to do with text that is wider than its rectangle
@@ -173,11 +192,11 @@ impl FittedText<'_> {
 /// nothing is clipped to it (only to the buffer), so callers that want padding
 /// pass an already-inset rectangle (see `Rect::pad_x`).
 pub struct TextBoxDrawer {
-    font: FontConfig,
+    font: GlyphCache,
 }
 
 impl TextBoxDrawer {
-    pub fn new(font: FontConfig) -> Self {
+    pub fn new(font: GlyphCache) -> Self {
         Self { font }
     }
 
@@ -187,19 +206,12 @@ impl TextBoxDrawer {
     }
 
     pub fn new_from_font(font: Rc<FontRef<'static>>, size: f32) -> Self {
-        Self::new(FontConfig::new(font, size))
-    }
-
-    /// Offset from the top of a `height`-tall row down to the text baseline,
-    /// placing the font's ascent-to-descent span in the middle of the row.
-    fn baseline(&self, height: i32) -> i32 {
-        let m = self.font.get_line_metrics();
-        ((height as f32 + m.descent + m.ascent) * 0.5).round() as i32
+        Self::new(GlyphCache::new(font, size))
     }
 
     /// Width in pixels of `text`, advancing exactly as `draw_text` does.
     pub fn text_width(&mut self, text: &str) -> f32 {
-        text.chars().map(|ch| self.font.rasterize(ch).0.advance_width).sum()
+        self.font.get_chars_width(text.chars())
     }
 
     /// Splits `text` into the pieces to draw so it fits within `max_w_px`, according to `overflow`.
@@ -248,7 +260,7 @@ impl TextBoxDrawer {
 
     /// Width in pixels of the pieces of `fitted` drawn together
     fn get_fitted_width(&mut self, fitted: &FittedText) -> f32 {
-        fitted.chars().map(|ch| self.font.rasterize(ch).0.advance_width).sum()
+        self.font.get_chars_width(fitted.chars())
     }
 
     /// Screen x of the caret when `before_caret` is the text to its left, for
@@ -260,7 +272,7 @@ impl TextBoxDrawer {
     /// Screen y range (top inclusive, bottom exclusive) of the caret for text
     /// drawn into `rect`, spanning the font's ascent to descent.
     pub fn caret_y_range(&self, rect: Rect) -> (i32, i32) {
-        let base = rect.y + self.baseline(rect.h);
+        let base = rect.y + self.font.get_baseline(rect.h);
         let m = self.font.get_line_metrics();
         (base - m.ascent.round() as i32, base - m.descent.round() as i32)
     }
@@ -316,7 +328,7 @@ impl TextBoxDrawer {
         rect: Rect,
         color_bgr: [u8; 3],
     ) {
-        let start_x = self.get_advanced_x(rect.x as f32, &text[..from_byte]);
+        let start_x = self.font.get_advanced_x(rect.x as f32, &text[..from_byte]);
         let fitted = FittedText { before: "", kept: &text[from_byte..], after: "" };
         self.draw_fitted(buffer, &fitted, start_x, rect, color_bgr);
     }
@@ -327,7 +339,7 @@ impl TextBoxDrawer {
     /// A byte offset can be given, which will skip the left-most characters when finding the rectangle
     pub fn get_bounding_rect(&mut self, text: &str, from_byte: usize, rect: Rect) -> Rect {
         // Horizontal: advance once over the unchanged prefix, then scan the remaining characters
-        let mut x = self.get_advanced_x(rect.x as f32, &text[..from_byte]);
+        let mut x = self.font.get_advanced_x(rect.x as f32, &text[..from_byte]);
         let mut left_x = x.round() as i32;
         let mut right_x = left_x;
         for (idx, ch) in text[from_byte..].chars().enumerate() {
@@ -354,14 +366,6 @@ impl TextBoxDrawer {
         }
     }
 
-    /// Where drawing continues after `text` was drawn starting at `start_x`
-    /// Note: Adds the advances one at a time in drawing order, so the result is exactly the position `draw_fitted` has
-    /// reached (a different order of float additions could round to a different pixel)
-    fn get_advanced_x(&mut self, start_x: f32, text: &str) -> f32 {
-        text.chars()
-            .fold(start_x, |x, ch| x + self.font.rasterize(ch).0.advance_width)
-    }
-
     /// Draws `fitted` with its first character starting at `start_x` (and `rect` giving the vertical placement)
     fn draw_fitted(
         &mut self,
@@ -372,7 +376,7 @@ impl TextBoxDrawer {
         color_bgr: [u8; 3],
     ) {
         let (buf_w, buf_h) = buffer.get_wh();
-        let baseline = self.baseline(rect.h);
+        let baseline = self.font.get_baseline(rect.h);
 
         let mut curr_x_pos: f32 = start_x;
         for ch in fitted.chars() {
@@ -406,29 +410,33 @@ impl TextBoxDrawer {
                 let dst_start = ((char_y + row as i32) * buf_w + char_x + col_start as i32) as usize;
                 let dst_start_byte = dst_start * BYTES_PER_PIXEL;
                 let dst_row = &mut buffer.pixels[dst_start_byte..dst_start_byte + coverage_row.len() * BYTES_PER_PIXEL];
-
-                for (&alpha_u8, dst) in coverage_row.iter().zip(dst_row.chunks_exact_mut(BYTES_PER_PIXEL)) {
-                    // Skip drawing empty space
-                    if alpha_u8 == 0 {
-                        continue;
-                    }
-
-                    // Fully opaque pixels are just the text color (same result as the blend below)
-                    if alpha_u8 == 255 {
-                        dst[..3].copy_from_slice(&color_bgr);
-                        continue;
-                    }
-
-                    // Handle render with anti-aliasing
-                    let alpha_u32 = alpha_u8 as u32;
-                    let inv_a_u32 = (255 - alpha_u8) as u32;
-                    for channel in 0..3 {
-                        let bg = dst[channel] as u32;
-                        let fg = color_bgr[channel] as u32;
-                        dst[channel] = ((bg * inv_a_u32 + fg * alpha_u32) / 255) as u8;
-                    }
-                }
+                blend_coverage_row(coverage_row, dst_row, color_bgr);
             }
+        }
+    }
+}
+
+/// Blends `color_bgr` into `dst_row` (BGRA pixels), weighted by one row of glyph coverage values
+fn blend_coverage_row(coverage_row: &[u8], dst_row: &mut [u8], color_bgr: [u8; 3]) {
+    for (&alpha_u8, dst) in coverage_row.iter().zip(dst_row.chunks_exact_mut(BYTES_PER_PIXEL)) {
+        // Skip drawing empty space
+        if alpha_u8 == 0 {
+            continue;
+        }
+
+        // Fully opaque pixels are just the text color (same result as the blend below)
+        if alpha_u8 == 255 {
+            dst[..3].copy_from_slice(&color_bgr);
+            continue;
+        }
+
+        // Handle render with anti-aliasing
+        let alpha_u32 = alpha_u8 as u32;
+        let inv_a_u32 = (255 - alpha_u8) as u32;
+        for channel in 0..3 {
+            let bg = dst[channel] as u32;
+            let fg = color_bgr[channel] as u32;
+            dst[channel] = ((bg * inv_a_u32 + fg * alpha_u32) / 255) as u8;
         }
     }
 }
