@@ -30,23 +30,104 @@ pub struct LineMetrics {
     pub descent: f32,
 }
 
-/// Where a cached ASCII glyph's coverage bitmap lives within `GlyphCache::ascii_arena`
+impl GlyphMetrics {
+    const SERIALIZED_LEN: usize = 12; // u16 + u16 + i16 + i16 + f32
+
+    fn to_bytes(self) -> [u8; Self::SERIALIZED_LEN] {
+        let mut bytes = [0u8; Self::SERIALIZED_LEN];
+        bytes[0..2].copy_from_slice(&self.width.to_le_bytes());
+        bytes[2..4].copy_from_slice(&self.height.to_le_bytes());
+        bytes[4..6].copy_from_slice(&self.xmin.to_le_bytes());
+        bytes[6..8].copy_from_slice(&self.ymin.to_le_bytes());
+        bytes[8..12].copy_from_slice(&self.advance_width.to_le_bytes());
+        bytes
+    }
+
+    fn from_bytes(bytes: [u8; Self::SERIALIZED_LEN]) -> Self {
+        Self {
+            width: u16::from_le_bytes([bytes[0], bytes[1]]),
+            height: u16::from_le_bytes([bytes[2], bytes[3]]),
+            xmin: i16::from_le_bytes([bytes[4], bytes[5]]),
+            ymin: i16::from_le_bytes([bytes[6], bytes[7]]),
+            advance_width: f32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
+        }
+    }
+}
+
+/// Where an ASCII glyph's coverage bitmap lives within `AsciiGlyphStore::arena`
+#[derive(Clone, Copy)]
 struct GlyphSlot {
     metrics: GlyphMetrics,
     start: usize, // Byte offset of the bitmap in the arena (its length is metrics.width * metrics.height)
 }
 
+/// Coverage bitmaps for every printable ASCII glyph at one size, stored back to back in `arena`.
+/// Note: Can be turned to/from bytes (for the on-disk cache). The slot starts aren't stored, since they follow from
+/// the metrics (bitmaps are laid out in char order).
+struct AsciiGlyphStore {
+    slots: [GlyphSlot; ASCII_COUNT], // Indexed by (char - ASCII_FIRST)
+    arena: Vec<u8>,
+}
+
+impl AsciiGlyphStore {
+    /// Rasterizes every printable ASCII glyph
+    fn new_rasterized(font: &FontRef<'static>, scale: PxScale) -> Self {
+        let mut arena = Vec::new();
+        let slots = std::array::from_fn(|idx| {
+            let ch = char::from_u32(ASCII_FIRST + idx as u32).unwrap();
+            let (metrics, coverage) = rasterize_glyph(font, scale, ch);
+            let start = arena.len();
+            arena.extend_from_slice(&coverage);
+            GlyphSlot { metrics, start }
+        });
+        Self { slots, arena }
+    }
+
+    /// Layout: every glyph's metrics (in char order), then the arena
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(ASCII_COUNT * GlyphMetrics::SERIALIZED_LEN + self.arena.len());
+        for slot in &self.slots {
+            bytes.extend_from_slice(&slot.metrics.to_bytes());
+        }
+        bytes.extend_from_slice(&self.arena);
+        bytes
+    }
+
+    /// Returns None if `bytes` isn't exactly what `to_bytes` produces (e.g. truncated or corrupt data)
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (metrics_bytes, arena_bytes) = bytes.split_at_checked(ASCII_COUNT * GlyphMetrics::SERIALIZED_LEN)?;
+
+        let mut next_start = 0;
+        let slots = std::array::from_fn(|idx| {
+            let chunk = &metrics_bytes[idx * GlyphMetrics::SERIALIZED_LEN..][..GlyphMetrics::SERIALIZED_LEN];
+            let metrics = GlyphMetrics::from_bytes(chunk.try_into().unwrap());
+            let start = next_start;
+            next_start += metrics.width as usize * metrics.height as usize;
+            GlyphSlot { metrics, start }
+        });
+        if next_start != arena_bytes.len() {
+            return None;
+        }
+        Some(Self { slots, arena: arena_bytes.to_vec() })
+    }
+
+    /// `ascii_idx` must be below ASCII_COUNT
+    fn get(&self, ascii_idx: usize) -> (&GlyphMetrics, &[u8]) {
+        let slot = &self.slots[ascii_idx];
+        let bitmap_len = slot.metrics.width as usize * slot.metrics.height as usize;
+        (&slot.metrics, &self.arena[slot.start..slot.start + bitmap_len])
+    }
+}
+
 /// A font at one fixed pixel size, which rasterizes glyphs on request and caches the results (so there is no need
 /// to key on size). Also answers measurement questions that only depend on glyphs (advance widths, line metrics).
-/// Printable ASCII glyphs are looked up by index in `ascii_indexing`, with all of their bitmaps stored
-/// back to back in `ascii_arena` (filled lazily). Any other char goes through the `non_ascii_bitmaps` map.
+/// Printable ASCII glyphs are all rasterized up front into `ascii_store`. Any other char is rasterized lazily
+/// through the `non_ascii_bitmaps` map.
 pub struct GlyphCache {
     font: Rc<FontRef<'static>>, // Shared with the other sizes
     scale: PxScale,             // The pixel size converted to ab_glyph's scale
     line_metrics: LineMetrics,  // Computed once, since it only depends on the font and scale
-    // Note: the glyph caches below are filled lazily
-    ascii_indexing: [Option<GlyphSlot>; ASCII_COUNT], // Indexed by (char - ASCII_FIRST)
-    ascii_arena: Vec<u8>,                             // Coverage bitmaps of every cached ASCII glyph
+    ascii_store: AsciiGlyphStore,
     non_ascii_bitmaps: HashMap<char, (GlyphMetrics, Vec<u8>)>,
 }
 
@@ -93,18 +174,18 @@ impl GlyphCache {
         };
         let scaled_font = font.as_scaled(scale);
         let line_metrics = LineMetrics { ascent: scaled_font.ascent(), descent: scaled_font.descent() };
+        let ascii_store = AsciiGlyphStore::new_rasterized(&font, scale);
         Self {
             font,
             scale,
             line_metrics,
-            ascii_indexing: std::array::from_fn(|_| None),
-            ascii_arena: Vec::new(),
+            ascii_store,
             non_ascii_bitmaps: HashMap::new(),
         }
     }
 
-    /// Returns the glyph's metrics and coverage bitmap, rasterizing it on the
-    /// first request and re-using the stored result afterwards.
+    /// Returns the glyph's metrics and coverage bitmap (non-ASCII glyphs are rasterized on the
+    /// first request and re-used afterwards).
     pub fn rasterize(&mut self, ch: char) -> (&GlyphMetrics, &[u8]) {
         // Note: chars below ASCII_FIRST wrap around to huge values, so one comparison covers both ends
         let ascii_idx = (ch as u32).wrapping_sub(ASCII_FIRST) as usize;
@@ -116,27 +197,19 @@ impl GlyphCache {
             return (&*metrics, coverage.as_slice());
         }
 
-        let slot = self.ascii_indexing[ascii_idx].get_or_insert_with(|| {
-            let (metrics, coverage) = rasterize_glyph(&self.font, self.scale, ch);
-            let start = self.ascii_arena.len();
-            self.ascii_arena.extend_from_slice(&coverage);
-            GlyphSlot { metrics, start }
-        });
-        let bitmap_len = slot.metrics.width as usize * slot.metrics.height as usize;
-        (&slot.metrics, &self.ascii_arena[slot.start..slot.start + bitmap_len])
+        self.ascii_store.get(ascii_idx)
     }
 
     /// Number of cached glyphs and the total bytes of their coverage bitmaps (not counting table/map overhead)
     pub fn get_cache_stats(&self) -> (usize, usize) {
-        let ascii_count = self.ascii_indexing.iter().flatten().count();
         let other_bytes: usize = self
             .non_ascii_bitmaps
             .values()
             .map(|(_, coverage)| coverage.len())
             .sum();
         (
-            ascii_count + self.non_ascii_bitmaps.len(),
-            self.ascii_arena.len() + other_bytes,
+            ASCII_COUNT + self.non_ascii_bitmaps.len(),
+            self.ascii_store.arena.len() + other_bytes,
         )
     }
 
@@ -479,6 +552,29 @@ mod tests {
         }
         assert!(num_drawn > 0);
         assert!(bounds.y >= rect.y && bounds.bottom() <= rect.bottom());
+    }
+
+    #[test]
+    fn ascii_store_round_trips_through_bytes() {
+        use super::{ASCII_COUNT, AsciiGlyphStore};
+        use ab_glyph::PxScale;
+
+        let font = load_font(sconf::FONT_BYTES);
+        let store = AsciiGlyphStore::new_rasterized(&font, PxScale::from(17.0));
+        let bytes = store.to_bytes();
+        let loaded = AsciiGlyphStore::from_bytes(&bytes).unwrap();
+
+        assert_eq!(loaded.arena, store.arena);
+        for idx in 0..ASCII_COUNT {
+            let (m_a, bitmap_a) = store.get(idx);
+            let (m_b, bitmap_b) = loaded.get(idx);
+            assert_eq!(m_a.to_bytes(), m_b.to_bytes());
+            assert_eq!(bitmap_a, bitmap_b);
+        }
+
+        // Truncated or extended data is rejected
+        assert!(AsciiGlyphStore::from_bytes(&bytes[..bytes.len() - 1]).is_none());
+        assert!(AsciiGlyphStore::from_bytes(&[bytes.as_slice(), &[0]].concat()).is_none());
     }
 
     #[test]
