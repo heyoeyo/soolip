@@ -43,8 +43,9 @@ struct GlyphSlot {
 /// back to back in one `arena` (filled lazily). Any other char goes through the `other_cache` map.
 pub struct FontConfig {
     font: Rc<FontRef<'static>>, // Shared with the other sizes
-    size: f32,
-    scale: PxScale,                                   // `size` converted to ab_glyph's scale
+    scale: PxScale,             // The pixel size converted to ab_glyph's scale
+    line_metrics: LineMetrics,  // Computed once, since it only depends on the font and scale
+    // Note: the glyph caches below are filled lazily
     ascii_indexing: [Option<GlyphSlot>; ASCII_COUNT], // Indexed by (char - ASCII_FIRST)
     ascii_arena: Vec<u8>,                             // Coverage bitmaps of every cached ASCII glyph
     non_ascii_bitmaps: HashMap<char, (GlyphMetrics, Vec<u8>)>,
@@ -86,15 +87,17 @@ fn rasterize_glyph(font: &FontRef<'static>, scale: PxScale, ch: char) -> (GlyphM
 impl FontConfig {
     pub fn new(font: Rc<FontRef<'static>>, size: f32) -> Self {
         // Note: ab_glyph's scale is the ascent-to-descent height in pixels, whereas `size` is pixels per em,
-        // so convert to keep text the same size as it was with fontdue
+        // so convert to get the expected text size
         let scale = match font.units_per_em() {
             Some(units_per_em) => PxScale::from(size * font.height_unscaled() / units_per_em),
             None => PxScale::from(size),
         };
+        let scaled_font = font.as_scaled(scale);
+        let line_metrics = LineMetrics { ascent: scaled_font.ascent(), descent: scaled_font.descent() };
         Self {
             font,
-            size,
             scale,
+            line_metrics,
             ascii_indexing: std::array::from_fn(|_| None),
             ascii_arena: Vec::new(),
             non_ascii_bitmaps: HashMap::new(),
@@ -139,9 +142,8 @@ impl FontConfig {
     }
 
     /// Font-wide ascent/descent at the configured size (independent of any text).
-    pub fn line_metrics(&self) -> Option<LineMetrics> {
-        let scaled_font = self.font.as_scaled(self.scale);
-        Some(LineMetrics { ascent: scaled_font.ascent(), descent: scaled_font.descent() })
+    pub fn get_line_metrics(&self) -> LineMetrics {
+        self.line_metrics
     }
 }
 
@@ -191,10 +193,8 @@ impl TextBoxDrawer {
     /// Offset from the top of a `height`-tall row down to the text baseline,
     /// placing the font's ascent-to-descent span in the middle of the row.
     fn baseline(&self, height: i32) -> i32 {
-        match self.font.line_metrics() {
-            Some(m) => ((height as f32 + m.descent + m.ascent) * 0.5).round() as i32,
-            None => height,
-        }
+        let m = self.font.get_line_metrics();
+        ((height as f32 + m.descent + m.ascent) * 0.5).round() as i32
     }
 
     /// Width in pixels of `text`, advancing exactly as `draw_text` does.
@@ -261,10 +261,8 @@ impl TextBoxDrawer {
     /// drawn into `rect`, spanning the font's ascent to descent.
     pub fn caret_y_range(&self, rect: Rect) -> (i32, i32) {
         let base = rect.y + self.baseline(rect.h);
-        match self.font.line_metrics() {
-            Some(m) => (base - m.ascent.round() as i32, base - m.descent.round() as i32),
-            None => (base - self.font.size as i32, base),
-        }
+        let m = self.font.get_line_metrics();
+        (base - m.ascent.round() as i32, base - m.descent.round() as i32)
     }
 
     /// Like `draw_text`, but the text ends at the right edge of `rect` instead
@@ -380,8 +378,8 @@ impl TextBoxDrawer {
         for ch in fitted.chars() {
             let (metrics, coverage) = self.font.rasterize(ch);
 
-            // fontdue's ymin is the distance from the baseline up to the bottom
-            // of the bitmap, so the top edge on screen is baseline - height - ymin.
+            // ymin is the distance from the baseline up to the bottom of the bitmap,
+            // so the top edge on screen is baseline - height - ymin.
             let (glyph_w, glyph_h) = (metrics.width as usize, metrics.height as usize);
             let char_x = curr_x_pos.round() as i32 + metrics.xmin as i32;
             let char_y = rect.y + baseline - glyph_h as i32 - metrics.ymin as i32;
