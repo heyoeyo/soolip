@@ -37,6 +37,7 @@ pub const FOOTER_FONT_SIZE: f32 = 12.0;
 // Icon themeing
 pub const ICON_THEME_CACHE_FILE_NAME: &str = "icon_theme_cache";
 pub const CB_ICON_CACHE_FILE_NAME: &str = "cb_icon_cache";
+pub const GLYPH_CACHE_FILE_NAME: &str = "font_glyph_cache";
 pub const ICON_THEME_CACHE_MAX_AGE_SECS: u64 = 24 * 60 * 60;
 pub const ICON_SIZE: i32 = 32;
 pub const ICON_TEXT_GAP: i32 = 12; // Space between the icon and the app name

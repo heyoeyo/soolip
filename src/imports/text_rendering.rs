@@ -64,14 +64,15 @@ struct GlyphSlot {
 /// Coverage bitmaps for every printable ASCII glyph at one size, stored back to back in `arena`.
 /// Note: Can be turned to/from bytes (for the on-disk cache). The slot starts aren't stored, since they follow from
 /// the metrics (bitmaps are laid out in char order).
-struct AsciiGlyphStore {
+#[derive(Clone)]
+pub struct AsciiGlyphStore {
     slots: [GlyphSlot; ASCII_COUNT], // Indexed by (char - ASCII_FIRST)
     arena: Vec<u8>,
 }
 
 impl AsciiGlyphStore {
     /// Rasterizes every printable ASCII glyph
-    fn new_rasterized(font: &FontRef<'static>, scale: PxScale) -> Self {
+    pub fn new_rasterized(font: &FontRef<'static>, scale: PxScale) -> Self {
         let mut arena = Vec::new();
         let slots = std::array::from_fn(|idx| {
             let ch = char::from_u32(ASCII_FIRST + idx as u32).unwrap();
@@ -84,7 +85,7 @@ impl AsciiGlyphStore {
     }
 
     /// Layout: every glyph's metrics (in char order), then the arena
-    fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(ASCII_COUNT * GlyphMetrics::SERIALIZED_LEN + self.arena.len());
         for slot in &self.slots {
             bytes.extend_from_slice(&slot.metrics.to_bytes());
@@ -94,7 +95,7 @@ impl AsciiGlyphStore {
     }
 
     /// Returns None if `bytes` isn't exactly what `to_bytes` produces (e.g. truncated or corrupt data)
-    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let (metrics_bytes, arena_bytes) = bytes.split_at_checked(ASCII_COUNT * GlyphMetrics::SERIALIZED_LEN)?;
 
         let mut next_start = 0;
@@ -165,7 +166,9 @@ fn rasterize_glyph(font: &FontRef<'static>, scale: PxScale, ch: char) -> (GlyphM
 }
 
 impl GlyphCache {
-    pub fn new(font: Rc<FontRef<'static>>, size: f32) -> Self {
+    /// `saved_store` is this font and size's ASCII glyphs from the glyph cache file, if it had them (if not, they're
+    /// rasterized here)
+    pub fn new(font: Rc<FontRef<'static>>, size: f32, saved_store: Option<&AsciiGlyphStore>) -> Self {
         // Note: ab_glyph's scale is the ascent-to-descent height in pixels, whereas `size` is pixels per em,
         // so convert to get the expected text size
         let scale = match font.units_per_em() {
@@ -174,7 +177,10 @@ impl GlyphCache {
         };
         let scaled_font = font.as_scaled(scale);
         let line_metrics = LineMetrics { ascent: scaled_font.ascent(), descent: scaled_font.descent() };
-        let ascii_store = AsciiGlyphStore::new_rasterized(&font, scale);
+        let ascii_store = match saved_store {
+            Some(store) => store.clone(),
+            None => AsciiGlyphStore::new_rasterized(&font, scale),
+        };
         Self {
             font,
             scale,
@@ -182,6 +188,11 @@ impl GlyphCache {
             ascii_store,
             non_ascii_bitmaps: HashMap::new(),
         }
+    }
+
+    /// The ASCII glyphs, e.g. to save them in the glyph cache file
+    pub fn get_ascii_store(&self) -> &AsciiGlyphStore {
+        &self.ascii_store
     }
 
     /// Returns the glyph's metrics and coverage bitmap (non-ASCII glyphs are rasterized on the
@@ -278,8 +289,13 @@ impl TextBoxDrawer {
         self.font.get_cache_stats()
     }
 
-    pub fn new_from_font(font: Rc<FontRef<'static>>, size: f32) -> Self {
-        Self::new(GlyphCache::new(font, size))
+    pub fn new_from_font(font: Rc<FontRef<'static>>, size: f32, saved_store: Option<&AsciiGlyphStore>) -> Self {
+        Self::new(GlyphCache::new(font, size, saved_store))
+    }
+
+    /// The ASCII glyphs of this drawer's font, e.g. to save them in the glyph cache file
+    pub fn get_ascii_store(&self) -> &AsciiGlyphStore {
+        self.font.get_ascii_store()
     }
 
     /// Width in pixels of `text`, advancing exactly as `draw_text` does.
@@ -529,7 +545,8 @@ mod tests {
         use crate::imports::layout::Rect;
         use crate::imports::pixel_buffer::PixelBuffer;
 
-        let mut drawer = TextBoxDrawer::new_from_font(load_font(sconf::FONT_BYTES), sconf::LIST_FONT_SIZE_REGULAR);
+        let mut drawer =
+            TextBoxDrawer::new_from_font(load_font(sconf::FONT_BYTES), sconf::LIST_FONT_SIZE_REGULAR, None);
         let rect = Rect::new((20, 10), (300, 30));
         let text_str = "jgy|(Té) WAVy";
         let from_byte = 3;
@@ -579,7 +596,8 @@ mod tests {
 
     #[test]
     fn truncating_the_start_keeps_the_end() {
-        let mut drawer = TextBoxDrawer::new_from_font(load_font(sconf::FONT_BYTES), sconf::LIST_FONT_SIZE_REGULAR);
+        let mut drawer =
+            TextBoxDrawer::new_from_font(load_font(sconf::FONT_BYTES), sconf::LIST_FONT_SIZE_REGULAR, None);
         let path_str = "/some/path/to/folder/filename.txt";
         let full_w = drawer.text_width(path_str).ceil() as i32;
 
