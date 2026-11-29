@@ -1,14 +1,19 @@
+use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use calloop::channel::Sender;
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{LoopHandle, RegistrationToken};
+use memmap2::MmapOptions;
 use wayland_client::WEnum;
 use wayland_client::protocol::wl_keyboard::KeymapFormat;
 use xkbcommon::xkb;
 
 use crate::imports;
+use imports::caching::keymap_cache::{
+    ALT_MASK, CTRL_MASK, KeymapFingerprint, KeymapTable, load_keymap_table, save_keymap_table,
+};
 use imports::config::shared as sconf;
 use imports::launcher_state::LauncherState;
 
@@ -71,19 +76,22 @@ impl KeyRepeater {
     }
 }
 
-/// Keyboard state: the xkb keymap/modifier tracking, key repeating, and the
-/// channel that actions are sent through.
+/// Keyboard state: the key lookup table for the compositor's keymap, the current modifiers/layout group, key
+/// repeating, and the channel that actions are sent through.
+/// Note: xkbcommon is only used when there's no usable saved table (see `keymap_cache`)
 pub struct KeyData {
-    xkb_context: xkb::Context,
-    xkb_state: Option<xkb::State>,
+    keymap_table: Option<KeymapTable>,
+    mods: u32,  // Effective modifiers (depressed | latched | locked), as sent by the compositor
+    group: u32, // Layout group
     repeater: KeyRepeater,
     action_sender: Sender<KeyAction>,
 }
 impl KeyData {
     pub fn new(loop_handle: LoopHandle<'static, LauncherState>, action_sender: Sender<KeyAction>) -> Self {
         return KeyData {
-            xkb_context: xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
-            xkb_state: None,
+            keymap_table: None,
+            mods: 0,
+            group: 0,
             repeater: KeyRepeater::new(loop_handle, action_sender.clone()),
             action_sender: action_sender,
         };
@@ -98,43 +106,77 @@ impl KeyData {
         if format != WEnum::Value(KeymapFormat::XkbV1) {
             return;
         }
-        let keymap = unsafe {
-            xkb::Keymap::new_from_fd(
-                &self.xkb_context,
-                fd,
-                size as usize,
-                xkb::KEYMAP_FORMAT_TEXT_V1,
-                xkb::KEYMAP_COMPILE_NO_FLAGS,
-            )
+
+        // Map the keymap text (Note: the protocol requires a private mapping)
+        let map_result = unsafe {
+            MmapOptions::new()
+                .len(size as usize)
+                .map_copy_read_only(&File::from(fd))
+        };
+        let keymap_map = match map_result {
+            Ok(keymap_map) => keymap_map,
+            Err(err) => {
+                eprintln!("Failed to map the keymap: {err}");
+                return;
+            }
+        };
+
+        // Use the saved table if it's for this keymap
+        let fingerprint = KeymapFingerprint::new(&keymap_map);
+        if let Some(keymap_table) = load_keymap_table(&fingerprint) {
+            self.keymap_table = Some(keymap_table);
+            return;
         }
-        .expect("Failed to mmap keymap fd")
-        .expect("Failed to compile keymap");
-        self.xkb_state = Some(xkb::State::new(&keymap));
+
+        // Otherwise compile the keymap with xkbcommon, build the table from it, and save it for next time
+        // Note: The text sent to us ends with a NUL byte, which xkbcommon doesn't want
+        let keymap_text_bytes = keymap_map.split(|&byte| byte == 0).next().unwrap_or_default();
+        let Ok(keymap_text) = String::from_utf8(keymap_text_bytes.to_vec()) else {
+            eprintln!("The keymap isn't valid text");
+            return;
+        };
+        // Note: The keymap text is self-contained, so we never need xkb's include paths or env vars
+        let xkb_context = xkb::Context::new(xkb::CONTEXT_NO_DEFAULT_INCLUDES | xkb::CONTEXT_NO_ENVIRONMENT_NAMES);
+        let Some(keymap) = xkb::Keymap::new_from_string(
+            &xkb_context,
+            keymap_text,
+            xkb::KEYMAP_FORMAT_TEXT_V1,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        ) else {
+            eprintln!("Failed to compile the keymap");
+            return;
+        };
+        let keymap_table = KeymapTable::from_keymap(&keymap);
+        if let Err(err) = save_keymap_table(&fingerprint, &keymap_table) {
+            eprintln!("Failed to save the keymap cache: {err}");
+        }
+        self.keymap_table = Some(keymap_table);
     }
 
     pub fn on_modifiers(&mut self, depressed: u32, latched: u32, locked: u32, group: u32) {
-        if let Some(xkb_state) = self.xkb_state.as_mut() {
-            xkb_state.update_mask(depressed, latched, locked, 0, 0, group);
-        }
+        self.mods = depressed | latched | locked;
+        self.group = group;
     }
 
     pub fn on_key_press(&mut self, key: u32) {
-        let Some(xkb_state) = self.xkb_state.as_ref() else {
+        let Some(keymap_table) = self.keymap_table.as_ref() else {
             return;
         };
 
         // Figure out key press info
-        let keycode = xkb::Keycode::new(key + 8);
-        let sym = xkb_state.key_get_one_sym(keycode);
-        let utf8 = xkb_state.key_get_utf8(keycode);
-        let is_allowed_to_repeat = xkb_state.get_keymap().key_repeats(keycode);
-        let is_ctrl_held = xkb_state.mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE);
-        let is_alt_held = xkb_state.mod_name_is_active(xkb::MOD_NAME_ALT, xkb::STATE_MODS_EFFECTIVE);
+        let keycode = key + 8; // Note: Wayland sends evdev keycodes, and xkb's are offset by 8
+        let Some((sym_raw, utf8)) = keymap_table.get_key_output(keycode, self.mods, self.group) else {
+            return;
+        };
+        let sym = xkb::Keysym::new(sym_raw);
+        let is_allowed_to_repeat = keymap_table.get_key_repeats(keycode);
+        let is_ctrl_held = self.mods & CTRL_MASK != 0;
+        let is_alt_held = self.mods & ALT_MASK != 0;
 
         // Decide which action to take based on key (can be text input or control command).
         // Presses and repeats both go through the action channel, which the
         // event loop drains into `LauncherState::apply_action`
-        let Some(action) = action_from_keypress(sym, &utf8, is_ctrl_held, is_alt_held) else {
+        let Some(action) = action_from_keypress(sym, utf8, is_ctrl_held, is_alt_held) else {
             return;
         };
         self.send_action(action.clone());

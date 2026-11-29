@@ -12,6 +12,7 @@ use imports::caching::binary_io::get_cache_folder_path;
 use imports::caching::cb_icon_cache::clear_cb_icon_cache_file;
 use imports::caching::glyph_cache::clear_glyph_cache_file;
 use imports::caching::icon_theme_cache::clear_icon_theme_cache_file;
+use imports::caching::keymap_cache::clear_keymap_cache_file;
 use imports::config as conf;
 use imports::daemon::run_clipboard_daemon;
 use imports::display_modes::UiKind;
@@ -95,6 +96,11 @@ fn main() {
                 Ok(true) => println!("Cleared the glyph cache"),
                 Ok(false) => println!("No glyph cache to clear"),
                 Err(err) => eprintln!("Failed to clear the glyph cache: {err}"),
+            }
+            match clear_keymap_cache_file() {
+                Ok(true) => println!("Cleared the keymap cache"),
+                Ok(false) => println!("No keymap cache to clear"),
+                Err(err) => eprintln!("Failed to clear the keymap cache: {err}"),
             }
             println!("@ {}", get_cache_folder_path());
             return;

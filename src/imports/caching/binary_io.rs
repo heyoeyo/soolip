@@ -69,6 +69,10 @@ pub fn write_u32(out_bytes: &mut Vec<u8>, value: u32) {
     out_bytes.extend_from_slice(&value.to_le_bytes());
 }
 
+pub fn write_u64(out_bytes: &mut Vec<u8>, value: u64) {
+    out_bytes.extend_from_slice(&value.to_le_bytes());
+}
+
 /// Reads values one after another from a block of bytes. Every read is bounds-checked and gives None if the bytes
 /// run out (or are invalid), so damaged data can't cause a panic or an enormous allocation.
 pub struct ByteReader<'a> {
@@ -94,6 +98,10 @@ impl<'a> ByteReader<'a> {
 
     pub fn read_u32(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.read_bytes(4)?.try_into().ok()?))
+    }
+
+    pub fn read_u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.read_bytes(8)?.try_into().ok()?))
     }
 }
 
