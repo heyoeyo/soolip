@@ -4,6 +4,7 @@
 use std::os::fd::AsFd;
 
 use memmap2::MmapMut;
+use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::{wl_buffer, wl_compositor, wl_shm, wl_surface};
 use wayland_client::{Proxy, QueueHandle};
@@ -159,12 +160,13 @@ fn create_buffer(buffer_wh: (i32, i32), shm: &WlShm, qh: &QueueHandle<LauncherSt
     let stride = buf_w * 4;
     let size = stride * buf_h;
 
-    let file = tempfile::tempfile().expect("Failed to create shm backing file");
-    file.set_len(size as u64).expect("Failed to size shm file");
+    // Anonymous in-memory file (no path on disk)
+    let shm_fd = memfd_create("loip-shm", MemfdFlags::CLOEXEC).expect("Failed to create shm memfd");
+    ftruncate(&shm_fd, size as u64).expect("Failed to size shm memfd");
 
-    let pixels = unsafe { MmapMut::map_mut(&file) }.expect("Failed to mmap shm file");
+    let pixels = unsafe { MmapMut::map_mut(&shm_fd) }.expect("Failed to mmap shm memfd");
 
-    let pool = shm.create_pool(file.as_fd(), size, qh, ());
+    let pool = shm.create_pool(shm_fd.as_fd(), size, qh, ());
     let buffer = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, qh, ());
     pool.destroy();
 
