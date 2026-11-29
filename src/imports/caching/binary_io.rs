@@ -33,6 +33,10 @@ pub fn write_column(out_bytes: &mut Vec<u8>, column: &PackedString) {
 /// Returns None if the bytes run out or don't make a valid column
 pub fn read_column(reader: &mut ByteReader<'_>, num_items: usize, text_len: usize) -> Option<PackedString> {
     let offset_bytes = reader.read_bytes(num_items.checked_add(1)?.checked_mul(size_of::<u32>())?)?;
+    // Note: the file is little-endian, so this straight copy is only correct on little-endian targets
+    #[cfg(target_endian = "little")]
+    let offsets: Vec<u32> = bytemuck::pod_collect_to_vec::<u8, u32>(offset_bytes);
+    #[cfg(not(target_endian = "little"))]
     let offsets: Vec<u32> = offset_bytes
         .chunks_exact(size_of::<u32>())
         .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
