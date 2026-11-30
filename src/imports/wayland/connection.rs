@@ -28,6 +28,7 @@ use rustix::net::{
 /// The one object that always exists. Its requests/events are handled here (errors) or in protocol.rs (sync, registry)
 pub const DISPLAY_ID: u32 = 1;
 
+const SERVER_ID_START: u32 = 0xff000000; // Ids from here up are picked by the compositor, below are picked by us
 const HEADER_BYTES: usize = 8;
 const MAX_FDS_PER_MSG: usize = 28; // Control buffer size. We only ever pass a handful (pipe, shm memfd, keymap)
 const READ_CHUNK_BYTES: usize = 4096;
@@ -43,6 +44,7 @@ pub struct Connection {
     in_bytes: Vec<u8>,         // Received, but not yet split into events
     in_fds: VecDeque<OwnedFd>, // Received fds, oldest first
     next_id: u32,
+    free_ids: Vec<u32>, // Ids the compositor has confirmed (via delete_id) are safe to reuse
 }
 
 impl Connection {
@@ -68,6 +70,7 @@ impl Connection {
             in_bytes: Vec::new(),
             in_fds: VecDeque::new(),
             next_id: DISPLAY_ID + 1, // The client picks ids for objects it creates, counting up from 2
+            free_ids: Vec::new(),
         }
     }
 
@@ -77,9 +80,13 @@ impl Connection {
     }
 
     /// Reserves an id for a new object. Use it as the `new_id` argument of the request that creates the object.
+    /// Prefers ids that the compositor has released, so a long-running client doesn't keep growing its id space.
     pub fn alloc_id(&mut self) -> u32 {
+        if let Some(id) = self.free_ids.pop() {
+            return id;
+        }
         let id = self.next_id;
-        self.next_id += 1; // Ids are never reused for now (we'd need to track delete_id events to do that)
+        self.next_id += 1;
         id
     }
 
@@ -203,7 +210,15 @@ impl Connection {
                             "wayland protocol error on object {bad_object}, code {code}: {message}"
                         )));
                     }
-                    DISPLAY_EVENT_DELETE_ID => continue, // We don't reuse ids, so nothing to do
+                    // The compositor has forgotten this object, so its id is free again
+                    // Note: Only ids we picked are ours to reuse (not server-created ones, like data offers)
+                    DISPLAY_EVENT_DELETE_ID => {
+                        let id = event.read_uint();
+                        if id < SERVER_ID_START {
+                            self.free_ids.push(id);
+                        }
+                        continue;
+                    }
                     _ => {}
                 }
             }
@@ -401,5 +416,26 @@ mod tests {
 
         let err = conn.next_event().err().expect("should be an error");
         assert!(err.to_string().contains("nope"), "{err}");
+    }
+
+    #[test]
+    fn deleted_ids_are_reused_but_server_ids_are_not() {
+        let (ours, theirs) = socket_pair();
+        let mut conn = Connection::from_socket(ours);
+        let mut server = Connection::from_socket(theirs);
+        let (first, second) = (conn.alloc_id(), conn.alloc_id());
+        assert_eq!((first, second), (2, 3));
+
+        // The compositor releases our id 2 and (hypothetically) one of its own
+        server.request(DISPLAY_ID, DISPLAY_EVENT_DELETE_ID).uint(first);
+        server
+            .request(DISPLAY_ID, DISPLAY_EVENT_DELETE_ID)
+            .uint(SERVER_ID_START);
+        server.flush().unwrap();
+        conn.fill().unwrap();
+
+        assert!(conn.next_event().unwrap().is_none()); // Handled internally, nothing is passed on
+        assert_eq!(conn.alloc_id(), first); // Reused
+        assert_eq!(conn.alloc_id(), 4); // The server's id wasn't taken, so we're back to counting up
     }
 }

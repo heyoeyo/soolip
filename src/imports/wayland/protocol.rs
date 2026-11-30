@@ -40,6 +40,59 @@ pub mod wl_seat {
     pub const NAME: &str = "wl_seat";
     pub const REQ_GET_KEYBOARD: u16 = 1; // (id: new_id). get_pointer is 0, get_touch is 2
     pub const EVT_CAPABILITIES: u16 = 0; // (capabilities: uint bitmask)
+    pub const CAPABILITY_KEYBOARD: u32 = 2; // A bit in the capabilities (pointer is 1, touch is 4)
+}
+
+pub mod wl_compositor {
+    pub const NAME: &str = "wl_compositor";
+    pub const REQ_CREATE_SURFACE: u16 = 0; // (id: new_id)
+}
+
+pub mod wl_shm {
+    pub const NAME: &str = "wl_shm";
+    pub const REQ_CREATE_POOL: u16 = 0; // (id: new_id, fd: fd, size: int)
+    pub const FORMAT_ARGB8888: u32 = 0;
+}
+
+pub mod wl_shm_pool {
+    pub const REQ_CREATE_BUFFER: u16 = 0; // (id: new_id, offset: int, width: int, height: int, stride: int, format: uint)
+    pub const REQ_DESTROY: u16 = 1;
+}
+
+pub mod wl_surface {
+    pub const REQ_ATTACH: u16 = 1; // (buffer: object or 0, x: int, y: int)
+    pub const REQ_FRAME: u16 = 3; // (callback: new_id). The callback's `done` fires once this surface's next frame shows
+    pub const REQ_COMMIT: u16 = 6; // ()
+    pub const REQ_DAMAGE_BUFFER: u16 = 9; // (x: int, y: int, width: int, height: int). Needs wl_compositor v4
+}
+
+pub mod wl_keyboard {
+    pub const EVT_KEYMAP: u16 = 0; // (format: uint, fd: fd, size: uint)
+    pub const EVT_ENTER: u16 = 1; // (serial: uint, surface: object, keys: array)
+    pub const EVT_LEAVE: u16 = 2; // (serial: uint, surface: object)
+    pub const EVT_KEY: u16 = 3; // (serial: uint, time: uint, key: uint, state: uint)
+    pub const EVT_MODIFIERS: u16 = 4; // (serial: uint, mods_depressed: uint, mods_latched: uint, mods_locked: uint, group: uint)
+    pub const EVT_REPEAT_INFO: u16 = 5; // (rate: int, delay: int). Needs wl_seat v4
+    pub const KEYMAP_FORMAT_XKB_V1: u32 = 1;
+    pub const KEY_STATE_RELEASED: u32 = 0;
+    pub const KEY_STATE_PRESSED: u32 = 1;
+}
+
+// wlr-layer-shell-unstable-v1 (wlr-protocols/unstable/wlr-layer-shell-unstable-v1.xml)
+
+pub mod zwlr_layer_shell_v1 {
+    pub const NAME: &str = "zwlr_layer_shell_v1";
+    pub const REQ_GET_LAYER_SURFACE: u16 = 0; // (id: new_id, surface: object, output: object or 0, layer: uint, namespace: string)
+    pub const LAYER_OVERLAY: u32 = 3;
+}
+
+pub mod zwlr_layer_surface_v1 {
+    pub const REQ_SET_SIZE: u16 = 0; // (width: uint, height: uint)
+    pub const REQ_SET_KEYBOARD_INTERACTIVITY: u16 = 4; // (keyboard_interactivity: uint)
+    pub const REQ_ACK_CONFIGURE: u16 = 6; // (serial: uint)
+    pub const EVT_CONFIGURE: u16 = 0; // (serial: uint, width: uint, height: uint). Must be acked before attaching a buffer
+    pub const EVT_CLOSED: u16 = 1; // ()
+    pub const KEYBOARD_INTERACTIVITY_ON_DEMAND: u32 = 2; // Needs layer-shell v4 (none is 0, exclusive is 1)
 }
 
 // ext-data-control-v1 (staging/ext-data-control/ext-data-control-v1.xml)
@@ -107,6 +160,100 @@ pub fn receive(conn: &mut Connection, offer_id: u32, mime_type: &str, fd: OwnedF
 
 pub fn destroy_offer(conn: &mut Connection, offer_id: u32) {
     conn.request(offer_id, ext_data_control_offer_v1::REQ_DESTROY);
+}
+
+// Launcher window helpers
+
+pub fn create_surface(conn: &mut Connection, compositor_id: u32) -> u32 {
+    let surface_id = conn.alloc_id();
+    conn.request(compositor_id, wl_compositor::REQ_CREATE_SURFACE)
+        .object(surface_id);
+    surface_id
+}
+
+/// Creates a pool of shared memory from `fd` (the compositor maps it too). Buffers are carved out of the pool
+pub fn create_shm_pool(conn: &mut Connection, shm_id: u32, fd: OwnedFd, size_bytes: i32) -> u32 {
+    let pool_id = conn.alloc_id();
+    let request = conn.request(shm_id, wl_shm::REQ_CREATE_POOL);
+    request.object(pool_id).fd(fd).int(size_bytes);
+    pool_id
+}
+
+/// Creates an ARGB8888 buffer of the given size at the start of the pool
+pub fn create_buffer(conn: &mut Connection, pool_id: u32, width: i32, height: i32, stride: i32) -> u32 {
+    let buffer_id = conn.alloc_id();
+    let request = conn.request(pool_id, wl_shm_pool::REQ_CREATE_BUFFER);
+    request
+        .object(buffer_id)
+        .int(0) // Offset into the pool
+        .int(width)
+        .int(height)
+        .int(stride)
+        .uint(wl_shm::FORMAT_ARGB8888);
+    buffer_id
+}
+
+/// Note: Buffers made from the pool stay valid after this (the pool's memory lives until they're gone too)
+pub fn destroy_shm_pool(conn: &mut Connection, pool_id: u32) {
+    conn.request(pool_id, wl_shm_pool::REQ_DESTROY);
+}
+
+pub fn attach_buffer(conn: &mut Connection, surface_id: u32, buffer_id: u32) {
+    conn.request(surface_id, wl_surface::REQ_ATTACH)
+        .object(buffer_id)
+        .int(0)
+        .int(0);
+}
+
+pub fn damage_buffer(conn: &mut Connection, surface_id: u32, x: i32, y: i32, width: i32, height: i32) {
+    let request = conn.request(surface_id, wl_surface::REQ_DAMAGE_BUFFER);
+    request.int(x).int(y).int(width).int(height);
+}
+
+/// Asks for a wl_callback.done (on the returned id) once the compositor has shown this surface's next commit
+pub fn request_frame_callback(conn: &mut Connection, surface_id: u32) -> u32 {
+    let callback_id = conn.alloc_id();
+    conn.request(surface_id, wl_surface::REQ_FRAME).object(callback_id);
+    callback_id
+}
+
+pub fn commit(conn: &mut Connection, surface_id: u32) {
+    conn.request(surface_id, wl_surface::REQ_COMMIT);
+}
+
+pub fn get_keyboard(conn: &mut Connection, seat_id: u32) -> u32 {
+    let keyboard_id = conn.alloc_id();
+    conn.request(seat_id, wl_seat::REQ_GET_KEYBOARD).object(keyboard_id);
+    keyboard_id
+}
+
+/// Gives `surface` the role of an overlay layer. Which output (monitor) it shows on is left up to the compositor
+pub fn get_overlay_layer_surface(conn: &mut Connection, layer_shell_id: u32, surface_id: u32, namespace: &str) -> u32 {
+    let layer_surface_id = conn.alloc_id();
+    let request = conn.request(layer_shell_id, zwlr_layer_shell_v1::REQ_GET_LAYER_SURFACE);
+    request
+        .object(layer_surface_id)
+        .object(surface_id)
+        .object(0) // No specific output
+        .uint(zwlr_layer_shell_v1::LAYER_OVERLAY)
+        .string(namespace);
+    layer_surface_id
+}
+
+pub fn set_layer_surface_size(conn: &mut Connection, layer_surface_id: u32, width: u32, height: u32) {
+    let request = conn.request(layer_surface_id, zwlr_layer_surface_v1::REQ_SET_SIZE);
+    request.uint(width).uint(height);
+}
+
+/// Takes keyboard focus only when the user clicks/the compositor decides (rather than grabbing it exclusively)
+pub fn set_keyboard_on_demand(conn: &mut Connection, layer_surface_id: u32) {
+    let request = conn.request(layer_surface_id, zwlr_layer_surface_v1::REQ_SET_KEYBOARD_INTERACTIVITY);
+    request.uint(zwlr_layer_surface_v1::KEYBOARD_INTERACTIVITY_ON_DEMAND);
+}
+
+pub fn ack_configure(conn: &mut Connection, layer_surface_id: u32, serial: u32) {
+    conn.request(layer_surface_id, zwlr_layer_surface_v1::REQ_ACK_CONFIGURE)
+        .uint(serial);
 }
 
 // Event helpers
@@ -211,6 +358,42 @@ mod tests {
         assert_eq!((word(5), word(6)), (5, 8)); // name 5, string length 8 ("wl_seat" + NUL)
         assert_eq!(&buf[28..36], b"wl_seat\0");
         assert_eq!((word(9), word(10)), (4, 3)); // version 4, new id 3
+    }
+
+    #[test]
+    fn window_requests_encode_their_arguments_in_order() {
+        let (mut client, mut server) = client_and_server();
+        let (_pipe_reader, pipe_writer) = io::pipe().unwrap(); // Any fd will do, standing in for the shm memfd
+
+        let pool_id = create_shm_pool(&mut client, 10, OwnedFd::from(pipe_writer), 4096);
+        let buffer_id = create_buffer(&mut client, pool_id, 64, 32, 256);
+        let layer_surface_id = get_overlay_layer_surface(&mut client, 11, 12, "launcher");
+        client.flush().unwrap();
+        server.fill().unwrap();
+
+        // wl_shm.create_pool(id, fd, size): the fd travels out-of-band, so only the id and size are in the body
+        let mut event = server.next_event().unwrap().unwrap();
+        assert_eq!((event.object_id, event.opcode), (10, wl_shm::REQ_CREATE_POOL));
+        assert_eq!((event.read_uint(), event.read_int()), (pool_id, 4096));
+        assert!(server.take_fd().is_some());
+
+        let mut event = server.next_event().unwrap().unwrap();
+        assert_eq!(
+            (event.object_id, event.opcode),
+            (pool_id, wl_shm_pool::REQ_CREATE_BUFFER)
+        );
+        let args = [(); 6].map(|_| event.read_uint());
+        assert_eq!(args, [buffer_id, 0, 64, 32, 256, wl_shm::FORMAT_ARGB8888]);
+
+        // zwlr_layer_shell_v1.get_layer_surface(id, surface, output, layer, namespace)
+        let mut event = server.next_event().unwrap().unwrap();
+        assert_eq!(
+            (event.object_id, event.opcode),
+            (11, zwlr_layer_shell_v1::REQ_GET_LAYER_SURFACE)
+        );
+        let args = [(); 4].map(|_| event.read_uint());
+        assert_eq!(args, [layer_surface_id, 12, 0, zwlr_layer_shell_v1::LAYER_OVERLAY]);
+        assert_eq!(event.read_string(), "launcher");
     }
 
     #[test]
