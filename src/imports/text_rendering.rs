@@ -422,9 +422,9 @@ impl TextBoxDrawer {
         overflow: Overflow,
     ) {
         let fitted = self.get_fitted_text(text, rect.w, overflow);
-        let text_w = self.get_fitted_width(&fitted).round() as i32;
-        let rect = Rect { x: rect.right() - text_w, w: text_w, ..rect };
-        self.draw_fitted(buffer, &fitted, rect.x as f32, rect, color_bgr);
+        let text_w = self.get_fitted_width(&fitted);
+        let start_x = rect.right() as f32 - text_w;
+        self.draw_fitted(buffer, &fitted, start_x, rect, color_bgr);
     }
 
     /// Like `draw_text`, but the text is centered horizontally in `rect`. Text wider
