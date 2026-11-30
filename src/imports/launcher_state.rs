@@ -9,8 +9,9 @@ use imports::layout::Layout;
 use imports::list_selection::ListSelection;
 use imports::redraw::{RedrawFlags, redraw_list_rows};
 use imports::renderer::Renderer;
-use imports::system_access::{paste_from_clipboard, spawn_self};
+use imports::system_access::spawn_self;
 use imports::user_input::UserTextInput;
+use imports::wayland::paste::paste_from_clipboard;
 use imports::wayland::wl_window::WaylandWindow;
 
 pub struct LauncherState {
