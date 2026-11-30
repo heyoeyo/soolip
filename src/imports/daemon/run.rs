@@ -1,30 +1,21 @@
 use std::os::unix::net::UnixListener;
 
-use calloop::EventLoop;
-use calloop_wayland_source::WaylandSource;
-use wayland_client::globals::registry_queue_init;
-use wayland_client::protocol::wl_seat::WlSeat;
-use wayland_client::{Connection, Proxy};
+use rustix::event::{PollFd, PollFlags, poll};
+use rustix::io::Errno;
 
 use crate::imports;
-use imports::daemon::ipc::insert_request_source;
+use imports::daemon::ipc::handle_pending_requests;
 use imports::daemon::listener::ClipboardListener;
 use imports::daemon::state::ClipboardDaemonState;
 use imports::display_modes::clipboard::{ClipboardStore, StoreKind, get_history_path};
+use imports::wayland::connection::Connection;
 
 /// Connects to the compositor and records clipboard copies until the process is killed.
 /// The lock listener is also used to receive history edit requests from the clipboard UI.
 pub fn run_clipboard_daemon(lock_listener: UnixListener) {
-    let conn = Connection::connect_to_env().expect("Failed to connect to Wayland server");
-    let (global_list, evt_queue) = registry_queue_init::<ClipboardDaemonState>(&conn).expect("Error getting globals");
-    let qh = evt_queue.handle();
+    let mut conn = Connection::connect().expect("Failed to connect to Wayland server");
 
-    // Note: The seat is only needed to ask for a clipboard device, so we never react to its events
-    let seat: WlSeat = global_list
-        .bind(&qh, 1..=WlSeat::interface().version, ())
-        .expect("Error getting seat");
-
-    let Some(listener) = ClipboardListener::new(&global_list, &seat, &qh) else {
+    let Some(listener) = ClipboardListener::new(&mut conn) else {
         eprintln!("Clipboard daemon can't run without ext-data-control support, exiting");
         std::process::exit(1);
     };
@@ -38,15 +29,53 @@ pub fn run_clipboard_daemon(lock_listener: UnixListener) {
     daemon_log!("Saving clipboard history to {}", history_path.display());
     let mut state = ClipboardDaemonState::new(listener, store, history_path);
 
-    let mut event_loop: EventLoop<'static, ClipboardDaemonState> =
-        EventLoop::try_new().expect("Failed to create event loop");
-    WaylandSource::new(conn, evt_queue)
-        .insert(event_loop.handle())
-        .expect("Failed to insert Wayland source into event loop");
-    insert_request_source(&event_loop.handle(), lock_listener, |state, request| {
-        state.on_request_edit(request)
-    });
+    // Note: Non-blocking, so that we can accept every waiting request (until there are none left) without stalling
+    lock_listener
+        .set_nonblocking(true)
+        .expect("Failed to set the daemon lock to non-blocking");
 
     daemon_log!("Clipboard daemon running");
-    event_loop.run(None, &mut state, |_state| {}).expect("Event loop error");
+    loop {
+        // Sleep until the compositor sends something or the clipboard UI sends a request
+        let (has_wayland_data, has_request) = {
+            let wayland_fd = conn.get_fd();
+            let mut poll_fds = [
+                PollFd::new(&wayland_fd, PollFlags::IN),
+                PollFd::new(&lock_listener, PollFlags::IN),
+            ];
+            match poll(&mut poll_fds, None) {
+                Ok(_) => {}
+                Err(Errno::INTR) => continue,
+                Err(err) => panic!("Poll error: {err}"),
+            }
+            // Note: Errors/hang-ups also count, so that the read below reports them (e.g. compositor went away)
+            (!poll_fds[0].revents().is_empty(), !poll_fds[1].revents().is_empty())
+        };
+
+        if has_wayland_data {
+            if let Err(err) = conn.fill() {
+                eprintln!("Lost connection to the compositor, exiting: {err}");
+                std::process::exit(1);
+            }
+            loop {
+                match conn.next_event() {
+                    Ok(Some(event)) => state.on_wayland_event(&mut conn, event),
+                    Ok(None) => break,
+                    Err(err) => {
+                        eprintln!("Wayland error, exiting: {err}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
+        if has_request {
+            handle_pending_requests(&lock_listener, |request| state.on_request_edit(request));
+        }
+
+        // Handling events may have queued requests (e.g. destroying offers), which are only sent when flushed
+        if let Err(err) = conn.flush() {
+            eprintln!("Failed to send to the compositor, exiting: {err}");
+            std::process::exit(1);
+        }
+    }
 }

@@ -1,12 +1,10 @@
 use std::path::PathBuf;
 
-use wayland_client::Connection;
-use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1;
-
 use crate::imports;
 use imports::daemon::ipc::DaemonRequest;
 use imports::daemon::listener::ClipboardListener;
 use imports::display_modes::clipboard::ClipboardStore;
+use imports::wayland::connection::{Connection, Event};
 
 pub struct ClipboardDaemonState {
     listener: ClipboardListener,
@@ -19,30 +17,10 @@ impl ClipboardDaemonState {
         Self { listener, store, history_path }
     }
 
-    // -----------------------------------------------------------------------------------------------------------------
-    // Forwarding functions, used by the wayland event handlers (see wl_dispatch.rs) so they don't touch the listener
-
-    /// Called when a new copy source appears (e.g. focusing some other program)
-    pub(super) fn on_changed_copy_source(&mut self) {
-        self.listener.on_changed_copy_source();
-    }
-
-    /// Called once for each mimetype that the current copy source supports
-    pub(super) fn on_report_source_mime(&mut self, mime_str: &str) {
-        self.listener.on_report_source_mime(mime_str);
-    }
-
-    /// Called on a 'primary selection' event (middle click paste), which we don't track
-    pub(super) fn on_middle_click_paste_event(&mut self, offer: Option<ExtDataControlOfferV1>) {
-        self.listener.on_middle_click_paste_event(offer);
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-
-    /// Called when a system clipboard copy occurs. Reads and records the copied text
-    pub(super) fn on_new_clipboard_entry(&mut self, offer: Option<ExtDataControlOfferV1>, conn: &Connection) {
+    /// Called for each event from the compositor. If it completes a system clipboard copy, records the copied text
+    pub(super) fn on_wayland_event(&mut self, conn: &mut Connection, event: Event) {
         // Note: The copied text borrows from the listener, so it's only used with the (separate) store field
-        let Some(copied_text) = self.listener.record_newest_clipboard_data(offer, conn) else {
+        let Some(copied_text) = self.listener.handle_event(conn, event) else {
             return;
         };
         self.store.add_entry(copied_text);

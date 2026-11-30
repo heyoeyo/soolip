@@ -16,6 +16,5 @@ pub mod ipc;
 mod listener;
 mod run;
 mod state;
-mod wl_dispatch;
 
 pub use run::run_clipboard_daemon;

@@ -12,12 +12,11 @@
 //!   3. Ask the owner to write the text into a pipe for us to read (the data never travels over the socket)
 
 use std::io;
-use std::os::fd::OwnedFd;
 use std::time::{Duration, Instant};
 
 use crate::imports;
 use imports::wayland::connection::{Connection, Event};
-use imports::wayland::data_control::{PreferredSourceMimeType, ReadOutcome, read_pipe_bytes};
+use imports::wayland::data_control::{PreferredSourceMimeType, ReadOutcome, read_offer_bytes};
 use imports::wayland::protocol::{
     self, Global, ext_data_control_device_v1, ext_data_control_manager_v1, ext_data_control_offer_v1, wl_registry,
     wl_seat,
@@ -74,13 +73,16 @@ pub fn paste_from_clipboard() -> io::Result<String> {
         return Err(io::Error::other("clipboard holds no text"));
     };
 
-    // Hand the write end to the source. Sending it closes our copy, otherwise we'd never see end-of-file
-    let (mut pipe_reader, pipe_writer) = io::pipe()?;
-    protocol::receive(&mut conn, offer_id, mime_str, OwnedFd::from(pipe_writer));
-    conn.flush()?; // Requests only sit in a local buffer until flushed, so without this we'd wait forever
-
+    // Ask the source to write the text into a pipe, and read it
     let mut bytes = Vec::with_capacity(MAX_PASTE_BYTES);
-    match read_pipe_bytes(&mut pipe_reader, &mut bytes, MAX_PASTE_BYTES, Some(PASTE_READ_TIMEOUT))? {
+    match read_offer_bytes(
+        &mut conn,
+        offer_id,
+        mime_str,
+        &mut bytes,
+        MAX_PASTE_BYTES,
+        Some(PASTE_READ_TIMEOUT),
+    )? {
         ReadOutcome::Read => Ok(String::from_utf8_lossy(&bytes).into_owned()),
         ReadOutcome::TooLarge => Err(io::Error::other(format!(
             "clipboard text is over {MAX_PASTE_BYTES} bytes"

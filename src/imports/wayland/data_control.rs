@@ -4,12 +4,14 @@
 //! socket. Instead we hand the source app a pipe (via `receive`) and read from it.
 
 use std::io::{self, Read};
-use std::os::fd::AsFd;
+use std::os::fd::OwnedFd;
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use wayland_client::Connection;
-use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1;
+
+use crate::imports;
+use imports::wayland::connection::Connection;
+use imports::wayland::protocol;
 
 // Text-like MIME types we're willing to read, in order of preference
 const TEXT_MIME_PREFERENCE: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "text/uri-list"];
@@ -75,21 +77,19 @@ pub enum ReadOutcome {
 /// Reading stops early once more than `max_bytes` have arrived. If `timeout` is given and the source hasn't
 /// finished in time, this errors with `TimedOut`. With no timeout it waits as long as the source keeps the pipe open
 pub fn read_offer_bytes(
-    offer: &ExtDataControlOfferV1,
+    conn: &mut Connection,
+    offer_id: u32,
     mime_str: &str,
-    conn: &Connection,
     out_buf: &mut Vec<u8>,
     max_bytes: usize,
     timeout: Option<Duration>,
 ) -> io::Result<ReadOutcome> {
+    // Sending the write end to the source closes our copy, otherwise we'd never see end-of-file
     let (mut reader, writer) = io::pipe()?;
-    offer.receive(mime_str.to_string(), writer.as_fd());
-
-    // Note: Our copy of the write end must be closed, otherwise we'd never see end-of-file
-    drop(writer);
+    protocol::receive(conn, offer_id, mime_str, OwnedFd::from(writer));
 
     // Note: The request only sits in a local buffer until flushed, so without this we'd wait forever
-    conn.flush().map_err(io::Error::other)?;
+    conn.flush()?;
 
     read_pipe_bytes(&mut reader, out_buf, max_bytes, timeout)
 }

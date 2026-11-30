@@ -11,9 +11,6 @@ use std::io::{self, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
 
-use calloop::generic::Generic;
-use calloop::{Interest, LoopHandle, Mode, PostAction};
-
 use crate::imports;
 use imports::instance_lock::connect_to_daemon;
 
@@ -83,40 +80,24 @@ fn read_request(mut stream: UnixStream) -> Option<DaemonRequest> {
     DaemonRequest::from_bytes(&request_bytes)
 }
 
-/// Makes the event loop pass on any requests that arrive on the daemon's lock socket.
-/// This takes over the lock listener, so it stays held for as long as the loop (and so the process) lives.
-/// Note: Reading a request blocks the loop for (at most) the read timeout, which is fine for something this rare
-pub fn insert_request_source<D: 'static>(
-    loop_handle: &LoopHandle<'static, D>,
-    lock_listener: UnixListener,
-    mut on_request: impl FnMut(&mut D, DaemonRequest) + 'static,
-) {
-    lock_listener
-        .set_nonblocking(true)
-        .expect("Failed to set the daemon lock to non-blocking");
-    loop_handle
-        .insert_source(
-            Generic::new(lock_listener, Interest::READ, Mode::Level),
-            move |_, listener, state| {
-                // Note: Level-triggered, so every waiting connection is accepted here (until there are none left)
-                loop {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            if let Some(request) = read_request(stream) {
-                                on_request(state, request);
-                            }
-                        }
-                        Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
-                        Err(err) => {
-                            eprintln!("Failed to accept a daemon request: {err}");
-                            break;
-                        }
-                    }
+/// Handles every request that's waiting on the daemon's lock socket (call this when the listener polls as readable).
+/// The listener must be non-blocking, so that the loop below ends once there are no more waiting connections.
+/// Note: Reading a request blocks the caller for (at most) the read timeout, which is fine for something this rare
+pub fn handle_pending_requests(lock_listener: &UnixListener, mut on_request: impl FnMut(DaemonRequest)) {
+    loop {
+        match lock_listener.accept() {
+            Ok((stream, _)) => {
+                if let Some(request) = read_request(stream) {
+                    on_request(request);
                 }
-                Ok(PostAction::Continue)
-            },
-        )
-        .expect("Failed to insert daemon lock into event loop");
+            }
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+            Err(err) => {
+                eprintln!("Failed to accept a daemon request: {err}");
+                break;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
