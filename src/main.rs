@@ -1,7 +1,7 @@
 use std::os::unix::net::UnixListener;
 use std::time::Instant;
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
 
 // Custom library imports
@@ -19,6 +19,7 @@ use imports::instance_lock::{acquire_daemon_lock, acquire_window_lock, is_quit_r
 use imports::keyboard::KeyData;
 use imports::launcher_state::LauncherState;
 use imports::layout::Layout;
+use imports::wayland::connection::get_timespec_until;
 use imports::wayland::window::WaylandWindow;
 
 /// Which part of the program this process runs, chosen by the command line argument
@@ -119,13 +120,7 @@ fn main() {
 fn run_event_loop(state: &mut LauncherState, lock_listener: UnixListener) -> ! {
     loop {
         // Wake up for the next key repeat (if a key is being held), otherwise only for the fds
-        let poll_timeout = state.key_data.get_next_repeat_time().map(|due_time| {
-            let remaining = due_time.saturating_duration_since(Instant::now());
-            Timespec {
-                tv_sec: remaining.as_secs() as _,
-                tv_nsec: remaining.subsec_nanos() as _,
-            }
-        });
+        let poll_timeout = state.key_data.get_next_repeat_time().map(get_timespec_until);
         let (has_wayland_data, has_quit_request) = {
             let wayland_fd = state.get_wayland_fd();
             let mut poll_fds = [

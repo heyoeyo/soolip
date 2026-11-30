@@ -10,15 +10,15 @@
 //! to us is an "event". File descriptors are never part of the bytes: they travel alongside as SCM_RIGHTS
 //! ancillary data on the same sendmsg/recvmsg call, and are matched to messages purely by order.
 
-#![allow(dead_code)] // Remove once paste.rs is using this
-
 use std::collections::VecDeque;
 use std::env;
 use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
+use std::time::Instant;
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use rustix::net::{
     self, AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
@@ -132,10 +132,6 @@ impl Connection {
         Ok(())
     }
 
-    pub fn has_pending_output(&self) -> bool {
-        !self.out_bytes.is_empty()
-    }
-
     // Receiving
 
     /// Reads whatever the compositor has sent (without blocking) into our buffers. Fails if it hung up.
@@ -232,6 +228,30 @@ impl Connection {
     }
 }
 
+/// How long from now until `deadline`, in the form poll() takes (zero if it already passed)
+pub fn get_timespec_until(deadline: Instant) -> Timespec {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    Timespec {
+        tv_sec: remaining.as_secs() as _,
+        tv_nsec: remaining.subsec_nanos() as _,
+    }
+}
+
+/// Blocks until `fd` has something to read. Returns false if `deadline` passed first (`None` waits forever).
+/// Note: A hang-up or error also counts as readable, so that the following read reports it
+pub fn wait_readable(fd: impl AsFd, deadline: Option<Instant>) -> io::Result<bool> {
+    loop {
+        let timeout = deadline.map(get_timespec_until);
+        let mut poll_fds = [PollFd::new(&fd, PollFlags::IN)];
+        match poll(&mut poll_fds, timeout.as_ref()) {
+            Ok(0) => return Ok(false),
+            Ok(_) => return Ok(true),
+            Err(Errno::INTR) => continue,
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
 fn read_u32(bytes: &[u8]) -> u32 {
     u32::from_ne_bytes(bytes[0..4].try_into().unwrap())
 }
@@ -299,6 +319,11 @@ pub struct Event {
 }
 
 impl Event {
+    /// True if this event is `opcode` of the object `object_id` (an id of 0 never matches, real ids start at 1)
+    pub fn is(&self, object_id: u32, opcode: u16) -> bool {
+        self.object_id == object_id && self.opcode == opcode
+    }
+
     // These panic if the body is shorter than expected, which would mean our opcode/signature table is wrong
     pub fn read_uint(&mut self) -> u32 {
         let value = read_u32(&self.body[self.pos..]);
@@ -330,7 +355,6 @@ impl Event {
 mod tests {
     use super::*;
     use rustix::io::{read, write};
-    use rustix::pipe::pipe;
 
     fn socket_pair() -> (OwnedFd, OwnedFd) {
         net::socketpair(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::CLOEXEC, None).unwrap()
@@ -383,9 +407,9 @@ mod tests {
     fn fd_passes_from_one_connection_to_another() {
         let (a, b) = socket_pair();
         let (mut sender, mut receiver) = (Connection::from_socket(a), Connection::from_socket(b));
-        let (pipe_read, pipe_write) = pipe().unwrap();
+        let (pipe_read, pipe_write) = io::pipe().unwrap();
 
-        sender.request(9, 1).fd(pipe_write);
+        sender.request(9, 1).fd(OwnedFd::from(pipe_write));
         sender.flush().unwrap();
         receiver.fill().unwrap();
         let event = receiver.next_event().unwrap().expect("message arrived");

@@ -7,17 +7,13 @@
 //! published (new requests/events are only ever added at the end), so older compositors stay compatible.
 //! The `REQ_`/`EVT_` constants below note where in the XML they came from.
 
-#![allow(dead_code)] // Remove once paste.rs is using this
-
+use std::fmt;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::time::Instant;
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
-
 use crate::imports;
-use imports::wayland::connection::{Connection, DISPLAY_ID, Event};
+use imports::wayland::connection::{Connection, DISPLAY_ID, Event, wait_readable};
 
 // Core protocol (wayland.xml)
 
@@ -29,7 +25,6 @@ pub mod wl_display {
 pub mod wl_registry {
     pub const REQ_BIND: u16 = 0; // (name: uint, interface: string, version: uint, id: new_id), see bind() below
     pub const EVT_GLOBAL: u16 = 0; // (name: uint, interface: string, version: uint)
-    pub const EVT_GLOBAL_REMOVE: u16 = 1; // (name: uint)
 }
 
 pub mod wl_callback {
@@ -135,7 +130,7 @@ pub fn get_registry(conn: &mut Connection) -> u32 {
 
 /// wl_registry.bind: turns a global (identified by the `name` from its announcement) into an object we can use.
 /// The new_id arg here has no fixed interface in the XML, so it's sent as (interface string, version, id).
-pub fn bind(conn: &mut Connection, registry_id: u32, global: &Global, version: u32) -> u32 {
+fn bind(conn: &mut Connection, registry_id: u32, global: &Global, version: u32) -> u32 {
     let new_id = conn.alloc_id();
     conn.request(registry_id, wl_registry::REQ_BIND)
         .uint(global.name)
@@ -267,13 +262,62 @@ pub struct Global {
 
 impl Global {
     /// Decodes a wl_registry.global event (the caller checked it's one).
-    pub fn from_event(event: &mut Event) -> Self {
+    fn from_event(event: &mut Event) -> Self {
         Self {
             name: event.read_uint(),
             interface: event.read_string(),
             version: event.read_uint(),
         }
     }
+}
+
+/// Everything the compositor announced it offers, plus the registry that binding goes through
+pub struct Globals {
+    registry_id: u32,
+    all: Vec<Global>,
+}
+
+/// Why a global couldn't be bound
+pub enum BindError {
+    Missing,
+    TooOld { found: u32, needed: u32 },
+}
+
+impl fmt::Display for BindError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => write!(f, "not supported by the compositor"),
+            Self::TooOld { found, needed } => write!(f, "too old (v{found}, need v{needed})"),
+        }
+    }
+}
+
+impl Globals {
+    /// Binds the (first) global with this interface name, at the newest version in `(min, max)` that it supports.
+    /// Binding only queues the request, so use the returned id freely (it's sent with the next flush)
+    pub fn bind(&self, conn: &mut Connection, interface: &str, (min, max): (u32, u32)) -> Result<u32, BindError> {
+        let global = self
+            .all
+            .iter()
+            .find(|global| global.interface == interface)
+            .ok_or(BindError::Missing)?;
+        if global.version < min {
+            return Err(BindError::TooOld { found: global.version, needed: min });
+        }
+        Ok(bind(conn, self.registry_id, global, global.version.min(max)))
+    }
+}
+
+/// One roundtrip to learn which globals the compositor offers. Fails with `TimedOut` past `deadline`
+pub fn discover_globals(conn: &mut Connection, deadline: Instant) -> io::Result<Globals> {
+    let registry_id = get_registry(conn);
+    let mut all = Vec::new();
+    roundtrip(conn, deadline, |_, mut event| {
+        if event.is(registry_id, wl_registry::EVT_GLOBAL) {
+            all.push(Global::from_event(&mut event));
+        }
+    })?;
+    Ok(Globals { registry_id, all })
 }
 
 /// Sends a wl_display.sync and then handles every event that comes in (calling `on_event`) until the
@@ -290,36 +334,18 @@ pub fn roundtrip(
     loop {
         // Events may already be buffered (from an earlier fill), so look before waiting on the socket
         while let Some(event) = conn.next_event()? {
-            if event.object_id == callback_id && event.opcode == wl_callback::EVT_DONE {
+            if event.is(callback_id, wl_callback::EVT_DONE) {
                 return Ok(());
             }
             on_event(conn, event);
         }
-        wait_until_readable(conn, deadline)?;
-        conn.fill()?;
-    }
-}
-
-fn wait_until_readable(conn: &Connection, deadline: Instant) -> io::Result<()> {
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let timeout = Timespec {
-            tv_sec: remaining.as_secs() as _,
-            tv_nsec: remaining.subsec_nanos() as _,
-        };
-        let socket_fd = conn.get_fd();
-        let mut poll_fds = [PollFd::new(&socket_fd, PollFlags::IN)];
-        match poll(&mut poll_fds, Some(&timeout)) {
-            Ok(0) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "compositor didn't answer in time",
-                ));
-            }
-            Ok(_) => return Ok(()),
-            Err(Errno::INTR) => continue,
-            Err(err) => return Err(err.into()),
+        if !wait_readable(conn.get_fd(), Some(deadline))? {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "compositor didn't answer in time",
+            ));
         }
+        conn.fill()?;
     }
 }
 

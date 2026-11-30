@@ -15,18 +15,15 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use crate::imports;
-use imports::wayland::connection::{Connection, Event};
-use imports::wayland::data_control::{PreferredSourceMimeType, ReadOutcome, read_offer_bytes};
-use imports::wayland::protocol::{
-    self, Global, ext_data_control_device_v1, ext_data_control_manager_v1, ext_data_control_offer_v1, wl_registry,
-    wl_seat,
-};
+use imports::wayland::connection::Connection;
+use imports::wayland::data_control::{ClipboardTracker, ClipboardUpdate, ReadOutcome, Selection, read_offer_bytes};
+use imports::wayland::protocol::{self, Globals, ext_data_control_manager_v1, wl_seat};
 
 // The input line is short, so pasting anything bigger than this is pointless (and reading it could be slow)
 const MAX_PASTE_BYTES: usize = 512;
 const PASTE_SETUP_TIMEOUT: Duration = Duration::from_millis(250); // For both roundtrips together
 const PASTE_READ_TIMEOUT: Duration = Duration::from_millis(150);
-const BIND_VERSION: u32 = 1; // Both interfaces are used with nothing newer than their first version
+const BIND_VERSIONS: (u32, u32) = (1, 1); // Both interfaces are used with nothing newer than their first version
 
 /// Reads the current clipboard text
 /// Will error if the compositor lacks support for the ext-data-control protocol or if the clipboard is empty,
@@ -36,40 +33,27 @@ pub fn paste_from_clipboard() -> io::Result<String> {
     let setup_deadline = Instant::now() + PASTE_SETUP_TIMEOUT;
 
     // Roundtrip 1: Find the globals we need
-    let registry_id = protocol::get_registry(&mut conn);
-    let (mut manager_global, mut seat_global) = (None, None);
-    protocol::roundtrip(&mut conn, setup_deadline, |_, mut event| {
-        if event.object_id == registry_id && event.opcode == wl_registry::EVT_GLOBAL {
-            let global = Global::from_event(&mut event);
-            if global.interface == ext_data_control_manager_v1::NAME {
-                manager_global = Some(global);
-            } else if global.interface == wl_seat::NAME && seat_global.is_none() {
-                seat_global = Some(global);
-            }
-        }
-    })?;
-    let manager_global = manager_global.ok_or_else(|| io::Error::other("ext-data-control not supported"))?;
-    let seat_global = seat_global.ok_or_else(|| io::Error::other("no seat available"))?;
+    let globals = protocol::discover_globals(&mut conn, setup_deadline)?;
 
     // Roundtrip 2: Create the device, which triggers the clipboard announcement
-    let manager_id = protocol::bind(&mut conn, registry_id, &manager_global, BIND_VERSION);
-    let seat_id = protocol::bind(&mut conn, registry_id, &seat_global, BIND_VERSION);
+    let manager_id = bind_or_error(&globals, &mut conn, ext_data_control_manager_v1::NAME)?;
+    let seat_id = bind_or_error(&globals, &mut conn, wl_seat::NAME)?;
     let device_id = protocol::get_data_device(&mut conn, manager_id, seat_id);
 
-    let mut reader = PasteReader {
-        device_id,
-        announcing_offer_id: 0,
-        mime: PreferredSourceMimeType::new(),
-        clipboard: None,
-    };
+    let mut tracker = ClipboardTracker::new(device_id);
+    let mut clipboard = None;
     protocol::roundtrip(&mut conn, setup_deadline, |conn, event| {
-        reader.handle_event(conn, event)
+        match tracker.handle_event(conn, event) {
+            Some(ClipboardUpdate::Selection(selection)) => clipboard = Some(selection),
+            Some(ClipboardUpdate::Cleared) => clipboard = None,
+            _ => {}
+        }
     })?;
 
-    let Some((offer_id, mime_str)) = reader.clipboard else {
+    let Some(Selection { offer_id, mime, .. }) = clipboard else {
         return Err(io::Error::other("clipboard is empty"));
     };
-    let Some(mime_str) = mime_str else {
+    let Some(mime_str) = mime else {
         return Err(io::Error::other("clipboard holds no text"));
     };
 
@@ -90,38 +74,8 @@ pub fn paste_from_clipboard() -> io::Result<String> {
     }
 }
 
-/// Collects the clipboard announcement during the roundtrip
-struct PasteReader {
-    device_id: u32,
-    announcing_offer_id: u32, // The offer whose `offer` events we're currently receiving
-    mime: PreferredSourceMimeType,
-    clipboard: Option<(u32, Option<&'static str>)>, // The clipboard's offer id and its best text type
-}
-
-impl PasteReader {
-    fn handle_event(&mut self, conn: &mut Connection, mut event: Event) {
-        if event.object_id == self.device_id {
-            match event.opcode {
-                // Each new offer's `offer` events follow right after it, so start fresh
-                ext_data_control_device_v1::EVT_DATA_OFFER => {
-                    self.announcing_offer_id = event.read_object();
-                    self.mime.reset();
-                }
-                ext_data_control_device_v1::EVT_SELECTION => {
-                    let offer_id = event.read_object();
-                    self.clipboard = (offer_id != 0).then(|| (offer_id, self.mime.get_best_mime()));
-                }
-                // Note: The primary selection (middle click) isn't wanted, but its offer must still be cleaned up
-                ext_data_control_device_v1::EVT_PRIMARY_SELECTION => {
-                    let offer_id = event.read_object();
-                    if offer_id != 0 {
-                        protocol::destroy_offer(conn, offer_id);
-                    }
-                }
-                _ => {}
-            }
-        } else if event.object_id == self.announcing_offer_id && event.opcode == ext_data_control_offer_v1::EVT_OFFER {
-            self.mime.report_mime(&event.read_string());
-        }
-    }
+fn bind_or_error(globals: &Globals, conn: &mut Connection, interface: &str) -> io::Result<u32> {
+    globals
+        .bind(conn, interface, BIND_VERSIONS)
+        .map_err(|err| io::Error::other(format!("{interface}: {err}")))
 }

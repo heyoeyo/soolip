@@ -18,7 +18,7 @@ use imports::layout::Rect;
 use imports::system_access::show_notification;
 use imports::wayland::connection::{Connection, Event};
 use imports::wayland::protocol::{
-    self, Global, wl_callback, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, zwlr_layer_shell_v1,
+    self, BindError, Globals, wl_callback, wl_compositor, wl_keyboard, wl_seat, wl_shm, zwlr_layer_shell_v1,
     zwlr_layer_surface_v1,
 };
 
@@ -80,7 +80,8 @@ impl WaylandWindow {
             println!("Connected to Wayland server!");
         }
 
-        let globals = find_globals(&mut conn);
+        let globals = protocol::discover_globals(&mut conn, Instant::now() + SETUP_TIMEOUT)
+            .unwrap_or_else(|err| exit_with_error(&format!("Can't get the compositor's globals: {err}")));
         let compositor_id = bind_global(&mut conn, &globals, wl_compositor::NAME, COMPOSITOR_VERSIONS);
         let shm_id = bind_global(&mut conn, &globals, wl_shm::NAME, SHM_VERSIONS);
         // Note: Binding the seat is what makes the compositor send its capabilities (and so lets us get the keyboard)
@@ -160,7 +161,7 @@ impl WaylandWindow {
             (event.opcode == wl_callback::EVT_DONE).then_some(WaylandEvent::FrameDone)
         } else if event.object_id == self.keyboard_id {
             self.translate_keyboard_event(event)
-        } else if event.object_id == self.seat_id && event.opcode == wl_seat::EVT_CAPABILITIES {
+        } else if event.is(self.seat_id, wl_seat::EVT_CAPABILITIES) {
             let has_keyboard = event.read_uint() & wl_seat::CAPABILITY_KEYBOARD != 0;
             if has_keyboard && self.keyboard_id == 0 {
                 if imports::config::debug::PRINT_WAYLAND_MSGS {
@@ -255,46 +256,19 @@ impl WaylandWindow {
     }
 }
 
-/// Everything the compositor announced it offers, plus the registry that binding goes through
-struct Globals {
-    registry_id: u32,
-    all: Vec<Global>,
-}
-
-/// One roundtrip to learn which globals the compositor offers
-fn find_globals(conn: &mut Connection) -> Globals {
-    let registry_id = protocol::get_registry(conn);
-    let mut globals = Globals { registry_id, all: Vec::new() };
-    let deadline = Instant::now() + SETUP_TIMEOUT;
-    let result = protocol::roundtrip(conn, deadline, |_, mut event| {
-        if event.object_id == registry_id && event.opcode == wl_registry::EVT_GLOBAL {
-            globals.all.push(Global::from_event(&mut event));
-        }
-    });
-    if let Err(err) = result {
-        exit_with_error(&format!("Can't get the compositor's globals: {err}"));
-    }
-    globals
-}
-
-/// Binds the (first) global with this interface name, at the newest version in `(min, max)` that it supports.
-/// Exits if the compositor doesn't have it or only has a version that's too old
-fn bind_global(conn: &mut Connection, globals: &Globals, interface: &str, (min, max): (u32, u32)) -> u32 {
-    let Some(global) = globals.all.iter().find(|global| global.interface == interface) else {
-        let msg = if interface == zwlr_layer_shell_v1::NAME {
-            NO_LAYER_SHELL_MSG.to_string()
-        } else {
-            format!("Compositor doesn't support {interface}")
+/// Binds the global with this interface name (see `Globals::bind`). Exits if the compositor doesn't have it or only
+/// has a version that's too old
+fn bind_global(conn: &mut Connection, globals: &Globals, interface: &str, versions: (u32, u32)) -> u32 {
+    globals.bind(conn, interface, versions).unwrap_or_else(|err| {
+        let msg = match err {
+            BindError::Missing if interface == zwlr_layer_shell_v1::NAME => NO_LAYER_SHELL_MSG.to_string(),
+            BindError::Missing => format!("Compositor doesn't support {interface}"),
+            BindError::TooOld { found, needed } => {
+                format!("Compositor's {interface} is too old (v{found}, need v{needed})")
+            }
         };
-        exit_with_error(&msg);
-    };
-    if global.version < min {
-        exit_with_error(&format!(
-            "Compositor's {interface} is too old (v{}, need v{min})",
-            global.version
-        ));
-    }
-    protocol::bind(conn, globals.registry_id, global, global.version.min(max))
+        exit_with_error(&msg)
+    })
 }
 
 /// Allocates a single shm-backed buffer for the lifetime of the app, mmap'd for
