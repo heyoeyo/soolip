@@ -1,13 +1,15 @@
 //! Debug settings
 
 /// What the footer's diagnostic area shows
+#[allow(unused)]
 #[derive(PartialEq, Eq)]
 pub enum FooterStat {
     Off,
-    DrawTime,  // Time spent in `redraw()`
-    FrameTime, // Time from the oldest pending input to the end of drawing
+    DebugUpdateTime,
+    DebugRenderTime, // Only counting the time needed to draw the displayed image
+    ItemCount,
 }
-pub const FOOTER_STAT: FooterStat = FooterStat::DrawTime;
+pub const FOOTER_STAT: FooterStat = FooterStat::ItemCount;
 pub const PRINT_ROW_TIMES: bool = false;
 pub const PRINT_REDRAW_FLAGS: bool = false;
 

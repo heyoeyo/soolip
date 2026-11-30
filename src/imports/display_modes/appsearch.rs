@@ -198,6 +198,10 @@ impl Mode for AppSearchMode {
         self.apps_list.get_list_selection()
     }
 
+    fn get_total_rows(&self) -> usize {
+        self.apps_list.get_num_rows()
+    }
+
     fn get_num_visible_rows(&self) -> usize {
         self.apps_list.get_num_visible(self.content_region.num_list_rows)
     }

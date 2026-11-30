@@ -388,6 +388,12 @@ impl AppList {
     /// The selection and scroll go back to the top match, since the old row may
     /// now hold a different app or not exist.
     pub fn order_by_query(&mut self, query: &str) {
+        self.fill_order(query);
+        self.selection.reset_selection(self.order.len());
+    }
+
+    /// Does the work of `order_by_query`, but leaves the selection alone
+    fn fill_order(&mut self, query: &str) {
         // Lowercase into the reused buffer
         // Note: lowercasing per char skips `str::to_lowercase`'s word-final sigma rule (Σ -> ς), a negligible
         // difference
@@ -397,7 +403,6 @@ impl AppList {
         let query = self.query_lower_scratch.as_str();
 
         self.order.clear();
-        self.selection.select_first();
 
         // Empty query: everything matches, in the apps' own order
         if query.is_empty() {
@@ -445,6 +450,11 @@ impl AppList {
             let app_idx = i as usize;
             (self.app_data.get_row(app_idx), self.app_data.get_details(app_idx))
         })
+    }
+
+    /// How many apps match the query
+    pub fn get_num_rows(&self) -> usize {
+        self.order.len()
     }
 
     /// A copy of the current selection & scroll state

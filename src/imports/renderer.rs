@@ -477,15 +477,23 @@ impl Renderer {
         }
     }
 
-    /// Draws how long the frame took (since `stat_start`) in the footer's diagnostic area, if enabled in the config.
-    /// Note: The area is cleared first, so this can be re-drawn alone over an older time
-    pub fn draw_render_time(&mut self, stat_start: Instant) {
-        if imports::config::debug::FOOTER_STAT != imports::config::debug::FooterStat::Off {
+    /// Draws the configured stat in the footer's diagnostic area: the time since `stat_start`, or the selected row
+    /// number out of `total_rows` (`selected_idx` is 0-based; no selection shows 0).
+    /// Note: The area is cleared first, so this can be re-drawn alone over an older value
+    pub fn draw_footer_stat(&mut self, stat_start: Instant, selected_idx: Option<usize>, total_rows: usize) {
+        use imports::config::debug::{FOOTER_STAT, FooterStat};
+        if FOOTER_STAT != FooterStat::Off {
             self.display_buffer
                 .fill_rect(self.layout.footer_right, sconf::FOOTER_BG_BGRA);
             self.add_damage(self.layout.footer_right);
             self.scratch_string.clear();
-            let _ = write!(&mut self.scratch_string, "{}us", stat_start.elapsed().as_micros());
+            if FOOTER_STAT == FooterStat::ItemCount {
+                // Note: Some modes leave row 0 "selected" on an empty list, so an index past the end isn't a row
+                let row_num = selected_idx.filter(|&idx| idx < total_rows).map_or(0, |idx| idx + 1);
+                let _ = write!(&mut self.scratch_string, "{row_num}/{total_rows}");
+            } else {
+                let _ = write!(&mut self.scratch_string, "{}us", stat_start.elapsed().as_micros());
+            }
             self.footer_text.draw_text_right(
                 &mut self.display_buffer,
                 &self.scratch_string,

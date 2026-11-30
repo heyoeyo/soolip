@@ -97,6 +97,9 @@ pub trait Mode {
     /// A copy of the list's current selection & scroll state (compared against the state at the last draw)
     fn get_list_selection(&self) -> ListSelection;
 
+    /// How many selectable rows the list has in total (not just the visible ones)
+    fn get_total_rows(&self) -> usize;
+
     /// Draws the query box (mode indicator, query text or placeholder, caret and badge)
     fn draw_query_area(&self, renderer: &mut Renderer, user_input: &UserTextInput) {
         renderer.draw_query_area(

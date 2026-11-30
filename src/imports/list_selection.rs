@@ -38,9 +38,10 @@ impl ListSelection {
         self.selected_idx == Some(row_idx)
     }
 
-    /// Selects the first row and scrolls back to the top (e.g. after the list's contents were replaced)
-    pub fn select_first(&mut self) {
-        self.selected_idx = Some(0);
+    /// Selects the first of `count` rows and scrolls back to the top (e.g. after the list's contents were replaced).
+    /// An empty list (`count` of 0) has nothing to select, so it's cleared instead
+    pub fn reset_selection(&mut self, count: usize) {
+        self.selected_idx = (count > 0).then_some(0);
         self.scroll_offset_idx = 0;
     }
 
@@ -53,10 +54,10 @@ impl ListSelection {
     /// Keeps the selection on the same row after the list's contents changed (e.g. an item was deleted, so the next
     /// one slid up into the row). If the list got shorter, the selection moves up to the last row. The scroll is
     /// pulled back so the list doesn't end with blank rows, and kept as is otherwise.
-    /// Note: Does nothing to an empty selection, and an empty list is just reset to the top
+    /// Note: Does nothing to an empty selection, and an empty list is cleared (nothing left to select)
     pub fn clamp_to(&mut self, count: usize, visible_rows: usize) {
         if count == 0 {
-            self.select_first();
+            self.reset_selection(0);
             return;
         }
         if let Some(row_idx) = self.selected_idx {
@@ -222,11 +223,17 @@ mod tests {
         selection.clamp_to(8, 3);
         assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(7), 5));
 
-        // A list that now fits on screen has no scroll, and an empty list goes back to the top
+        // A list that now fits on screen has no scroll, and an empty list is cleared
         selection.clamp_to(2, 3);
         assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(1), 0));
         selection.clamp_to(0, 3);
-        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(0), 0));
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (None, 0));
+
+        // Selecting the first row of a list picks nothing if the list is empty
+        selection.reset_selection(4);
+        assert_eq!(selection.get_selected(), Some(0));
+        selection.reset_selection(0);
+        assert_eq!(selection.get_selected(), None);
 
         // An empty selection stays empty
         let mut unselected = ListSelection::new_unselected();
@@ -238,7 +245,7 @@ mod tests {
     fn clear_and_select_first_reset_the_scroll() {
         let mut selection = ListSelection::new();
         selection.move_to_end(10, 3);
-        selection.select_first();
+        selection.reset_selection(10);
         assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(0), 0));
         selection.move_to_end(10, 3);
         selection.clear();

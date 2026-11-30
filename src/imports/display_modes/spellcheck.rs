@@ -157,6 +157,10 @@ impl Mode for SpellcheckMode {
         self.results.selection
     }
 
+    fn get_total_rows(&self) -> usize {
+        self.results.get_num_rows()
+    }
+
     fn get_num_visible_rows(&self) -> usize {
         self.results.get_num_visible_rows(self.content_region.num_list_rows)
     }
@@ -253,9 +257,7 @@ impl SpellcheckResults {
             Some(SpellcheckOutcome::NoSuggestions) => self.set_note(format_args!("No suggestions for '{word}'")),
             None => return false,
         }
-        if self.get_num_rows() > 0 {
-            self.selection.select_first();
-        }
+        self.selection.reset_selection(self.get_num_rows());
         true
     }
 

@@ -248,6 +248,10 @@ impl Mode for CalculatorMode {
         self.history.get_list_selection()
     }
 
+    fn get_total_rows(&self) -> usize {
+        self.history.get_num_rows()
+    }
+
     fn get_num_visible_rows(&self) -> usize {
         self.history
             .get_num_visible_rows(self.layout.content_region.num_list_rows)

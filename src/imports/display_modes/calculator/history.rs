@@ -120,6 +120,11 @@ impl CalcHistory {
         was_selected
     }
 
+    /// How many history rows there are (the pinned preview isn't counted)
+    pub fn get_num_rows(&self) -> usize {
+        self.entries.len()
+    }
+
     /// A copy of the current selection & scroll state
     pub fn get_list_selection(&self) -> ListSelection {
         self.selection

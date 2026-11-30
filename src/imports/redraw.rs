@@ -282,6 +282,10 @@ mod tests {
             self.selection
         }
 
+        fn get_total_rows(&self) -> usize {
+            self.row_ids.len()
+        }
+
         fn get_num_visible_rows(&self) -> usize {
             self.regions
                 .num_list_rows

@@ -438,7 +438,7 @@ impl ClipboardMode {
     /// newest-first order. The selection goes back to the top match, since the old row may now hold a different entry.
     fn order_by_query(&mut self, query_str: &str) {
         self.rebuild_order(query_str);
-        self.selection.select_first();
+        self.selection.reset_selection(self.order.len());
     }
 
     /// Does the work of `order_by_query`, but leaves the selection where it is (so it can be fixed up by the caller)
@@ -787,6 +787,10 @@ impl Mode for ClipboardMode {
 
     fn get_list_selection(&self) -> ListSelection {
         self.selection
+    }
+
+    fn get_total_rows(&self) -> usize {
+        self.order.len()
     }
 
     fn get_num_visible_rows(&self) -> usize {

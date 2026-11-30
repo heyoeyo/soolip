@@ -97,7 +97,7 @@ impl LauncherState {
     pub fn redraw(&mut self) {
         let redraw_start = Instant::now();
         let stat_start = match FOOTER_STAT {
-            FooterStat::FrameTime => self.oldest_pending_input.take().unwrap_or(redraw_start),
+            FooterStat::DebugUpdateTime => self.oldest_pending_input.take().unwrap_or(redraw_start),
             _ => redraw_start,
         };
         let redraw_flags = std::mem::take(&mut self.redraw_flags);
@@ -170,7 +170,11 @@ impl LauncherState {
         mode.collect_row_keys(&mut self.last_drawn_row_keys);
         self.last_drawn_selected_row_key = mode.get_selected_row_key();
 
-        self.renderer.draw_render_time(stat_start);
+        self.renderer.draw_footer_stat(
+            stat_start,
+            self.last_drawn_selection.and_then(|selection| selection.get_selected()),
+            mode.get_total_rows(),
+        );
         self.renderer.print_glyph_cache_stats();
         self.window.present(self.renderer.get_damage_rects());
         self.renderer.clear_damage();
@@ -178,7 +182,7 @@ impl LauncherState {
 
     /// Carries out one action (from a key press or one repeat of it).
     pub fn apply_action(&mut self, action: &KeyAction) {
-        if FOOTER_STAT == FooterStat::FrameTime {
+        if FOOTER_STAT == FooterStat::DebugUpdateTime {
             self.oldest_pending_input.get_or_insert_with(Instant::now);
         }
         // Each arm only flags what its action requires, and the follow-up work
