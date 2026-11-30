@@ -6,8 +6,6 @@
 //! (bind, create surface, create buffer, ...). The first `configure` event arrives later through `next_event()`.
 //! Raw events are turned into `WaylandEvent`s here, so the rest of the app never sees object ids or opcodes.
 
-#![allow(dead_code)] // Remove once main.rs uses this instead of wl_window.rs
-
 use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::time::{Duration, Instant};

@@ -1,10 +1,7 @@
 use std::fs::File;
 use std::os::fd::OwnedFd;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use calloop::channel::Sender;
-use calloop::timer::{TimeoutAction, Timer};
-use calloop::{LoopHandle, RegistrationToken};
 use memmap2::MmapOptions;
 use xkbcommon::xkb;
 
@@ -13,26 +10,29 @@ use imports::caching::keymap_cache::{
     ALT_MASK, CTRL_MASK, KeymapFingerprint, KeymapTable, load_keymap_table, save_keymap_table,
 };
 use imports::config::shared as sconf;
-use imports::launcher_state::LauncherState;
 use imports::wayland::protocol::wl_keyboard;
+
+/// The key that's currently being held down and repeated
+struct ActiveRepeat {
+    key: u32,
+    action: KeyAction,
+    next_time: Instant, // When the action is due to be repeated again
+}
 
 /// Key repeat settings plus the currently repeating key (if any). Note that there is no
 /// repeat event from the compositor -> We manually repeat until we see that the key is released
+/// There's no timer, the event loop just needs to wake up at `get_next_time()` and then call `take_due_action()`
 struct KeyRepeater {
     delay: Duration,
     interval: Option<Duration>,
-    active: Option<(u32, RegistrationToken)>,
-    loop_handle: LoopHandle<'static, LauncherState>,
-    action_sender: Sender<KeyAction>,
+    active: Option<ActiveRepeat>,
 }
 impl KeyRepeater {
-    fn new(loop_handle: LoopHandle<'static, LauncherState>, action_sender: Sender<KeyAction>) -> Self {
+    fn new() -> Self {
         return KeyRepeater {
             delay: sconf::DEFAULT_REPEAT_DELAY,
             interval: Some(sconf::DEFAULT_REPEAT_INTERVAL),
             active: None,
-            loop_handle: loop_handle,
-            action_sender: action_sender,
         };
     }
 
@@ -42,63 +42,88 @@ impl KeyRepeater {
         self.interval = (rate > 0).then(|| Duration::from_secs_f64(1.0 / rate as f64));
     }
 
-    /// Re-sends `action` after the initial delay, then once per interval, until stopped.
+    /// Repeats `action` after the initial delay, then once per interval, until stopped.
     /// Replaces any existing repeat. Does nothing if repeating is disabled.
     fn start(&mut self, key: u32, action: KeyAction) {
-        let Some(interval) = self.interval else {
+        if self.interval.is_none() {
             return;
-        };
-        self.cancel();
-        let timer = Timer::from_duration(self.delay);
-        let action_sender = self.action_sender.clone();
-        let loop_token = self
-            .loop_handle
-            .insert_source(timer, move |_, _, _| {
-                let _ = action_sender.send(action.clone());
-                TimeoutAction::ToDuration(interval)
-            })
-            .expect("Failed to insert repeat timer");
-        self.active = Some((key, loop_token));
+        }
+        self.active = Some(ActiveRepeat { key, action, next_time: Instant::now() + self.delay });
     }
 
     /// Stops repeating, but only if `key` is the one repeating
     fn stop(&mut self, key: u32) {
-        if matches!(self.active, Some((active_key, _)) if active_key == key) {
+        if matches!(&self.active, Some(active) if active.key == key) {
             self.cancel();
         }
     }
 
     fn cancel(&mut self) {
-        if let Some((_, loop_token)) = self.active.take() {
-            self.loop_handle.remove(loop_token);
+        self.active = None;
+    }
+
+    /// When the loop needs to wake up to repeat the held key (None if nothing's repeating)
+    fn get_next_time(&self) -> Option<Instant> {
+        self.active.as_ref().map(|active| active.next_time)
+    }
+
+    /// The action to repeat now, if the repeat is due (this also schedules the one after)
+    fn take_due_action(&mut self, now: Instant) -> Option<KeyAction> {
+        let active = self.active.as_mut()?;
+        if now < active.next_time {
+            return None;
         }
+        // Note: The compositor may have disabled repeating while the key was held (a rate of 0)
+        let Some(interval) = self.interval else {
+            self.active = None;
+            return None;
+        };
+        // Note: Counting from now (not from the old due time) means a late wake-up doesn't cause a burst of repeats
+        active.next_time = now + interval;
+        Some(active.action.clone())
     }
 }
 
 /// Keyboard state: the key lookup table for the compositor's keymap, the current modifiers/layout group, key
-/// repeating, and the channel that actions are sent through.
+/// repeating, and the actions that are waiting to be applied.
 /// Note: xkbcommon is only used when there's no usable saved table (see `keymap_cache`)
 pub struct KeyData {
     keymap_table: Option<KeymapTable>,
     mods: u32,  // Effective modifiers (depressed | latched | locked), as sent by the compositor
     group: u32, // Layout group
     repeater: KeyRepeater,
-    action_sender: Sender<KeyAction>,
+    pending_actions: Vec<KeyAction>, // Queued by key presses and repeats, taken by the app with `take_actions()`
 }
 impl KeyData {
-    pub fn new(loop_handle: LoopHandle<'static, LauncherState>, action_sender: Sender<KeyAction>) -> Self {
+    pub fn new() -> Self {
         return KeyData {
             keymap_table: None,
             mods: 0,
             group: 0,
-            repeater: KeyRepeater::new(loop_handle, action_sender.clone()),
-            action_sender: action_sender,
+            repeater: KeyRepeater::new(),
+            pending_actions: Vec::new(),
         };
     }
 
-    fn send_action(&self, action: KeyAction) {
-        // Only fails if the receiving end was dropped, i.e. the loop is shutting down
-        let _ = self.action_sender.send(action);
+    fn send_action(&mut self, action: KeyAction) {
+        self.pending_actions.push(action);
+    }
+
+    /// Takes the actions that key presses (and repeats) have queued, oldest first
+    pub fn take_actions(&mut self) -> Vec<KeyAction> {
+        std::mem::take(&mut self.pending_actions)
+    }
+
+    /// When the event loop needs to wake up to repeat a held key (None if no key is repeating)
+    pub fn get_next_repeat_time(&self) -> Option<Instant> {
+        self.repeater.get_next_time()
+    }
+
+    /// Queues the held key's action if its repeat is due. Call this when the loop wakes at `get_next_repeat_time()`
+    pub fn on_repeat_time(&mut self, now: Instant) {
+        if let Some(action) = self.repeater.take_due_action(now) {
+            self.send_action(action);
+        }
     }
 
     pub fn on_keymap(&mut self, format: u32, fd: OwnedFd, size: u32) {
@@ -173,8 +198,8 @@ impl KeyData {
         let is_alt_held = self.mods & ALT_MASK != 0;
 
         // Decide which action to take based on key (can be text input or control command).
-        // Presses and repeats both go through the action channel, which the
-        // event loop drains into `LauncherState::apply_action`
+        // Presses and repeats both are queued as pending actions, which the
+        // app takes (see `take_actions`) and gives to `LauncherState::apply_action`
         let Some(action) = action_from_keypress(sym, utf8, is_ctrl_held, is_alt_held) else {
             return;
         };
@@ -284,5 +309,42 @@ fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool, alt: bool) -> 
         // characters (as does Ctrl+letter), so only genuine text is inserted.
         _ if !utf8.is_empty() && !utf8.chars().any(char::is_control) => Some(KeyAction::InsertText(utf8.to_owned())),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_key_repeats_after_delay_then_each_interval_until_released() {
+        let mut repeater = KeyRepeater::new();
+        repeater.set_rate(10, 500); // 10 repeats per second (100ms apart), starting after 500ms
+        assert!(repeater.get_next_time().is_none());
+
+        repeater.start(30, KeyAction::DeleteCharLeft);
+        let first_due = repeater.get_next_time().expect("should be scheduled");
+
+        // Nothing before the delay is up, then one repeat, which schedules the next one an interval later
+        assert!(repeater.take_due_action(first_due - Duration::from_millis(1)).is_none());
+        assert!(matches!(
+            repeater.take_due_action(first_due),
+            Some(KeyAction::DeleteCharLeft)
+        ));
+        assert_eq!(repeater.get_next_time(), Some(first_due + Duration::from_millis(100)));
+
+        // Releasing a different key changes nothing, releasing the held key stops it
+        repeater.stop(31);
+        assert!(repeater.get_next_time().is_some());
+        repeater.stop(30);
+        assert!(repeater.get_next_time().is_none());
+    }
+
+    #[test]
+    fn rate_of_zero_disables_repeating() {
+        let mut repeater = KeyRepeater::new();
+        repeater.set_rate(0, 500);
+        repeater.start(30, KeyAction::DeleteCharLeft);
+        assert!(repeater.get_next_time().is_none());
     }
 }

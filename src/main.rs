@@ -1,9 +1,8 @@
-use calloop::{EventLoop, channel};
-use calloop_wayland_source::WaylandSource;
-use wayland_client::globals::registry_queue_init;
-use wayland_client::protocol::wl_seat;
-use wayland_client::{Connection, Proxy};
-use wl_seat::WlSeat;
+use std::os::unix::net::UnixListener;
+use std::time::Instant;
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
 
 // Custom library imports
 mod imports;
@@ -16,11 +15,11 @@ use imports::caching::keymap_cache::clear_keymap_cache_file;
 use imports::config as conf;
 use imports::daemon::run_clipboard_daemon;
 use imports::display_modes::UiKind;
-use imports::instance_lock::{acquire_daemon_lock, acquire_window_lock, insert_quit_source};
-use imports::keyboard::{KeyAction, KeyData};
+use imports::instance_lock::{acquire_daemon_lock, acquire_window_lock, is_quit_requested};
+use imports::keyboard::KeyData;
 use imports::launcher_state::LauncherState;
 use imports::layout::Layout;
-use imports::wayland::wl_window::WaylandWindow;
+use imports::wayland::window::WaylandWindow;
 
 /// Which part of the program this process runs, chosen by the command line argument
 #[derive(Clone, Copy, PartialEq)]
@@ -107,43 +106,64 @@ fn main() {
         }
     };
 
-    let conn = Connection::connect_to_env().expect("Failed to connect to Wayland server");
-    if imports::config::debug::PRINT_WAYLAND_MSGS {
-        println!("Connected to Wayland server!");
-    }
-
-    let (global_list, evt_queue) = registry_queue_init::<LauncherState>(&conn).expect("Error getting globals");
-    let qh = evt_queue.handle();
-
-    // Note: Binding the seat is what makes the compositor send its capabilities (and so lets us get the keyboard)
-    let _seat: WlSeat = global_list
-        .bind(&qh, 1..=WlSeat::interface().version, ())
-        .expect("Error getting seat");
-
     let layout = Layout::new();
-    let (window, pixels) = WaylandWindow::new(&global_list, layout.size, &qh);
+    let (window, pixels) = WaylandWindow::new(layout.size);
+    let mut state = LauncherState::new(window, pixels, KeyData::new(), layout, ui_kind);
 
-    let mut event_loop: EventLoop<'static, LauncherState> = EventLoop::try_new().expect("Failed to create event loop");
-    let loop_handle = event_loop.handle();
-    insert_quit_source(&loop_handle, lock, LauncherState::quit);
+    // The first frame is drawn from the layer surface's `configure` handler.
+    run_event_loop(&mut state, lock)
+}
 
-    // Key presses and key repeats send actions here; the loop hands them to LauncherState
-    let (action_sender, action_channel) = channel::channel::<KeyAction>();
-    loop_handle
-        .insert_source(action_channel, |event, _, state| {
-            if let channel::Event::Msg(action) = event {
-                state.apply_action(&action);
+/// Handles events until the app quits (which ends the process).
+/// Sleeps until the compositor sends something, another launch asks us to close, or a held key is due to repeat
+fn run_event_loop(state: &mut LauncherState, lock_listener: UnixListener) -> ! {
+    loop {
+        // Wake up for the next key repeat (if a key is being held), otherwise only for the fds
+        let poll_timeout = state.key_data.get_next_repeat_time().map(|due_time| {
+            let remaining = due_time.saturating_duration_since(Instant::now());
+            Timespec {
+                tv_sec: remaining.as_secs() as _,
+                tv_nsec: remaining.subsec_nanos() as _,
             }
-        })
-        .expect("Failed to insert action channel into event loop");
+        });
+        let (has_wayland_data, has_quit_request) = {
+            let wayland_fd = state.get_wayland_fd();
+            let mut poll_fds = [
+                PollFd::new(&wayland_fd, PollFlags::IN),
+                PollFd::new(&lock_listener, PollFlags::IN),
+            ];
+            match poll(&mut poll_fds, poll_timeout.as_ref()) {
+                Ok(_) => {}
+                Err(Errno::INTR) => continue,
+                Err(err) => panic!("Poll error: {err}"),
+            }
+            // Note: Errors/hang-ups also count, so that the read below reports them (e.g. compositor went away)
+            (!poll_fds[0].revents().is_empty(), !poll_fds[1].revents().is_empty())
+        };
 
-    let key_data = KeyData::new(loop_handle.clone(), action_sender);
-    let mut state = LauncherState::new(window, pixels, key_data, layout, ui_kind);
+        if has_wayland_data {
+            if let Err(err) = state.handle_wayland_events() {
+                eprintln!("Lost connection to the compositor, exiting: {err}");
+                state.quit();
+            }
+        }
+        if has_quit_request && is_quit_requested(&lock_listener) {
+            println!("Asked to close by another launch, exiting");
+            state.quit();
+        }
+        // Note: Also runs when the poll was woken by something else, it does nothing unless the repeat is due
+        if state
+            .key_data
+            .get_next_repeat_time()
+            .is_some_and(|due_time| due_time <= Instant::now())
+        {
+            state.on_key_repeat_time();
+        }
 
-    // The first frame is drawn from the shell surface's `configure` handler.
-    WaylandSource::new(conn, evt_queue)
-        .insert(loop_handle)
-        .expect("Failed to insert Wayland source into event loop");
-
-    event_loop.run(None, &mut state, |_state| {}).expect("Event loop error");
+        // Handling events queues requests for the compositor (e.g. acking a configure), which only go out when flushed
+        if let Err(err) = state.flush_wayland() {
+            eprintln!("Failed to send to the compositor, exiting: {err}");
+            state.quit();
+        }
+    }
 }

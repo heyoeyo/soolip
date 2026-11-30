@@ -1,4 +1,6 @@
 use memmap2::MmapMut;
+use std::io;
+use std::os::fd::BorrowedFd;
 use std::time::Instant;
 
 use crate::imports::{self, config};
@@ -12,7 +14,7 @@ use imports::renderer::Renderer;
 use imports::system_access::spawn_self;
 use imports::user_input::UserTextInput;
 use imports::wayland::paste::paste_from_clipboard;
-use imports::wayland::wl_window::WaylandWindow;
+use imports::wayland::window::WaylandWindow;
 
 pub struct LauncherState {
     window: WaylandWindow,
@@ -70,6 +72,30 @@ impl LauncherState {
             self.is_ui_switch_requested = false;
         }
     }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // For the event loop (the window itself stays private to the state)
+
+    /// The compositor connection's socket, for polling. Readable means call `handle_wayland_events()`
+    pub fn get_wayland_fd(&self) -> BorrowedFd<'_> {
+        self.window.get_fd()
+    }
+
+    /// Reads what the compositor has sent and handles every event in it. Errors if the connection is lost or broken
+    pub fn handle_wayland_events(&mut self) -> io::Result<()> {
+        self.window.fill()?;
+        while let Some(event) = self.window.next_event()? {
+            self.on_wayland_event(event);
+        }
+        Ok(())
+    }
+
+    /// Sends the requests that handling events has queued up
+    pub fn flush_wayland(&mut self) -> io::Result<()> {
+        self.window.flush()
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
 
     /// Called after a shell surface `configure` has been acked. Attaching a buffer
     /// before the first one is a protocol error, so the first frame is drawn here.

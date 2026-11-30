@@ -12,9 +12,6 @@ use std::io;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 
-use calloop::generic::Generic;
-use calloop::{Interest, LoopHandle, Mode, PostAction};
-
 use crate::imports;
 use imports::display_modes::UiKind;
 
@@ -82,28 +79,8 @@ fn request_quit(lock_name: &[u8]) {
     let _ = UnixStream::connect_addr(&get_address(lock_name));
 }
 
-/// Makes the event loop quit the process when something asks it to (by connecting to the lock).
-/// This takes over the lock listener, so it stays held for as long as the loop (and so the process) lives.
-/// `quit` is what's called to do the quitting (it's given the loop's data, so it can save things first).
-pub fn insert_quit_source<D: 'static>(
-    loop_handle: &LoopHandle<'static, D>,
-    lock_listener: UnixListener,
-    quit: fn(&mut D) -> !,
-) {
-    lock_listener
-        .set_nonblocking(true)
-        .expect("Failed to set the instance lock to non-blocking");
-    loop_handle
-        .insert_source(
-            Generic::new(lock_listener, Interest::READ, Mode::Level),
-            move |_, listener, data| {
-                // Note: Level-triggered, so a connection that isn't accepted here would keep waking the loop
-                if listener.accept().is_ok() {
-                    println!("Asked to close by another launch, exiting");
-                    quit(data);
-                }
-                Ok(PostAction::Continue)
-            },
-        )
-        .expect("Failed to insert instance lock into event loop");
+/// Accepts a connection on the lock (call this when the listener polls as readable). True if another launch asked us
+/// to close by connecting to it. Note: The accept can't block, since the poll said a connection is waiting
+pub fn is_quit_requested(lock_listener: &UnixListener) -> bool {
+    lock_listener.accept().is_ok()
 }
