@@ -80,7 +80,7 @@ impl Dispatch<WlSurface, ()> for LauncherState {
 impl Dispatch<WlKeyboard, ()> for LauncherState {
     fn event(state: &mut Self, _: &WlKeyboard, event: KeyEvent, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
-            KeyEvent::Keymap { format, fd, size } => state.key_data.on_keymap(format, fd, size),
+            KeyEvent::Keymap { format, fd, size } => state.key_data.on_keymap(format.into(), fd, size),
             KeyEvent::Modifiers { mods_depressed, mods_latched, mods_locked, group, .. } => state
                 .key_data
                 .on_modifiers(mods_depressed, mods_latched, mods_locked, group),

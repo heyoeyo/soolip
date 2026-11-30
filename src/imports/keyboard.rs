@@ -6,8 +6,6 @@ use calloop::channel::Sender;
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{LoopHandle, RegistrationToken};
 use memmap2::MmapOptions;
-use wayland_client::WEnum;
-use wayland_client::protocol::wl_keyboard::KeymapFormat;
 use xkbcommon::xkb;
 
 use crate::imports;
@@ -16,6 +14,7 @@ use imports::caching::keymap_cache::{
 };
 use imports::config::shared as sconf;
 use imports::launcher_state::LauncherState;
+use imports::wayland::protocol::wl_keyboard;
 
 /// Key repeat settings plus the currently repeating key (if any). Note that there is no
 /// repeat event from the compositor -> We manually repeat until we see that the key is released
@@ -102,8 +101,8 @@ impl KeyData {
         let _ = self.action_sender.send(action);
     }
 
-    pub fn on_keymap(&mut self, format: WEnum<KeymapFormat>, fd: OwnedFd, size: u32) {
-        if format != WEnum::Value(KeymapFormat::XkbV1) {
+    pub fn on_keymap(&mut self, format: u32, fd: OwnedFd, size: u32) {
+        if format != wl_keyboard::KEYMAP_FORMAT_XKB_V1 {
             return;
         }
 
