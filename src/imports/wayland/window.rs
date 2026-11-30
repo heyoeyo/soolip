@@ -76,9 +76,7 @@ impl WaylandWindow {
     /// layer-shell), since there's nothing the launcher can do without it.
     pub fn new(size: (i32, i32)) -> (Self, MmapMut) {
         let mut conn = Connection::connect().unwrap_or_else(|err| exit_with_error(&format!("Can't connect: {err}")));
-        if imports::config::debug::PRINT_WAYLAND_MSGS {
-            println!("Connected to Wayland server!");
-        }
+        wayland_log!("Connected to Wayland server!");
 
         let globals = protocol::discover_globals(&mut conn, Instant::now() + SETUP_TIMEOUT)
             .unwrap_or_else(|err| exit_with_error(&format!("Can't get the compositor's globals: {err}")));
@@ -148,9 +146,7 @@ impl WaylandWindow {
             match event.opcode {
                 zwlr_layer_surface_v1::EVT_CONFIGURE => {
                     let (serial, width, height) = (event.read_uint(), event.read_uint(), event.read_uint());
-                    if imports::config::debug::PRINT_WAYLAND_MSGS {
-                        println!("layer_surface configure received ({width}x{height}), acking");
-                    }
+                    wayland_log!("layer_surface configure received ({width}x{height}), acking");
                     protocol::ack_configure(&mut self.conn, self.layer_surface_id, serial);
                     Some(WaylandEvent::Configure)
                 }
@@ -164,9 +160,7 @@ impl WaylandWindow {
         } else if event.is(self.seat_id, wl_seat::EVT_CAPABILITIES) {
             let has_keyboard = event.read_uint() & wl_seat::CAPABILITY_KEYBOARD != 0;
             if has_keyboard && self.keyboard_id == 0 {
-                if imports::config::debug::PRINT_WAYLAND_MSGS {
-                    println!("Seat has a keyboard, binding it");
-                }
+                wayland_log!("Seat has a keyboard, binding it");
                 self.keyboard_id = protocol::get_keyboard(&mut self.conn, self.seat_id);
             }
             None
@@ -209,7 +203,9 @@ impl WaylandWindow {
                 })
             }
             wl_keyboard::EVT_REPEAT_INFO => {
-                Some(WaylandEvent::RepeatInfo { rate: event.read_int(), delay: event.read_int() })
+                let (rate, delay) = (event.read_int(), event.read_int());
+                wayland_log!("Repeat info: rate={rate}/s delay={delay}ms");
+                Some(WaylandEvent::RepeatInfo { rate, delay })
             }
             _ => None,
         }

@@ -50,18 +50,28 @@ pub fn paste_from_clipboard() -> io::Result<String> {
         }
     })?;
 
-    let Some(Selection { offer_id, mime, .. }) = clipboard else {
+    let Some(selection) = clipboard else {
         return Err(io::Error::other("clipboard is empty"));
     };
-    let Some(mime_str) = mime else {
+
+    let result = read_selection_text(&mut conn, &selection);
+
+    // Offers are one-shot, so we're done with it whatever happened. Best effort, a failure here changes nothing
+    protocol::destroy_offer(&mut conn, selection.offer_id);
+    let _ = conn.flush();
+    result
+}
+
+/// Asks the source to write the selection's text into a pipe, and reads it
+fn read_selection_text(conn: &mut Connection, selection: &Selection) -> io::Result<String> {
+    let Some(mime_str) = selection.mime else {
         return Err(io::Error::other("clipboard holds no text"));
     };
 
-    // Ask the source to write the text into a pipe, and read it
     let mut bytes = Vec::with_capacity(MAX_PASTE_BYTES);
     match read_offer_bytes(
-        &mut conn,
-        offer_id,
+        conn,
+        selection.offer_id,
         mime_str,
         &mut bytes,
         MAX_PASTE_BYTES,

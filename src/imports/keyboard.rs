@@ -216,9 +216,6 @@ impl KeyData {
 
     pub fn on_repeat_info(&mut self, rate: i32, delay: i32) {
         self.repeater.set_rate(rate, delay);
-        if imports::config::debug::PRINT_WAYLAND_MSGS {
-            println!("Repeat info: rate={rate}/s delay={delay}ms");
-        }
     }
 
     pub fn on_focus_lost(&mut self) {

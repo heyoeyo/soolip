@@ -137,6 +137,14 @@ impl Connection {
     /// Reads whatever the compositor has sent (without blocking) into our buffers. Fails if it hung up.
     /// Call `next_event()` afterwards to get the messages out.
     pub fn fill(&mut self) -> io::Result<()> {
+        // Fds arrive with the first byte of their message. So if every message has been handled (no bytes left) and
+        // fds remain, nobody claimed them (an event we ignore carried one). Drop them, or they'd be handed to the
+        // wrong event later (fds are matched to messages only by order)
+        if self.in_bytes.is_empty() && !self.in_fds.is_empty() {
+            eprintln!("Dropping {} unclaimed fd(s) from the compositor", self.in_fds.len());
+            self.in_fds.clear();
+        }
+
         loop {
             let mut chunk = [0u8; READ_CHUNK_BYTES];
             let mut control_space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS_PER_MSG))];

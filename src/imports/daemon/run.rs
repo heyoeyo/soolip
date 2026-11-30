@@ -46,7 +46,10 @@ pub fn run_clipboard_daemon(lock_listener: UnixListener) {
             match poll(&mut poll_fds, None) {
                 Ok(_) => {}
                 Err(Errno::INTR) => continue,
-                Err(err) => panic!("Poll error: {err}"),
+                Err(err) => {
+                    eprintln!("Poll error, exiting: {err}");
+                    std::process::exit(1);
+                }
             }
             // Note: Errors/hang-ups also count, so that the read below reports them (e.g. compositor went away)
             (!poll_fds[0].revents().is_empty(), !poll_fds[1].revents().is_empty())
