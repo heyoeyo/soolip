@@ -1,6 +1,13 @@
 //! Debug settings
 
-pub const SHOW_RENDER_TIME: bool = true;
+/// What the footer's diagnostic area shows
+#[derive(PartialEq, Eq)]
+pub enum FooterStat {
+    Off,
+    DrawTime,  // Time spent in `redraw()`
+    FrameTime, // Time from the oldest pending input to the end of drawing
+}
+pub const FOOTER_STAT: FooterStat = FooterStat::DrawTime;
 pub const PRINT_ROW_TIMES: bool = false;
 pub const PRINT_REDRAW_FLAGS: bool = false;
 

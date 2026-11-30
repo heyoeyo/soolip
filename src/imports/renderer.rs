@@ -477,15 +477,15 @@ impl Renderer {
         }
     }
 
-    /// Draws how long the frame took (since `redraw_start`) in the footer's diagnostic area, if enabled in the config.
+    /// Draws how long the frame took (since `stat_start`) in the footer's diagnostic area, if enabled in the config.
     /// Note: The area is cleared first, so this can be re-drawn alone over an older time
-    pub fn draw_render_time(&mut self, redraw_start: Instant) {
-        if imports::config::debug::SHOW_RENDER_TIME {
+    pub fn draw_render_time(&mut self, stat_start: Instant) {
+        if imports::config::debug::FOOTER_STAT != imports::config::debug::FooterStat::Off {
             self.display_buffer
                 .fill_rect(self.layout.footer_right, sconf::FOOTER_BG_BGRA);
             self.add_damage(self.layout.footer_right);
             self.scratch_string.clear();
-            let _ = write!(&mut self.scratch_string, "{}us", redraw_start.elapsed().as_micros());
+            let _ = write!(&mut self.scratch_string, "{}us", stat_start.elapsed().as_micros());
             self.footer_text.draw_text_right(
                 &mut self.display_buffer,
                 &self.scratch_string,

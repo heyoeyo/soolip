@@ -2,7 +2,7 @@ use memmap2::MmapMut;
 use std::time::Instant;
 
 use crate::imports::{self, config};
-use imports::config::debug::{ENABLE_ALWAYS_FULL_REDRAW, HIDE_FOOTER, PRINT_REDRAW_FLAGS};
+use imports::config::debug::{ENABLE_ALWAYS_FULL_REDRAW, FOOTER_STAT, FooterStat, HIDE_FOOTER, PRINT_REDRAW_FLAGS};
 use imports::display_modes::{ActiveMode, DisplayModeData, EnterAction, SelectionChangeRequest, UiKind};
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
@@ -24,6 +24,7 @@ pub struct LauncherState {
     last_drawn_selection: Option<ListSelection>,
     last_drawn_row_keys: Vec<Option<u32>>, // What each visible list slot showed at the last draw
     last_drawn_selected_row_key: Option<u32>, // The key of the selected row at the last draw (what the footer shows)
+    oldest_pending_input: Option<Instant>, // When the earliest input not yet drawn arrived (for the frame time stat)
     is_focused: bool,
     is_ui_switch_requested: bool, // True once we've launched the other UI (so a held key doesn't launch it repeatedly)
 }
@@ -44,6 +45,7 @@ impl LauncherState {
             last_drawn_selection: None,
             last_drawn_row_keys: Vec::new(),
             last_drawn_selected_row_key: None,
+            oldest_pending_input: None,
             is_focused: false,
             is_ui_switch_requested: false,
         }
@@ -94,6 +96,10 @@ impl LauncherState {
 
     pub fn redraw(&mut self) {
         let redraw_start = Instant::now();
+        let stat_start = match FOOTER_STAT {
+            FooterStat::FrameTime => self.oldest_pending_input.take().unwrap_or(redraw_start),
+            _ => redraw_start,
+        };
         let redraw_flags = std::mem::take(&mut self.redraw_flags);
         if PRINT_REDRAW_FLAGS {
             println!("REDRAW: {:?}", redraw_flags);
@@ -164,7 +170,7 @@ impl LauncherState {
         mode.collect_row_keys(&mut self.last_drawn_row_keys);
         self.last_drawn_selected_row_key = mode.get_selected_row_key();
 
-        self.renderer.draw_render_time(redraw_start);
+        self.renderer.draw_render_time(stat_start);
         self.renderer.print_glyph_cache_stats();
         self.window.present(self.renderer.get_damage_rects());
         self.renderer.clear_damage();
@@ -172,6 +178,9 @@ impl LauncherState {
 
     /// Carries out one action (from a key press or one repeat of it).
     pub fn apply_action(&mut self, action: &KeyAction) {
+        if FOOTER_STAT == FooterStat::FrameTime {
+            self.oldest_pending_input.get_or_insert_with(Instant::now);
+        }
         // Each arm only flags what its action requires, and the follow-up work
         // happens once after the match
         let mut query_changed = false;
