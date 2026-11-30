@@ -6,7 +6,6 @@ pub const NUM_ROWS: usize = 8;
 pub const WINDOW_BG_BGRA: [u8; 4] = [65, 65, 65, 255];
 pub const DEFAULT_REPEAT_DELAY: Duration = Duration::from_millis(400);
 pub const DEFAULT_REPEAT_INTERVAL: Duration = Duration::from_millis(100);
-pub const WINDOWED: bool = false;
 
 // Shared text colors
 pub const ACCENT_BGR: [u8; 3] = [100, 170, 225];

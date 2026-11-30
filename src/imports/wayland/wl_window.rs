@@ -8,9 +8,6 @@ use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::{wl_buffer, wl_compositor, wl_shm, wl_surface};
 use wayland_client::{Proxy, QueueHandle};
-use wayland_protocols::xdg::shell::client::{
-    xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel, xdg_wm_base::XdgWmBase,
-};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
     zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
@@ -21,29 +18,18 @@ use wl_shm::WlShm;
 use wl_surface::WlSurface;
 
 use crate::imports;
-use imports::config::shared as sconf;
 use imports::launcher_state::LauncherState;
 use imports::layout::Rect;
+use imports::system_access::show_notification;
 
-/// The protocol objects that give the surface its role. Held so they live as long as the app.
-#[allow(unused)]
-enum ShellRole {
-    Layer {
-        layer_shell: ZwlrLayerShellV1,
-        layer_surface: ZwlrLayerSurfaceV1,
-    },
-    Window {
-        wm_base: XdgWmBase,
-        xdg_surface: XdgSurface,
-        toplevel: XdgToplevel,
-    },
-}
+const NO_LAYER_SHELL_MSG: &str = "Cannot open launcher! Compositor doesn't support wlr-layer-shell";
 
 pub struct WaylandWindow {
     surface: WlSurface,
     buffer: WlBuffer,
     qh: QueueHandle<LauncherState>,
-    _shell: ShellRole,
+    _layer_shell: ZwlrLayerShellV1, // Held so they live as long as the app
+    _layer_surface: ZwlrLayerSurfaceV1,
     /// Set once the first `configure` is acked; before that, attaching a buffer is a protocol error.
     configured: bool,
     /// Set from `present()` until the compositor's frame callback fires.
@@ -51,8 +37,8 @@ pub struct WaylandWindow {
 }
 
 impl WaylandWindow {
-    /// Creates the surface, gives it its role (`sconf::WINDOWED` picks which) and
-    /// allocates its buffer. Also returns the buffer's pixel memory to draw into.
+    /// Creates the surface, gives it its layer-shell role and allocates its buffer.
+    /// Also returns the buffer's pixel memory to draw into. Exits if the compositor lacks layer-shell.
     pub fn new(global_list: &GlobalList, size: (i32, i32), qh: &QueueHandle<LauncherState>) -> (Self, MmapMut) {
         let compositor: WlCompositor = global_list
             .bind(qh, 4..=WlCompositor::interface().version, ())
@@ -62,7 +48,7 @@ impl WaylandWindow {
             .expect("Error getting shm");
 
         let surface = compositor.create_surface(qh, ());
-        let shell = create_shell_role(global_list, &surface, size, qh);
+        let (layer_shell, layer_surface) = create_layer_surface(global_list, &surface, size, qh);
         surface.commit();
 
         let (buffer, pixels) = create_buffer(size, &shm, qh);
@@ -70,7 +56,8 @@ impl WaylandWindow {
             surface,
             buffer,
             qh: qh.clone(),
-            _shell: shell,
+            _layer_shell: layer_shell,
+            _layer_surface: layer_surface,
             configured: false,
             frame_pending: false,
         };
@@ -113,44 +100,33 @@ impl WaylandWindow {
     }
 }
 
-/// Gives `surface` its role: a layer-shell overlay, or a regular xdg window
-/// (chosen by `sconf::WINDOWED`). Only the needed global is bound, since binding
-/// a missing one is an error (e.g. GNOME has no layer-shell).
-fn create_shell_role(
+/// Gives `surface` its role as a layer-shell overlay. If the compositor has no layer-shell (e.g. GNOME), this
+/// reports the problem (on stderr and as a desktop notification, in case we weren't started from a terminal) and exits
+fn create_layer_surface(
     global_list: &GlobalList,
     surface: &WlSurface,
     size: (i32, i32),
     qh: &QueueHandle<LauncherState>,
-) -> ShellRole {
+) -> (ZwlrLayerShellV1, ZwlrLayerSurfaceV1) {
     let (width, height) = size;
-    if sconf::WINDOWED {
-        let wm_base: XdgWmBase = global_list
-            .bind(qh, 1..=XdgWmBase::interface().version, ())
-            .expect("Error getting xdg_wm_base");
-        let xdg_surface = wm_base.get_xdg_surface(surface, qh, ());
-        let toplevel = xdg_surface.get_toplevel(qh, ());
-        toplevel.set_title("launcher".into());
-        toplevel.set_app_id("launcher".into());
-        // Equal min and max sizes ask the compositor for a non-resizable window.
-        toplevel.set_min_size(width, height);
-        toplevel.set_max_size(width, height);
-        ShellRole::Window { wm_base, xdg_surface, toplevel }
-    } else {
-        let layer_shell: ZwlrLayerShellV1 = global_list
-            .bind(qh, 1..=ZwlrLayerShellV1::interface().version, ())
-            .expect("Error getting layer shell");
-        let layer_surface = layer_shell.get_layer_surface(
-            surface,
-            None,
-            zwlr_layer_shell_v1::Layer::Overlay,
-            "launcher".into(),
-            qh,
-            (),
-        );
-        layer_surface.set_size(width as u32, height as u32);
-        layer_surface.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand);
-        ShellRole::Layer { layer_shell, layer_surface }
-    }
+    let layer_shell: ZwlrLayerShellV1 = global_list
+        .bind(qh, 1..=ZwlrLayerShellV1::interface().version, ())
+        .unwrap_or_else(|err| {
+            eprintln!("{NO_LAYER_SHELL_MSG}: {err}");
+            show_notification("Launcher error", NO_LAYER_SHELL_MSG, 5000);
+            std::process::exit(1);
+        });
+    let layer_surface = layer_shell.get_layer_surface(
+        surface,
+        None,
+        zwlr_layer_shell_v1::Layer::Overlay,
+        "launcher".into(),
+        qh,
+        (),
+    );
+    layer_surface.set_size(width as u32, height as u32);
+    layer_surface.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand);
+    (layer_shell, layer_surface)
 }
 
 /// Allocates a single shm-backed buffer for the lifetime of the app, mmap'd for
