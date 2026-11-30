@@ -91,6 +91,17 @@ pub fn read_offer_bytes(
     // Note: The request only sits in a local buffer until flushed, so without this we'd wait forever
     conn.flush().map_err(io::Error::other)?;
 
+    read_pipe_bytes(&mut reader, out_buf, max_bytes, timeout)
+}
+
+/// Reads from the read end of a pipe (whose write end went to a copy-source) until it closes, into `out_buf`.
+/// Limits and timeout behave as in `read_offer_bytes`
+pub fn read_pipe_bytes(
+    reader: &mut io::PipeReader,
+    out_buf: &mut Vec<u8>,
+    max_bytes: usize,
+    timeout: Option<Duration>,
+) -> io::Result<ReadOutcome> {
     out_buf.clear();
     let deadline = timeout.map(|duration| Instant::now() + duration);
     let mut chunk = [0u8; 512];
@@ -106,7 +117,7 @@ pub fn read_offer_bytes(
             }
             None => None,
         };
-        let mut poll_fds = [PollFd::new(&reader, PollFlags::IN)];
+        let mut poll_fds = [PollFd::new(&*reader, PollFlags::IN)];
         match poll(&mut poll_fds, poll_timeout.as_ref()) {
             Ok(0) => {
                 return Err(io::Error::new(

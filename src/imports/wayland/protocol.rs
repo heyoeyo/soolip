@@ -52,6 +52,8 @@ pub mod ext_data_control_manager_v1 {
 pub mod ext_data_control_device_v1 {
     pub const EVT_DATA_OFFER: u16 = 0; // (id: new_id). The compositor creates the offer object, using a server-side id
     pub const EVT_SELECTION: u16 = 1; // (id: object or 0). The offer that's now the clipboard, or 0 if it's empty
+    pub const EVT_FINISHED: u16 = 2; // () The device is dead (e.g. its seat went away)
+    pub const EVT_PRIMARY_SELECTION: u16 = 3; // (id: object or 0). Like selection, but for middle-click paste
 }
 
 pub mod ext_data_control_offer_v1 {
