@@ -207,7 +207,7 @@ impl Layout {
 }
 
 /// Helper used to compute border width while accounting for double-bordering logic
-pub fn get_total_border_thickness() -> i32 {
+pub const fn get_total_border_thickness() -> i32 {
     if sconf::BORDER_FOCUS_WIDTH > 0 {
         return (sconf::BORDER_FOCUS_WIDTH + 2 * sconf::BORDER_BG_THICKNESS) as i32;
     }

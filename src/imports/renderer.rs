@@ -62,6 +62,37 @@ pub struct Renderer {
     damage_rects: Vec<Rect>,     // Parts of the buffer changed since the last present
     is_full_damage: bool,        // True once the whole buffer is damaged (so `damage_rects` is just that one rect)
     drawn_query: Option<DrawnQuery>, // None until the input box is first drawn
+    is_focused: bool,            // Last focus state drawn in the border (needed to re-draw the corners)
+    corner_radius: i32,          // The configured radius if it's usable, otherwise 0 (no rounding)
+}
+
+/// The configured corner radius if it fits the window, otherwise 0 (with a warning)
+/// Note: A radius smaller than the border is fine, the rings just get cut short (the corner is all border)
+fn get_valid_corner_radius(window_wh: (i32, i32)) -> i32 {
+    let radius = sconf::WINDOW_CORNER_RADIUS;
+    if radius < 0 || 2 * radius > window_wh.0.min(window_wh.1) {
+        eprintln!("Warning: WINDOW_CORNER_RADIUS ({radius}) doesn't fit the window, so corners won't be rounded");
+        return 0;
+    }
+
+    // The square input box & footer sit right inside the border and aren't clipped to the curve, so their corner
+    // pixels (at distance sqrt(2) * (radius - border - 0.5) from the arc's center) cover part of the border's inside.
+    // Limit the radius so that only reaches the innermost ring, rather than eating into the focus ring
+    let border_thickness = get_total_border_thickness() as f32;
+    let innermost_ring_thickness = if sconf::BORDER_FOCUS_WIDTH > 0 {
+        sconf::BORDER_BG_THICKNESS as f32
+    } else {
+        border_thickness
+    };
+    let sqrt_2 = std::f32::consts::SQRT_2;
+    let max_radius = ((sqrt_2 * (border_thickness + 0.5) - (border_thickness - innermost_ring_thickness))
+        / (sqrt_2 - 1.0))
+        .floor() as i32;
+    if radius > max_radius {
+        eprintln!("Warning: WINDOW_CORNER_RADIUS ({radius}) is too big for the border, using {max_radius} instead");
+        return max_radius;
+    }
+    radius
 }
 
 /// Draws one list divider gap (the background with the hatched line inside the divider's inset) into a small
@@ -86,6 +117,8 @@ impl Renderer {
         let list_text_small = fonts.make_drawer(sconf::LIST_FONT_SIZE_SMALL);
         fonts.save_glyph_cache(&[&input_text, &footer_text, &list_text, &list_text_small]);
 
+        let corner_radius = get_valid_corner_radius(layout.size);
+
         Self {
             display_buffer,
             input_text,
@@ -100,6 +133,8 @@ impl Renderer {
             damage_rects: Vec::with_capacity(8),
             is_full_damage: false,
             drawn_query: None,
+            is_focused: false,
+            corner_radius,
         }
     }
 
@@ -147,6 +182,32 @@ impl Renderer {
         let border_thickness = get_total_border_thickness();
         self.display_buffer.draw_border(border_thickness, sconf::BORDER_BG_BGRA);
         self.draw_focus_border(is_focused);
+    }
+
+    /// Draws the window's rounded corners (transparent outside the curve, with the border's rings along it)
+    /// Note: Doesn't record damage (callers do). Later draws of the input box & footer are not clipped to the curve,
+    /// which is why the radius is limited (see `get_valid_corner_radius`). Does nothing if the radius is 0
+    fn draw_corners(&mut self) {
+        let radius = self.corner_radius;
+        if radius == 0 {
+            return;
+        }
+        let bg_thickness = sconf::BORDER_BG_THICKNESS as i32;
+        let focus_thickness = sconf::BORDER_FOCUS_WIDTH as i32;
+        let bg_ring = (bg_thickness, sconf::BORDER_BG_BGRA);
+        let rings = [bg_ring, (focus_thickness, self.get_focus_border_color()), bg_ring];
+
+        // Note: Without a focus ring, the border is just the one background ring
+        let used_rings = if focus_thickness > 0 { &rings[..] } else { &rings[..1] };
+        self.display_buffer.draw_rounded_corners(radius, used_rings);
+    }
+
+    fn get_focus_border_color(&self) -> [u8; 4] {
+        if self.is_focused {
+            sconf::BORDER_FG_FOCUSED_BGRA
+        } else {
+            sconf::BORDER_FG_UNFOCUSED_BGRA
+        }
     }
 
     /// Draws the input box (background, mode indicator, query text or placeholder, caret and badge)
@@ -317,14 +378,12 @@ impl Renderer {
     /// Draws the inset outline whose color follows window focus (on top of the outer border background)
     /// Note: Only touches the outline's own pixels, so it can be re-drawn alone when focus changes
     pub fn draw_focus_border(&mut self, is_focused: bool) {
+        self.is_focused = is_focused;
         if sconf::BORDER_FOCUS_WIDTH == 0 {
+            self.draw_corners();
             return;
         }
-        let border_color = if is_focused {
-            sconf::BORDER_FG_FOCUSED_BGRA
-        } else {
-            sconf::BORDER_FG_UNFOCUSED_BGRA
-        };
+        let border_color = self.get_focus_border_color();
         let focus_width = sconf::BORDER_FOCUS_WIDTH as i32;
         let (disp_w, disp_h) = self.display_buffer.get_wh();
         let fg_inset = ((get_total_border_thickness() - focus_width) / 2).max(0);
@@ -339,6 +398,17 @@ impl Renderer {
         for strip in border_inset_rect.get_outline_strips(focus_width) {
             self.display_buffer.fill_rect(strip, border_color);
             self.add_damage(strip);
+        }
+
+        // The corners' arcs include part of the outline, so draw them over the strips (and damage them too)
+        let radius = self.corner_radius;
+        if radius > 0 {
+            self.draw_corners();
+            for corner_x in [0, disp_w - radius] {
+                for corner_y in [0, disp_h - radius] {
+                    self.add_damage(Rect::new((corner_x, corner_y), (radius, radius)));
+                }
+            }
         }
     }
 
@@ -551,6 +621,69 @@ mod tests {
         bg_color_bgra: [0, 0, 200, 255],
         txt_color_bgr: [255; 3],
     };
+
+    #[test]
+    fn corners_are_rounded_and_survive_input_redraws() {
+        use crate::imports::config::shared as sconf;
+        if super::get_valid_corner_radius(Layout::new().size) == 0 {
+            return;
+        }
+        let mut renderer = make_renderer();
+        renderer.draw_shared_background(true);
+        let user_input = UserTextInput::new();
+        let (w, h) = renderer.layout.size;
+        let pixel_at = |renderer: &Renderer, x: i32, y: i32| -> [u8; BYTES_PER_PIXEL] {
+            let offset = ((y * w + x) as usize) * BYTES_PER_PIXEL;
+            renderer.display_buffer.pixels[offset..offset + BYTES_PER_PIXEL]
+                .try_into()
+                .unwrap()
+        };
+
+        // The very corners are transparent, and the straight edge's middle is still border
+        for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+            assert_eq!(pixel_at(&renderer, x, y), [0; 4], "corner ({x}, {y})");
+        }
+        assert_eq!(pixel_at(&renderer, w / 2, 0), sconf::BORDER_BG_BGRA);
+
+        // Drawing the input (fully or partly) may only change border pixels on the innermost ring, so everything
+        // transparent or focus-colored must stay as it was
+        let corner_snapshot = |renderer: &Renderer| -> Vec<[u8; 4]> {
+            let r = renderer.corner_radius;
+            let mut out = Vec::new();
+            for (cx, cy) in [(0, 0), (w - r, 0), (0, h - r), (w - r, h - r)] {
+                for y in cy..cy + r {
+                    for x in cx..cx + r {
+                        out.push(pixel_at(renderer, x, y));
+                    }
+                }
+            }
+            out
+        };
+        let before = corner_snapshot(&renderer);
+
+        // Stamping again changes nothing
+        renderer.draw_corners();
+        assert_eq!(before, corner_snapshot(&renderer));
+
+        renderer.draw_query_area(&user_input, ModeIndicator::Glyph("?"), "Search", None);
+        let mut typed = UserTextInput::new();
+        typed.insert_str("abc");
+        renderer.draw_query_area(&typed, ModeIndicator::Glyph("?"), "Search", None);
+        renderer.update_query_text(&UserTextInput::new(), "Search", None);
+        let after = corner_snapshot(&renderer);
+        for (before_px, after_px) in before.iter().zip(&after) {
+            if before_px[3] != 255 || *before_px == sconf::BORDER_FG_FOCUSED_BGRA {
+                assert_eq!(before_px, after_px);
+            }
+        }
+
+        // The focus ring's curved edges are blended between the ring colors
+        if sconf::BORDER_FOCUS_WIDTH > 0 && renderer.corner_radius > sconf::BORDER_FOCUS_WIDTH as i32 {
+            let is_blend =
+                |px: &[u8; 4]| px[3] == 255 && ![sconf::BORDER_BG_BGRA, sconf::BORDER_FG_FOCUSED_BGRA].contains(px);
+            assert!(before.iter().any(is_blend));
+        }
+    }
 
     #[test]
     fn common_prefix_is_found_by_chars() {

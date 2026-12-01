@@ -33,6 +33,16 @@ fn map_anon_pixels(buffer_wh: (i32, i32), populate: bool) -> MmapMut {
     options.map_anon().expect("Failed to mmap pixel buffer")
 }
 
+/// Mixes two opaque colors: `weight_b` of 0 gives `a`, 1 gives `b` (clamped)
+fn mix_colors(a: [u8; BYTES_PER_PIXEL], b: [u8; BYTES_PER_PIXEL], weight_b: f32) -> [u8; BYTES_PER_PIXEL] {
+    let weight_b = (weight_b.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+    let mut mixed = a;
+    for (out, (&a_ch, &b_ch)) in mixed.iter_mut().zip(a.iter().zip(b.iter())) {
+        *out = ((a_ch as u32 * (255 - weight_b) + b_ch as u32 * weight_b + 127) / 255) as u8;
+    }
+    mixed
+}
+
 impl PixelBuffer {
     pub fn new(pixels: MmapMut, buffer_wh: (i32, i32)) -> Self {
         Self { pixels, width: buffer_wh.0, height: buffer_wh.1 }
@@ -92,6 +102,81 @@ impl PixelBuffer {
             Rect { x: w - thickness, y: thickness, w: thickness, h: side_h },
         ] {
             self.fill_rect(strip, color_bgra);
+        }
+    }
+
+    /// Rounds the buffer's 4 corners with radius `radius`: pixels outside the curve become transparent (with an
+    /// anti-aliased edge), and pixels between the curve and the inner arc of the border are drawn as concentric
+    /// `rings` (`(thickness, color_bgra)`, outermost first), with anti-aliased boundaries between rings. Pixels
+    /// inside the innermost ring are left untouched (so its inner edge is not anti-aliased)
+    /// Note: If the rings are thicker than `radius`, the innermost ones are cut short (the corner is all ring)
+    pub fn draw_rounded_corners(&mut self, radius: i32, rings: &[(i32, [u8; BYTES_PER_PIXEL])]) {
+        if radius <= 0 {
+            return;
+        }
+        let (w, h) = (self.width, self.height);
+
+        // Work in doubled coordinates, so pixel centers are integers and only edge pixels need a square root
+        let outer_in_sq = (2 * radius - 1).pow(2); // Squared distances at or below this are fully inside the curve
+        let outer_out_sq = (2 * radius + 1).pow(2); // ...and at or above this are fully outside it
+
+        // Compute the top-left quadrant, and mirror each pixel into the other three corners
+        for py in 0..radius {
+            for px in 0..radius {
+                let (dx2, dy2) = (2 * radius - (2 * px + 1), 2 * radius - (2 * py + 1));
+                let dist_sq = dx2 * dx2 + dy2 * dy2;
+
+                // Find the ring this pixel is in (none means it's inside the border, so it's content)
+                let mut outer_radius = radius;
+                let mut found_ring = None;
+                for (ring_idx, &(thickness, _)) in rings.iter().enumerate() {
+                    let inner_radius = (outer_radius - thickness).max(0);
+                    if dist_sq > (2 * inner_radius).pow(2) {
+                        found_ring = Some((ring_idx, outer_radius, inner_radius));
+                        break;
+                    }
+                    outer_radius = inner_radius;
+                }
+                let Some((ring_idx, outer_radius, inner_radius)) = found_ring else {
+                    continue;
+                };
+                let mut pixel = rings[ring_idx].1;
+
+                // Smooth the boundaries shared with the neighboring rings by mixing in their color near the boundary
+                // Note: The innermost ring's inner edge (against the content, whose color we don't know) stays hard
+                let near_inner =
+                    ring_idx + 1 < rings.len() && inner_radius > 0 && dist_sq < (2 * inner_radius + 1).pow(2);
+                let near_outer = ring_idx > 0 && dist_sq > (2 * outer_radius - 1).pow(2);
+                if near_inner || near_outer {
+                    let dist = (dist_sq as f32).sqrt() / 2.0;
+                    if near_inner {
+                        pixel = mix_colors(rings[ring_idx + 1].1, pixel, dist - inner_radius as f32 + 0.5);
+                    }
+                    if near_outer {
+                        pixel = mix_colors(rings[ring_idx - 1].1, pixel, outer_radius as f32 + 0.5 - dist);
+                    }
+                }
+
+                // Scale by coverage (premultiplied alpha), which is only partial on the curve's edge pixels
+                let alpha = if dist_sq >= outer_out_sq {
+                    0
+                } else if dist_sq <= outer_in_sq {
+                    255
+                } else {
+                    let dist = (dist_sq as f32).sqrt() / 2.0;
+                    ((radius as f32 + 0.5 - dist) * 255.0 + 0.5) as u32
+                };
+                if alpha < 255 {
+                    for channel in pixel.iter_mut() {
+                        *channel = ((*channel as u32 * alpha + 127) / 255) as u8;
+                    }
+                }
+
+                for (x, y) in [(px, py), (w - 1 - px, py), (px, h - 1 - py), (w - 1 - px, h - 1 - py)] {
+                    let offset = ((y * w + x) * BPP_I32) as usize;
+                    self.pixels[offset..offset + BYTES_PER_PIXEL].copy_from_slice(&pixel);
+                }
+            }
         }
     }
 
