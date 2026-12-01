@@ -222,7 +222,7 @@ pub enum KeyAction {
     ScrollRows(isize),
     ScrollToStart,
     ScrollToEnd,
-    InsertText(String),
+    InsertChar(char),
     Paste,
     DeleteCharLeft,
     DeleteCharRight,
@@ -290,7 +290,7 @@ fn action_from_keypress(sym: Keysym, ctrl: bool, alt: bool) -> Option<KeyAction>
         (syms::v | syms::V, true) => Some(KeyAction::Paste),
         (syms::s | syms::S, true) => Some(KeyAction::Save),
         (syms::h | syms::H, true) => Some(KeyAction::Hide),
-        _ => get_typed_char(sym, ctrl).map(|typed_char| KeyAction::InsertText(typed_char.to_string())),
+        _ => get_typed_char(sym, ctrl).map(KeyAction::InsertChar),
     }
 }
 

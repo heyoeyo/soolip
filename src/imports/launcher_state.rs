@@ -253,16 +253,20 @@ impl LauncherState {
             KeyAction::ScrollToEnd => {
                 mode_redraw_flags = self.mode_data.get_mut().change_selection(SelectionChangeRequest::ToEnd)
             }
-            KeyAction::InsertText(text) => match self.mode_data.switch_mode_from_trigger(text) {
-                Some(is_mode_changed) => {
-                    query_changed = is_mode_changed;
-                    needs_full_redraw = is_mode_changed;
+            KeyAction::InsertChar(typed_char) => {
+                let mut utf8_buf = [0u8; 4];
+                let text = typed_char.encode_utf8(&mut utf8_buf);
+                match self.mode_data.switch_mode_from_trigger(text) {
+                    Some(is_mode_changed) => {
+                        query_changed = is_mode_changed;
+                        needs_full_redraw = is_mode_changed;
+                    }
+                    None => {
+                        user_input.insert_str(text);
+                        query_changed = true;
+                    }
                 }
-                None => {
-                    user_input.insert_str(text);
-                    query_changed = true;
-                }
-            },
+            }
             KeyAction::Paste => match paste_from_clipboard() {
                 // Note: Pasting bypasses the mode trigger check, so pasting '=' or '?' doesn't switch modes
                 Ok(text) => {

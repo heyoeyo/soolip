@@ -175,9 +175,9 @@ impl BuiltTable {
                     let keycode = Keycode::from_x11(first_keycode + key_offset as u32);
                     let entry_idx = (key_offset * num_groups + group_idx) * NUM_COMBOS + combo_idx;
 
-                    // Note: Like xkbcommon's 'one sym', a key that gives several keysyms has no single keysym.
-                    // Also like xkbcommon, the ctrl fallback (ctrl + a non-latin key giving another layout's latin
-                    // key) is off, so we get the key's own keysym
+                    // Note: A key that gives several keysyms has no single keysym (it's stored as 'no symbol').
+                    // The ctrl fallback (ctrl + a non-latin key giving another layout's latin key) is off, so we
+                    // get the key's own keysym
                     let keysym_props: Vec<_> = lookup_table
                         .lookup(GroupIndex(group_idx as u32), mods, keycode)
                         .with_ctrl_fallback(false)
@@ -297,7 +297,7 @@ impl KeymapTable {
         if key_offset >= self.num_keycodes {
             return None;
         }
-        // Note: A group past the end wraps around, which is what xkbcommon does by default
+        // Note: A group past the end wraps around
         let group_idx = group as usize % self.num_groups;
         let entry_in_row_idx = group_idx * NUM_COMBOS + get_combo_idx(mods);
         let keysym = self
