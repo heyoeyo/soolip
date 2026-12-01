@@ -88,9 +88,43 @@ impl PackedString {
     }
 }
 
+/// A read-only `PackedString` that borrows its data (e.g. straight out of a loaded file) instead of owning it.
+/// Nothing is checked when it's made, so every lookup checks its own range and utf8 and gives None if they're bad.
+pub struct PackedStringView<'a> {
+    offsets: &'a [u32], // One more than the number of items
+    text_bytes: &'a [u8],
+}
+
+impl<'a> PackedStringView<'a> {
+    pub fn new(offsets: &'a [u32], text_bytes: &'a [u8]) -> Self {
+        Self { offsets, text_bytes }
+    }
+
+    /// The string at `idx`, or None if it's out of range or its bytes aren't valid
+    pub fn try_get(&self, idx: usize) -> Option<&'a str> {
+        let start = *self.offsets.get(idx)? as usize;
+        let end = *self.offsets.get(idx.checked_add(1)?)? as usize;
+        std::str::from_utf8(self.text_bytes.get(start..end)?).ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::PackedString;
+    use super::{PackedString, PackedStringView};
+
+    #[test]
+    fn view_reads_strings_and_refuses_bad_ones() {
+        let view = PackedStringView::new(&[0, 2, 2, 5], "abcde".as_bytes());
+        assert_eq!(view.try_get(0), Some("ab"));
+        assert_eq!(view.try_get(1), Some(""));
+        assert_eq!(view.try_get(2), Some("cde"));
+        assert_eq!(view.try_get(3), None); // Past the end
+
+        // Offsets that go backwards, run past the text, or split a multibyte char
+        assert_eq!(PackedStringView::new(&[0, 4, 2], b"abc").try_get(1), None);
+        assert_eq!(PackedStringView::new(&[0, 9], b"abc").try_get(0), None);
+        assert_eq!(PackedStringView::new(&[0, 1], "é".as_bytes()).try_get(0), None);
+    }
 
     #[test]
     fn items_come_back_in_order() {

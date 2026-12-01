@@ -170,8 +170,8 @@ impl KeyData {
             eprintln!("Failed to compile the keymap");
             return;
         };
-        let keymap_table = KeymapTable::from_keymap(&keymap);
-        if let Err(err) = save_keymap_table(&fingerprint, &keymap_table) {
+        let keymap_table = KeymapTable::from_keymap(&keymap, &fingerprint);
+        if let Err(err) = save_keymap_table(&keymap_table) {
             eprintln!("Failed to save the keymap cache: {err}");
         }
         self.keymap_table = Some(keymap_table);
