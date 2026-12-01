@@ -1,3 +1,12 @@
+/// A way to indicate a selection change to a list
+pub enum SelectionChangeRequest {
+    JumpRows(isize),
+    ToStart,
+    ToEnd,
+    ToVisibleStart, // First row on screen (no scrolling)
+    ToVisibleEnd,   // Last row on screen
+}
+
 /// Which row of a list is selected, and how far the list is scrolled to keep that row on screen.
 /// The list's items are not stored here, so each call is told how many there are
 /// (`count`) and how many fit on screen (`visible_rows`).
@@ -64,6 +73,17 @@ impl ListSelection {
             self.selected_idx = Some(row_idx.min(count - 1));
         }
         self.scroll_offset_idx = self.scroll_offset_idx.min(count.saturating_sub(visible_rows.max(1)));
+    }
+
+    /// Applies a selection change request. Returns true if the selection changed.
+    pub fn apply(&mut self, request: SelectionChangeRequest, count: usize, visible_rows: usize) -> bool {
+        match request {
+            SelectionChangeRequest::JumpRows(delta) => self.move_by(delta, count, visible_rows),
+            SelectionChangeRequest::ToStart => self.move_to_start(count, visible_rows),
+            SelectionChangeRequest::ToEnd => self.move_to_end(count, visible_rows),
+            SelectionChangeRequest::ToVisibleStart => self.move_to_visible_start(count, visible_rows),
+            SelectionChangeRequest::ToVisibleEnd => self.move_to_visible_end(count, visible_rows),
+        }
     }
 
     /// Moves the selection by `delta` rows (negative is up). Returns true if the selection changed.

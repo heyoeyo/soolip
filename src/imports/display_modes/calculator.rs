@@ -156,13 +156,7 @@ impl Mode for CalculatorMode {
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags {
         let num_rows = self.layout.content_region.num_list_rows;
-        let is_moved = match request {
-            SelectionChangeRequest::JumpRows(delta) => self.history.move_selection(delta, num_rows),
-            SelectionChangeRequest::ToStart => self.history.move_selection_to_start(num_rows),
-            SelectionChangeRequest::ToEnd => self.history.move_selection_to_end(num_rows),
-            SelectionChangeRequest::ToVisibleStart => self.history.move_selection_to_visible_start(num_rows),
-            SelectionChangeRequest::ToVisibleEnd => self.history.move_selection_to_visible_end(num_rows),
-        };
+        let is_moved = self.history.apply_selection_request(request, num_rows);
         RedrawFlags::PARTIAL_LIST_ROWS.when(is_moved)
     }
 

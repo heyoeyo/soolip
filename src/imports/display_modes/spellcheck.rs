@@ -114,15 +114,8 @@ impl Mode for SpellcheckMode {
     }
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags {
-        let results = &mut self.results;
         let num_rows = self.content_region.num_list_rows;
-        let is_moved = match request {
-            SelectionChangeRequest::JumpRows(delta) => results.move_selection(delta, num_rows),
-            SelectionChangeRequest::ToStart => results.move_selection_to_start(num_rows),
-            SelectionChangeRequest::ToEnd => results.move_selection_to_end(num_rows),
-            SelectionChangeRequest::ToVisibleStart => results.move_selection_to_visible_start(num_rows),
-            SelectionChangeRequest::ToVisibleEnd => results.move_selection_to_visible_end(num_rows),
-        };
+        let is_moved = self.results.apply_selection_request(request, num_rows);
         RedrawFlags::PARTIAL_LIST_ROWS.when(is_moved)
     }
 
@@ -314,33 +307,19 @@ impl SpellcheckResults {
         (!self.results_note.is_empty()).then_some(&self.results_note)
     }
 
-    /// Moves the selection by `delta` rows (negative is up). Like the app list,
-    /// single steps wrap around and bigger jumps stop at the ends.
+    /// Applies a selection change. Like the app list, single steps wrap around and bigger jumps stop at the ends.
     /// Returns true if the selection changed.
-    fn move_selection(&mut self, delta: isize, visible_rows: usize) -> bool {
-        self.selection.move_by(delta, self.get_num_rows(), visible_rows)
-    }
-
-    fn move_selection_to_start(&mut self, visible_rows: usize) -> bool {
-        self.selection.move_to_start(self.get_num_rows(), visible_rows)
-    }
-
-    fn move_selection_to_end(&mut self, visible_rows: usize) -> bool {
-        self.selection.move_to_end(self.get_num_rows(), visible_rows)
-    }
-
-    fn move_selection_to_visible_start(&mut self, visible_rows: usize) -> bool {
-        self.selection.move_to_visible_start(self.get_num_rows(), visible_rows)
-    }
-
-    fn move_selection_to_visible_end(&mut self, visible_rows: usize) -> bool {
-        self.selection.move_to_visible_end(self.get_num_rows(), visible_rows)
+    fn apply_selection_request(&mut self, request: SelectionChangeRequest, visible_rows: usize) -> bool {
+        self.selection.apply(request, self.get_num_rows(), visible_rows)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PackedString, SpellcheckOutcome, SpellcheckResults, parse_hunspell_output, spell_query_word};
+    use super::{
+        PackedString, SelectionChangeRequest, SpellcheckOutcome, SpellcheckResults, parse_hunspell_output,
+        spell_query_word,
+    };
 
     #[test]
     fn query_word_is_the_last_word() {
@@ -437,15 +416,15 @@ mod tests {
     #[test]
     fn single_steps_wrap_and_big_jumps_clamp() {
         let mut list = suggestions(&["a", "b", "c"]);
-        assert!(list.move_selection(-1, 5));
+        assert!(list.apply_selection_request(SelectionChangeRequest::JumpRows(-1), 5));
         assert_eq!(list.get_selection(), Some("c"));
-        assert!(list.move_selection(1, 5));
+        assert!(list.apply_selection_request(SelectionChangeRequest::JumpRows(1), 5));
         assert_eq!(list.get_selection(), Some("a"));
-        assert!(list.move_selection(5, 5));
+        assert!(list.apply_selection_request(SelectionChangeRequest::JumpRows(5), 5));
         assert_eq!(list.get_selection(), Some("c"));
-        assert!(!list.move_selection(5, 5));
-        assert!(list.move_selection_to_start(5));
-        assert!(!list.move_selection_to_start(5));
+        assert!(!list.apply_selection_request(SelectionChangeRequest::JumpRows(5), 5));
+        assert!(list.apply_selection_request(SelectionChangeRequest::ToStart, 5));
+        assert!(!list.apply_selection_request(SelectionChangeRequest::ToStart, 5));
     }
 
     #[test]
@@ -455,7 +434,7 @@ mod tests {
             list.get_visible_row_data(2).collect::<Vec<_>>(),
             [("a", true), ("b", false)]
         );
-        assert!(list.move_selection_to_end(2));
+        assert!(list.apply_selection_request(SelectionChangeRequest::ToEnd, 2));
         assert_eq!(
             list.get_visible_row_data(2).collect::<Vec<_>>(),
             [("d", false), ("e", true)]

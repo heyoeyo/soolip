@@ -160,13 +160,7 @@ impl Mode for AppSearchMode {
 
     fn change_selection(&mut self, request: SelectionChangeRequest) -> RedrawFlags {
         let num_rows = self.content_region.num_list_rows;
-        let is_moved = match request {
-            SelectionChangeRequest::JumpRows(delta) => self.apps_list.move_selection(delta, num_rows),
-            SelectionChangeRequest::ToStart => self.apps_list.move_selection_to_start(num_rows),
-            SelectionChangeRequest::ToEnd => self.apps_list.move_selection_to_end(num_rows),
-            SelectionChangeRequest::ToVisibleStart => self.apps_list.move_selection_to_visible_start(num_rows),
-            SelectionChangeRequest::ToVisibleEnd => self.apps_list.move_selection_to_visible_end(num_rows),
-        };
+        let is_moved = self.apps_list.apply_selection_request(request, num_rows);
         (RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER).when(is_moved)
     }
 

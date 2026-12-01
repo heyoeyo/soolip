@@ -5,14 +5,7 @@ use imports::redraw::RedrawFlags;
 use imports::renderer::{DebugRowRenderTimer, InputBadge, ModeIndicator, Renderer};
 use imports::user_input::UserTextInput;
 
-/// A way to indicate a selection change to the current active mode
-pub enum SelectionChangeRequest {
-    JumpRows(isize),
-    ToStart,
-    ToEnd,
-    ToVisibleStart, // First row on screen (no scrolling)
-    ToVisibleEnd,   // Last row on screen
-}
+pub use imports::list_selection::SelectionChangeRequest;
 
 /// What should happen after a mode handled an Enter key press
 pub enum EnterAction {

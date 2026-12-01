@@ -718,17 +718,7 @@ impl Mode for ClipboardMode {
         }
 
         let num_list_rows = self.content_region.num_list_rows;
-        let is_selection_changed = match request {
-            SelectionChangeRequest::JumpRows(delta) => self.selection.move_by(delta, num_query_results, num_list_rows),
-            SelectionChangeRequest::ToStart => self.selection.move_to_start(num_query_results, num_list_rows),
-            SelectionChangeRequest::ToEnd => self.selection.move_to_end(num_query_results, num_list_rows),
-            SelectionChangeRequest::ToVisibleStart => {
-                self.selection.move_to_visible_start(num_query_results, num_list_rows)
-            }
-            SelectionChangeRequest::ToVisibleEnd => {
-                self.selection.move_to_visible_end(num_query_results, num_list_rows)
-            }
-        };
+        let is_selection_changed = self.selection.apply(request, num_query_results, num_list_rows);
         RedrawFlags::HEADER.when(is_focus_changed)
             | (RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER).when(is_selection_changed)
     }

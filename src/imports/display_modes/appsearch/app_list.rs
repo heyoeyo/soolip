@@ -7,7 +7,7 @@ use crate::imports;
 use imports::caching::appsearch_cache::{self, IconSlots};
 use imports::config as conf;
 use imports::display_modes::appsearch::app_data_columns::AppDataColumns;
-use imports::list_selection::ListSelection;
+use imports::list_selection::{ListSelection, SelectionChangeRequest};
 use imports::xdg_pathing as xdg;
 
 /// How an app is launched/packaged
@@ -462,27 +462,10 @@ impl AppList {
         self.selection
     }
 
-    /// Moves the selection by `delta` rows (negative is up).
-    /// Allows wrap-around on single row deltas, otherwise clamps to edges.
+    /// Applies a selection change. Allows wrap-around on single row deltas, otherwise clamps to edges.
     /// Returns true if the selection actually changed.
-    pub fn move_selection(&mut self, delta: isize, visible_rows: usize) -> bool {
-        self.selection.move_by(delta, self.order.len(), visible_rows)
-    }
-
-    pub fn move_selection_to_start(&mut self, visible_rows: usize) -> bool {
-        self.selection.move_to_start(self.order.len(), visible_rows)
-    }
-
-    pub fn move_selection_to_end(&mut self, visible_rows: usize) -> bool {
-        self.selection.move_to_end(self.order.len(), visible_rows)
-    }
-
-    pub fn move_selection_to_visible_start(&mut self, visible_rows: usize) -> bool {
-        self.selection.move_to_visible_start(self.order.len(), visible_rows)
-    }
-
-    pub fn move_selection_to_visible_end(&mut self, visible_rows: usize) -> bool {
-        self.selection.move_to_visible_end(self.order.len(), visible_rows)
+    pub fn apply_selection_request(&mut self, request: SelectionChangeRequest, visible_rows: usize) -> bool {
+        self.selection.apply(request, self.order.len(), visible_rows)
     }
 
     /// How many entries are on screen: those from the scroll position on, up to `visible_rows`

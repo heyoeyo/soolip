@@ -1,7 +1,7 @@
 use crate::imports;
 use imports::caching::calculator_cache::{load_entries, save_entries};
 use imports::config as conf;
-use imports::list_selection::ListSelection;
+use imports::list_selection::{ListSelection, SelectionChangeRequest};
 
 use super::parser::{evaluate, format_result};
 
@@ -155,27 +155,10 @@ impl CalcHistory {
             .min(num_rows)
     }
 
-    /// Moves the selection by `delta` rows (negative is up).
-    /// Single steps wrap around and bigger jumps stop at the ends. From the
+    /// Applies a selection change. Single steps wrap around and bigger jumps stop at the ends. From the
     /// no-selection state, a step down picks the first entry and a step up the last.
     /// Returns true if the selection changed.
-    pub fn move_selection(&mut self, delta: isize, num_rows: usize) -> bool {
-        self.selection.move_by(delta, self.entries.len(), num_rows)
-    }
-
-    pub fn move_selection_to_start(&mut self, num_rows: usize) -> bool {
-        self.selection.move_to_start(self.entries.len(), num_rows)
-    }
-
-    pub fn move_selection_to_end(&mut self, num_rows: usize) -> bool {
-        self.selection.move_to_end(self.entries.len(), num_rows)
-    }
-
-    pub fn move_selection_to_visible_start(&mut self, num_rows: usize) -> bool {
-        self.selection.move_to_visible_start(self.entries.len(), num_rows)
-    }
-
-    pub fn move_selection_to_visible_end(&mut self, num_rows: usize) -> bool {
-        self.selection.move_to_visible_end(self.entries.len(), num_rows)
+    pub fn apply_selection_request(&mut self, request: SelectionChangeRequest, num_rows: usize) -> bool {
+        self.selection.apply(request, self.entries.len(), num_rows)
     }
 }
