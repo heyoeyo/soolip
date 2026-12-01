@@ -1,4 +1,3 @@
-use memmap2::MmapMut;
 use std::io;
 use std::os::fd::BorrowedFd;
 use std::time::Instant;
@@ -9,6 +8,7 @@ use imports::display_modes::{ActiveMode, DisplayModeData, EnterAction, Selection
 use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
 use imports::list_selection::ListSelection;
+use imports::pixel_buffer::PixelBuffer;
 use imports::redraw::{RedrawFlags, redraw_list_rows};
 use imports::renderer::Renderer;
 use imports::system_access::spawn_self;
@@ -33,8 +33,14 @@ pub struct LauncherState {
 }
 
 impl LauncherState {
-    pub fn new(window: WaylandWindow, pixels: MmapMut, key_data: KeyData, layout: Layout, ui_kind: UiKind) -> Self {
-        let mut renderer = Renderer::new(pixels, layout);
+    pub fn new(
+        window: WaylandWindow,
+        display_buffer: PixelBuffer,
+        key_data: KeyData,
+        layout: Layout,
+        ui_kind: UiKind,
+    ) -> Self {
+        let mut renderer = Renderer::new(display_buffer, layout);
         let mode_data = DisplayModeData::new(ui_kind, &mut renderer);
 
         Self {

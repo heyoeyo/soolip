@@ -108,8 +108,8 @@ fn main() {
     };
 
     let layout = Layout::new();
-    let (window, pixels) = WaylandWindow::new(layout.size);
-    let mut state = LauncherState::new(window, pixels, KeyData::new(), layout, ui_kind);
+    let (window, display_buffer) = WaylandWindow::new(layout.size);
+    let mut state = LauncherState::new(window, display_buffer, KeyData::new(), layout, ui_kind);
 
     // The first frame is drawn from the layer surface's `configure` handler.
     run_event_loop(&mut state, lock)

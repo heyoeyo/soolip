@@ -16,9 +16,10 @@ pub struct PixelBuffer {
 
 /// Maps an (already sized) shm fd for pixel writes, pre-faulting every page up front (so the first full draw doesn't
 /// take a page fault per 4KiB). Only use this for buffers we expect to fully draw
-pub fn map_shm_populated(shm_fd: &OwnedFd) -> MmapMut {
+pub fn map_shm_populated(shm_fd: &OwnedFd, buffer_wh: (i32, i32)) -> PixelBuffer {
     // Safety: The fd is a private memfd, so nothing outside our process truncates it while mapped
-    unsafe { MmapOptions::new().populate().map_mut(shm_fd) }.expect("Failed to mmap shm memfd")
+    let pixels = unsafe { MmapOptions::new().populate().map_mut(shm_fd) }.expect("Failed to mmap shm memfd");
+    PixelBuffer::new(pixels, buffer_wh)
 }
 
 /// An anonymous zeroed mapping big enough for a BGRA buffer of the given size

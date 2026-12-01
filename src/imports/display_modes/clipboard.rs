@@ -1299,8 +1299,8 @@ mod tests {
     /// A renderer over an in-memory buffer with the window background drawn
     fn make_test_renderer() -> crate::imports::renderer::Renderer {
         let layout = Layout::new();
-        let pixels = crate::imports::pixel_buffer::PixelBuffer::new_anon(layout.size).pixels;
-        let mut renderer = crate::imports::renderer::Renderer::new(pixels, layout);
+        let display_buffer = crate::imports::pixel_buffer::PixelBuffer::new_anon(layout.size);
+        let mut renderer = crate::imports::renderer::Renderer::new(display_buffer, layout);
         renderer.display_buffer.fill(super::sconf::WINDOW_BG_BGRA);
         renderer
     }

@@ -1,4 +1,3 @@
-use memmap2::MmapMut;
 use std::fmt::Write;
 use std::time::Instant;
 
@@ -78,7 +77,7 @@ fn build_divider_strip(gap_w: i32) -> Vec<u8> {
 }
 
 impl Renderer {
-    pub fn new(pixels: MmapMut, layout: Layout) -> Self {
+    pub fn new(display_buffer: PixelBuffer, layout: Layout) -> Self {
         // Text drawers (the glyph cache file is only written if the set of sizes changed)
         let fonts = TextFonts::new_embedded();
         let input_text = fonts.make_drawer(sconf::INPUT_FONT_SIZE);
@@ -88,7 +87,7 @@ impl Renderer {
         fonts.save_glyph_cache(&[&input_text, &footer_text, &list_text, &list_text_small]);
 
         Self {
-            display_buffer: PixelBuffer::new(pixels, layout.size),
+            display_buffer,
             input_text,
             footer_text,
             list_text,
@@ -544,8 +543,7 @@ mod tests {
 
     fn make_renderer() -> Renderer {
         let layout = Layout::new();
-        let pixels = PixelBuffer::new_anon(layout.size).pixels;
-        Renderer::new(pixels, layout)
+        Renderer::new(PixelBuffer::new_anon(layout.size), layout)
     }
 
     const BADGE: InputBadge = InputBadge {

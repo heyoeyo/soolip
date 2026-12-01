@@ -10,12 +10,11 @@ use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::time::{Duration, Instant};
 
-use memmap2::MmapMut;
 use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
 
 use crate::imports;
 use imports::layout::Rect;
-use imports::pixel_buffer;
+use imports::pixel_buffer::{self, PixelBuffer};
 use imports::system_access::show_notification;
 use imports::wayland::connection::{Connection, Event};
 use imports::wayland::protocol::{
@@ -75,7 +74,7 @@ impl WaylandWindow {
     /// Connects, creates the surface, gives it its layer-shell role and allocates its buffer.
     /// Also returns the buffer's pixel memory to draw into. Exits if the compositor lacks what we need (e.g.
     /// layer-shell), since there's nothing the launcher can do without it.
-    pub fn new(size: (i32, i32)) -> (Self, MmapMut) {
+    pub fn new(size: (i32, i32)) -> (Self, PixelBuffer) {
         let mut conn = Connection::connect().unwrap_or_else(|err| exit_with_error(&format!("Can't connect: {err}")));
         wayland_log!("Connected to Wayland server!");
 
@@ -270,7 +269,7 @@ fn bind_global(conn: &mut Connection, globals: &Globals, interface: &str, versio
 
 /// Allocates a single shm-backed buffer for the lifetime of the app, mmap'd for
 /// direct pixel writes so redrawing doesn't require recreating the buffer each time.
-fn create_buffer(conn: &mut Connection, shm_id: u32, buffer_wh: (i32, i32)) -> (u32, MmapMut) {
+fn create_buffer(conn: &mut Connection, shm_id: u32, buffer_wh: (i32, i32)) -> (u32, PixelBuffer) {
     let (buf_w, buf_h) = buffer_wh;
     let stride = buf_w * 4;
     let size = stride * buf_h;
@@ -278,7 +277,7 @@ fn create_buffer(conn: &mut Connection, shm_id: u32, buffer_wh: (i32, i32)) -> (
     // Anonymous in-memory file (no path on disk)
     let shm_fd = memfd_create("loip-shm", MemfdFlags::CLOEXEC).expect("Failed to create shm memfd");
     ftruncate(&shm_fd, size as u64).expect("Failed to size shm memfd");
-    let pixels = pixel_buffer::map_shm_populated(&shm_fd);
+    let pixels = pixel_buffer::map_shm_populated(&shm_fd, buffer_wh);
 
     // Note: Sending the fd closes our copy, but the memory stays (we have it mapped, and the compositor maps it too)
     let pool_id = protocol::create_shm_pool(conn, shm_id, shm_fd, size);

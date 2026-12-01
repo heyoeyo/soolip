@@ -316,9 +316,9 @@ mod tests {
     /// background that matter here), and a mode with the given selection
     fn make_renderer_and_mode(selection: ListSelection) -> (Renderer, TestMode) {
         let layout = Layout::new();
-        let pixels = PixelBuffer::new_anon(layout.size).pixels;
+        let display_buffer = PixelBuffer::new_anon(layout.size);
         let regions = layout.get_content_regions(0);
-        let mut renderer = Renderer::new(pixels, layout);
+        let mut renderer = Renderer::new(display_buffer, layout);
         reset_background(&mut renderer);
         let row_ids = (0..NUM_TEST_ROWS as u32).collect();
         (renderer, TestMode { regions, selection, row_ids })
