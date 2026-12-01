@@ -12,13 +12,16 @@
 //!
 //! Layout (all numbers little-endian):
 //! - Header: magic (8 bytes), format version (u32), keymap text length (u32), keymap text hash (u64), first keycode
-//!   (u32), keycode count (u32), layout group count (u32), keysym count (u32)
+//!   (u32), keycode count (u32), layout group count (u32), keysym count (u32), row count (u32)
 //! - Repeat flags: one bit per keycode (first keycode in the lowest bit of the first byte)
-//! - Entries: one u16 per entry, which is the index of that entry's keysym in the keysym list
+//! - Key rows: one u16 per keycode, which is the index of that key's row
+//! - Rows: the entries of every row, back to back. An entry is a u16, the index of its keysym in the keysym list
 //! - Keysyms: one u32 per unique keysym
 //!
-//! Most entries share a keysym (e.g. most keys type the same thing with or without num lock), so each distinct keysym
-//! is only stored once and entries just point at it. Entries are ordered by keycode, then layout group, then combo.
+//! A 'row' holds every entry for one key: one entry per layout group and combo, ordered by group then combo. Many
+//! keys have identical rows (e.g. all the keycodes that the keymap doesn't use), so each distinct row is only stored
+//! once and keys just point at it. In the same way, most entries share a keysym (e.g. most keys type the same thing
+//! with or without num lock), so each distinct keysym is only stored once and entries just point at it.
 //!
 //! Every section starts on a 4-byte boundary (the ones that end early are padded with zeros). That is what lets us
 //! map the file into memory (which is page-aligned) and use the sections in place, without copying them out (see
@@ -46,8 +49,8 @@ use kbvm::{GroupIndex, Keycode, ModifierMask};
 compile_error!("The keymap cache file is little-endian and is not converted when loaded");
 
 const MAGIC: [u8; 8] = *b"LOIP\n\0\0\0";
-const FORMAT_VERSION: u32 = 5; // Increase whenever the layout of the file changes
-const HEADER_WORDS: usize = 10; // Header size, in u32s
+const FORMAT_VERSION: u32 = 6; // Increase whenever the layout of the file changes
+const HEADER_WORDS: usize = 11; // Header size, in u32s
 const MAX_FILE_BYTES: u64 = 1 << 24; // Just to avoid reading in something absurd. The real file is tens of KB
 
 // The 'real' modifiers always sit at fixed bit positions in the masks that the compositor sends us
@@ -123,9 +126,11 @@ struct BuiltTable {
     first_keycode: u32,
     num_keycodes: usize,
     num_groups: usize,
-    repeat_flags: Vec<u8>,       // One bit per keycode
-    entry_keysym_idxs: Vec<u16>, // One per entry, pointing into `keysyms`
-    keysyms: Vec<u32>,           // The unique keysyms
+    repeat_flags: Vec<u8>,  // One bit per keycode
+    key_row_idxs: Vec<u16>, // One per keycode, pointing at a row
+    num_rows: usize,
+    row_entries: Vec<u16>, // Unique rows back to back, each `num_groups * NUM_COMBOS` long, pointing to keysyms
+    keysyms: Vec<u32>,     // Unique keysyms
 }
 
 impl BuiltTable {
@@ -195,12 +200,28 @@ impl BuiltTable {
             }
         }
 
+        // Keys with the same row as an earlier key share it
+        let row_len = num_groups * NUM_COMBOS;
+        let mut key_row_idxs: Vec<u16> = Vec::with_capacity(num_keycodes);
+        let mut row_entries: Vec<u16> = Vec::new();
+        let mut row_lookup: HashMap<&[u16], u16> = HashMap::new(); // Finds rows we've already stored
+        for key_row in entry_keysym_idxs.chunks_exact(row_len) {
+            let row_idx = *row_lookup.entry(key_row).or_insert_with(|| {
+                let new_row_idx = u16::try_from(row_entries.len() / row_len).expect("keymap has too many unique rows");
+                row_entries.extend_from_slice(key_row);
+                new_row_idx
+            });
+            key_row_idxs.push(row_idx);
+        }
+
         Self {
             first_keycode,
             num_keycodes,
             num_groups,
             repeat_flags,
-            entry_keysym_idxs,
+            key_row_idxs,
+            num_rows: row_entries.len() / row_len,
+            row_entries,
             keysyms,
         }
     }
@@ -210,22 +231,25 @@ impl BuiltTable {
 /// counts, so the sizes can be checked against the real file size before anything is used.
 struct Layout {
     repeat_flags_start: usize,
-    entries_start: usize,
+    key_rows_start: usize,
+    rows_start: usize,
     keysyms_start: usize,
     total_words: usize,
 }
 
 impl Layout {
     /// None if the counts are impossible (so large that the sizes overflow)
-    fn new(num_keycodes: usize, num_groups: usize, num_keysyms: usize) -> Option<Self> {
-        let num_entries = num_keycodes.checked_mul(num_groups)?.checked_mul(NUM_COMBOS)?;
+    fn new(num_keycodes: usize, num_groups: usize, num_rows: usize, num_keysyms: usize) -> Option<Self> {
+        let num_row_entries = num_rows.checked_mul(num_groups)?.checked_mul(NUM_COMBOS)?;
         let repeat_flags_start = HEADER_WORDS;
-        let entries_start = repeat_flags_start.checked_add(num_keycodes.div_ceil(8).div_ceil(4))?;
-        let keysyms_start = entries_start.checked_add(num_entries.checked_mul(size_of::<u16>())?.div_ceil(4))?;
+        let key_rows_start = repeat_flags_start.checked_add(num_keycodes.div_ceil(8).div_ceil(4))?;
+        let rows_start = key_rows_start.checked_add(num_keycodes.checked_mul(size_of::<u16>())?.div_ceil(4))?;
+        let keysyms_start = rows_start.checked_add(num_row_entries.checked_mul(size_of::<u16>())?.div_ceil(4))?;
         let total_words = keysyms_start.checked_add(num_keysyms)?;
         Some(Self {
             repeat_flags_start,
-            entries_start,
+            key_rows_start,
+            rows_start,
             keysyms_start,
             total_words,
         })
@@ -255,6 +279,7 @@ pub struct KeymapTable {
     first_keycode: u32,
     num_keycodes: usize,
     num_groups: usize,
+    num_rows: usize,
 }
 
 impl KeymapTable {
@@ -274,10 +299,14 @@ impl KeymapTable {
         }
         // Note: A group past the end wraps around, which is what xkbcommon does by default
         let group_idx = group as usize % self.num_groups;
-        let entry_idx = (key_offset * self.num_groups + group_idx) * NUM_COMBOS + get_combo_idx(mods);
+        let entry_in_row_idx = group_idx * NUM_COMBOS + get_combo_idx(mods);
         let keysym = self
-            .get_entry_keysym_idxs()
-            .get(entry_idx)
+            .get_key_row_idxs()
+            .get(key_offset)
+            .and_then(|&row_idx| {
+                let entry_idx = row_idx as usize * self.num_groups * NUM_COMBOS + entry_in_row_idx;
+                self.get_row_entries().get(entry_idx)
+            })
             .and_then(|&keysym_idx| self.get_keysyms().get(keysym_idx as usize).copied());
         if keysym.is_none() {
             eprintln!(
@@ -306,11 +335,21 @@ impl KeymapTable {
     // Note: These slice the sections (and cast them without copying). The slicing can't go out of range because
     // `parse_file_words` made sure that the layout fits the words exactly
     fn get_repeat_flag_bytes(&self) -> &[u8] {
-        bytemuck::cast_slice(&self.file_words.as_slice()[self.layout.repeat_flags_start..self.layout.entries_start])
+        bytemuck::cast_slice(&self.file_words.as_slice()[self.layout.repeat_flags_start..self.layout.key_rows_start])
     }
 
-    fn get_entry_keysym_idxs(&self) -> &[u16] {
-        bytemuck::cast_slice(&self.file_words.as_slice()[self.layout.entries_start..self.layout.keysyms_start])
+    /// One per keycode (without the padding that fills out the last word)
+    fn get_key_row_idxs(&self) -> &[u16] {
+        let key_row_idxs: &[u16] =
+            bytemuck::cast_slice(&self.file_words.as_slice()[self.layout.key_rows_start..self.layout.rows_start]);
+        &key_row_idxs[..self.num_keycodes]
+    }
+
+    /// The entries of all the rows back to back (without padding)
+    fn get_row_entries(&self) -> &[u16] {
+        let row_entries: &[u16] =
+            bytemuck::cast_slice(&self.file_words.as_slice()[self.layout.rows_start..self.layout.keysyms_start]);
+        &row_entries[..self.num_rows * self.num_groups * NUM_COMBOS]
     }
 
     fn get_keysyms(&self) -> &[u32] {
@@ -397,9 +436,14 @@ fn build_file_bytes(fingerprint: &KeymapFingerprint, table: &BuiltTable) -> Vec<
     write_u32(&mut file_bytes, table.num_keycodes as u32);
     write_u32(&mut file_bytes, table.num_groups as u32);
     write_u32(&mut file_bytes, table.keysyms.len() as u32);
+    write_u32(&mut file_bytes, table.num_rows as u32);
     file_bytes.extend_from_slice(&table.repeat_flags);
     pad_to_word(&mut file_bytes);
-    for &keysym_idx in &table.entry_keysym_idxs {
+    for &row_idx in &table.key_row_idxs {
+        file_bytes.extend_from_slice(&row_idx.to_le_bytes());
+    }
+    pad_to_word(&mut file_bytes);
+    for &keysym_idx in &table.row_entries {
         file_bytes.extend_from_slice(&keysym_idx.to_le_bytes());
     }
     pad_to_word(&mut file_bytes);
@@ -431,15 +475,30 @@ fn parse_file_words(file_words: FileWords, fingerprint: &KeymapFingerprint) -> O
     let num_keycodes = words[7] as usize;
     let num_groups = words[8] as usize;
     let num_keysyms = words[9] as usize;
-    // Note: The entries' keysym indices are u16s, and there has to be at least one keysym for the entries to point at
-    if num_keycodes == 0 || num_groups == 0 || num_keysyms == 0 || num_keysyms > u16::MAX as usize + 1 {
+    let num_rows = words[10] as usize;
+    // Note: The row and keysym indices are u16s, and there has to be at least one row and keysym to point at
+    let max_count = u16::MAX as usize + 1;
+    if num_keycodes == 0
+        || num_groups == 0
+        || num_keysyms == 0
+        || num_keysyms > max_count
+        || num_rows == 0
+        || num_rows > max_count
+    {
         return None;
     }
-    let layout = Layout::new(num_keycodes, num_groups, num_keysyms)?;
+    let layout = Layout::new(num_keycodes, num_groups, num_rows, num_keysyms)?;
     if layout.total_words != words.len() {
         return None;
     }
-    Some(KeymapTable { file_words, layout, first_keycode, num_keycodes, num_groups })
+    Some(KeymapTable {
+        file_words,
+        layout,
+        first_keycode,
+        num_keycodes,
+        num_groups,
+        num_rows,
+    })
 }
 
 #[cfg(test)]
@@ -637,9 +696,9 @@ mod tests {
 
     #[test]
     fn damaged_counts_are_not_used() {
-        // The keycode count, the group count, then the keysym count
+        // The keycode count, the group count, the keysym count, then the row count
         let counts_pos = 7 * size_of::<u32>(); // After the magic, version, text length, hash and first keycode
-        for field_pos in [counts_pos, counts_pos + 4, counts_pos + 8] {
+        for field_pos in [counts_pos, counts_pos + 4, counts_pos + 8, counts_pos + 12] {
             let mut file_bytes = make_test_file_bytes();
             file_bytes[field_pos..field_pos + 4].copy_from_slice(&u32::MAX.to_le_bytes());
             assert!(parse_file_bytes(&file_bytes, &make_fingerprint()).is_none());
@@ -650,10 +709,10 @@ mod tests {
     fn keysyms_are_shared_between_entries() {
         let table = make_table("us");
         let keysyms = table.get_keysyms();
-        let entry_keysym_idxs = table.get_entry_keysym_idxs();
-        assert!(keysyms.len() < entry_keysym_idxs.len() / 8);
+        let row_entries = table.get_row_entries();
+        assert!(keysyms.len() < row_entries.len() / 8);
         assert!(
-            entry_keysym_idxs
+            row_entries
                 .iter()
                 .all(|&keysym_idx| (keysym_idx as usize) < keysyms.len())
         );
@@ -666,11 +725,28 @@ mod tests {
     }
 
     #[test]
+    fn keys_with_identical_rows_share_them() {
+        let table = make_table("us,de");
+        let row_len = table.num_groups * NUM_COMBOS;
+        let key_row_idxs = table.get_key_row_idxs();
+        assert_eq!(key_row_idxs.len(), table.num_keycodes);
+        assert!(key_row_idxs.iter().all(|&row_idx| (row_idx as usize) < table.num_rows));
+        assert!(table.num_rows < table.num_keycodes * 3 / 4); // Unused keycodes (and a few others) share rows
+
+        // No two rows are the same
+        let mut rows: Vec<&[u16]> = table.get_row_entries().chunks_exact(row_len).collect();
+        assert_eq!(rows.len(), table.num_rows);
+        rows.sort();
+        rows.dedup();
+        assert_eq!(rows.len(), table.num_rows);
+    }
+
+    #[test]
     fn a_damaged_entry_is_ignored_when_it_is_looked_up() {
         // Note: The sizes are fine so the file loads, but the first entry points at a keysym that doesn't exist
         let table = make_table("us");
         let mut file_bytes = table.get_file_bytes().to_vec();
-        let entries_pos = table.layout.entries_start * size_of::<u32>();
+        let entries_pos = table.layout.rows_start * size_of::<u32>(); // The first entry of the first key's row
         file_bytes[entries_pos..entries_pos + 2].copy_from_slice(&u16::MAX.to_le_bytes());
 
         let damaged = parse_file_bytes(&file_bytes, &make_fingerprint()).unwrap();
