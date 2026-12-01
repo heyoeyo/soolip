@@ -178,7 +178,7 @@ impl KeyData {
 
         // Figure out key press info
         let keycode = key + 8; // Note: Wayland sends evdev keycodes, and xkb's are offset by 8
-        let Some((sym_raw, utf8)) = keymap_table.get_key_output(keycode, self.mods, self.group) else {
+        let Some(sym_raw) = keymap_table.get_key_sym(keycode, self.mods, self.group) else {
             return;
         };
         let sym = Keysym(sym_raw);
@@ -189,7 +189,7 @@ impl KeyData {
         // Decide which action to take based on key (can be text input or control command).
         // Presses and repeats both are queued as pending actions, which the
         // app takes (see `take_actions`) and gives to `LauncherState::apply_action`
-        let Some(action) = action_from_keypress(sym, utf8, is_ctrl_held, is_alt_held) else {
+        let Some(action) = action_from_keypress(sym, is_ctrl_held, is_alt_held) else {
             return;
         };
         self.send_action(action.clone());
@@ -259,7 +259,7 @@ impl KeyAction {
 }
 
 /// Maps a key press to its action, or `None` if the key does nothing.
-fn action_from_keypress(sym: Keysym, utf8: &str, ctrl: bool, alt: bool) -> Option<KeyAction> {
+fn action_from_keypress(sym: Keysym, ctrl: bool, alt: bool) -> Option<KeyAction> {
     match (sym, ctrl) {
         // Note: Alt is checked before the plain/ctrl arrows below, so alt wins if both are held
         (syms::Left, _) if alt => Some(KeyAction::CycleMode(-1)),
@@ -290,11 +290,20 @@ fn action_from_keypress(sym: Keysym, utf8: &str, ctrl: bool, alt: bool) -> Optio
         (syms::v | syms::V, true) => Some(KeyAction::Paste),
         (syms::s | syms::S, true) => Some(KeyAction::Save),
         (syms::h | syms::H, true) => Some(KeyAction::Hide),
-        // Keys like Tab/Enter/Escape also report utf8, but as control
-        // characters (as does Ctrl+letter), so only genuine text is inserted.
-        _ if !utf8.is_empty() && !utf8.chars().any(char::is_control) => Some(KeyAction::InsertText(utf8.to_owned())),
-        _ => None,
+        _ => get_typed_char(sym, ctrl).map(|typed_char| KeyAction::InsertText(typed_char.to_string())),
     }
+}
+
+/// The character that a key press types, if it types one (decided from its keysym alone, so it's the same for every
+/// layout). No text is typed with ctrl held, that's always a shortcut.
+pub fn get_typed_char(sym: Keysym, ctrl: bool) -> Option<char> {
+    // Note: kbvm gives the XF86 'numeric' keys (e.g. 0x10081200) a digit, but they're not for typing
+    const XF86_KEYSYMS: std::ops::Range<u32> = 0x1008_0000..0x1009_0000;
+    if ctrl || XF86_KEYSYMS.contains(&sym.0) {
+        return None;
+    }
+    // Keys like Tab/Enter/Escape also have a character, but as a control character, so only genuine text is typed
+    sym.char().filter(|typed_char| !typed_char.is_control())
 }
 
 #[cfg(test)]

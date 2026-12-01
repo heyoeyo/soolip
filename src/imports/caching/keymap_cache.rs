@@ -1,6 +1,6 @@
 //! A saved lookup table for the compositor's keyboard layout, so later launches can skip compiling the keymap with
-//! kbvm (see `KeymapTable`). The table holds everything `keyboard.rs` needs per key press: the keysym, the utf8
-//! text, and whether the key repeats.
+//! kbvm (see `KeymapTable`). The table holds everything `keyboard.rs` needs per key press: the keysym, and whether the
+//! key repeats. (The typed text isn't stored, `keyboard.rs` gets it from the keysym.)
 //!
 //! The file is for one keymap only, identified by its 'fingerprint' (the length and a hash of the keymap text that the
 //! compositor sends us). A file saved for a different keymap isn't used, and gets replaced when we save. Note that the
@@ -12,16 +12,13 @@
 //!
 //! Layout (all numbers little-endian):
 //! - Header: magic (8 bytes), format version (u32), keymap text length (u32), keymap text hash (u64), first keycode
-//!   (u32), keycode count (u32), layout group count (u32), output count (u32), utf8 text length (u32)
+//!   (u32), keycode count (u32), layout group count (u32), keysym count (u32)
 //! - Repeat flags: one bit per keycode (first keycode in the lowest bit of the first byte)
-//! - Entry outputs: one u16 per entry, which is the index of that entry's 'output'
-//! - Keysyms: one u32 per output
-//! - Utf8 offsets: one u32 per output, plus one more (see `PackedString`)
-//! - Utf8 text: the bytes of every output's text, back to back
+//! - Entries: one u16 per entry, which is the index of that entry's keysym in the keysym list
+//! - Keysyms: one u32 per unique keysym
 //!
-//! An 'output' is a unique (keysym, utf8 text) pair. Most entries share an output (e.g. most keys type the same thing
-//! with or without num lock), so each distinct pair is only stored once and entries just point at it.
-//! Entries are ordered by keycode, then layout group, then combo.
+//! Most entries share a keysym (e.g. most keys type the same thing with or without num lock), so each distinct keysym
+//! is only stored once and entries just point at it. Entries are ordered by keycode, then layout group, then combo.
 //!
 //! Every section starts on a 4-byte boundary (the ones that end early are padded with zeros). That is what lets us
 //! map the file into memory (which is page-aligned) and use the sections in place, without copying them out (see
@@ -37,9 +34,8 @@ use std::path::Path;
 use memmap2::Mmap;
 
 use crate::imports;
-use imports::caching::binary_io::{get_cache_file_path, remove_file_if_exists, write_column, write_u32, write_u64};
+use imports::caching::binary_io::{get_cache_file_path, remove_file_if_exists, write_u32, write_u64};
 use imports::config::shared as sconf;
-use imports::packed_string::{PackedString, PackedStringView};
 use kbvm::xkb::Context;
 use kbvm::xkb::Keymap;
 use kbvm::xkb::diagnostic::{Severity, WriteToStderr};
@@ -50,8 +46,8 @@ use kbvm::{GroupIndex, Keycode, ModifierMask};
 compile_error!("The keymap cache file is little-endian and is not converted when loaded");
 
 const MAGIC: [u8; 8] = *b"LOIP\n\0\0\0";
-const FORMAT_VERSION: u32 = 4; // Increase whenever the layout of the file changes
-const HEADER_WORDS: usize = 11; // Header size, in u32s
+const FORMAT_VERSION: u32 = 5; // Increase whenever the layout of the file changes
+const HEADER_WORDS: usize = 10; // Header size, in u32s
 const MAX_FILE_BYTES: u64 = 1 << 24; // Just to avoid reading in something absurd. The real file is tens of KB
 
 // The 'real' modifiers always sit at fixed bit positions in the masks that the compositor sends us
@@ -122,15 +118,14 @@ impl KeymapFingerprint {
     }
 }
 
-/// The table's contents as separate owned pieces, made by asking xkbcommon. This is only used to write the file
+/// The table's contents as separate owned pieces, made by asking kbvm. This is only used to write the file
 struct BuiltTable {
     first_keycode: u32,
     num_keycodes: usize,
     num_groups: usize,
     repeat_flags: Vec<u8>,       // One bit per keycode
-    entry_output_idxs: Vec<u16>, // One per entry, pointing into `keysyms` and `utf8_texts`
-    keysyms: Vec<u32>,           // One per unique output
-    utf8_texts: PackedString,    // One per unique output
+    entry_keysym_idxs: Vec<u16>, // One per entry, pointing into `keysyms`
+    keysyms: Vec<u32>,           // The unique keysyms
 }
 
 impl BuiltTable {
@@ -164,10 +159,9 @@ impl BuiltTable {
 
         // What each key gives, for every group and combo
         let num_entries = num_keycodes * num_groups * NUM_COMBOS;
-        let mut entry_output_idxs = vec![0u16; num_entries];
+        let mut entry_keysym_idxs = vec![0u16; num_entries];
         let mut keysyms: Vec<u32> = Vec::new();
-        let mut utf8_texts = PackedString::with_capacity(0, 0);
-        let mut output_lookup: HashMap<(u32, String), u16> = HashMap::new(); // Finds outputs we've already stored
+        let mut keysym_lookup: HashMap<u32, u16> = HashMap::new(); // Finds keysyms we've already stored
         let lookup_table = keymap.to_builder().build_lookup_table();
         for group_idx in 0..num_groups {
             for combo_idx in 0..NUM_COMBOS {
@@ -178,25 +172,23 @@ impl BuiltTable {
 
                     // Note: Like xkbcommon's 'one sym', a key that gives several keysyms has no single keysym.
                     // Also like xkbcommon, the ctrl fallback (ctrl + a non-latin key giving another layout's latin
-                    // key) only applies to the text, so the keysym is looked up without it
-                    let lookup = lookup_table.lookup(GroupIndex(group_idx as u32), mods, keycode);
-                    let keysym_props: Vec<_> = lookup.with_ctrl_fallback(false).into_iter().collect();
+                    // key) is off, so we get the key's own keysym
+                    let keysym_props: Vec<_> = lookup_table
+                        .lookup(GroupIndex(group_idx as u32), mods, keycode)
+                        .with_ctrl_fallback(false)
+                        .into_iter()
+                        .collect();
                     let keysym_raw = match keysym_props.as_slice() {
                         [only_props] => only_props.keysym().0,
                         _ => 0,
                     };
-                    let output = (
-                        keysym_raw,
-                        lookup.into_iter().filter_map(|props| props.char()).collect::<String>(),
-                    );
-                    entry_output_idxs[entry_idx] = match output_lookup.entry(output) {
+                    entry_keysym_idxs[entry_idx] = match keysym_lookup.entry(keysym_raw) {
                         Entry::Occupied(found) => *found.get(),
                         Entry::Vacant(vacant) => {
-                            let output_idx = u16::try_from(keysyms.len()).expect("keymap has too many unique outputs");
-                            keysyms.push(vacant.key().0);
-                            utf8_texts.push(&vacant.key().1);
-                            vacant.insert(output_idx);
-                            output_idx
+                            let keysym_idx = u16::try_from(keysyms.len()).expect("keymap has too many unique keysyms");
+                            keysyms.push(keysym_raw);
+                            vacant.insert(keysym_idx);
+                            keysym_idx
                         }
                     };
                 }
@@ -208,9 +200,8 @@ impl BuiltTable {
             num_keycodes,
             num_groups,
             repeat_flags,
-            entry_output_idxs,
+            entry_keysym_idxs,
             keysyms,
-            utf8_texts,
         }
     }
 }
@@ -221,27 +212,21 @@ struct Layout {
     repeat_flags_start: usize,
     entries_start: usize,
     keysyms_start: usize,
-    utf8_offsets_start: usize,
-    utf8_text_start: usize,
     total_words: usize,
 }
 
 impl Layout {
     /// None if the counts are impossible (so large that the sizes overflow)
-    fn new(num_keycodes: usize, num_groups: usize, num_outputs: usize, utf8_text_len: usize) -> Option<Self> {
+    fn new(num_keycodes: usize, num_groups: usize, num_keysyms: usize) -> Option<Self> {
         let num_entries = num_keycodes.checked_mul(num_groups)?.checked_mul(NUM_COMBOS)?;
         let repeat_flags_start = HEADER_WORDS;
         let entries_start = repeat_flags_start.checked_add(num_keycodes.div_ceil(8).div_ceil(4))?;
         let keysyms_start = entries_start.checked_add(num_entries.checked_mul(size_of::<u16>())?.div_ceil(4))?;
-        let utf8_offsets_start = keysyms_start.checked_add(num_outputs)?;
-        let utf8_text_start = utf8_offsets_start.checked_add(num_outputs.checked_add(1)?)?;
-        let total_words = utf8_text_start.checked_add(utf8_text_len.div_ceil(4))?;
+        let total_words = keysyms_start.checked_add(num_keysyms)?;
         Some(Self {
             repeat_flags_start,
             entries_start,
             keysyms_start,
-            utf8_offsets_start,
-            utf8_text_start,
             total_words,
         })
     }
@@ -270,7 +255,6 @@ pub struct KeymapTable {
     first_keycode: u32,
     num_keycodes: usize,
     num_groups: usize,
-    utf8_text_len: usize,
 }
 
 impl KeymapTable {
@@ -281,9 +265,9 @@ impl KeymapTable {
         parse_file_words(FileWords::Owned(words), fingerprint).expect("a freshly built file is valid")
     }
 
-    /// The (raw keysym, utf8 text) that this key types with these modifiers (as sent by the compositor) and layout
-    /// group held. None if the keycode isn't in the keymap (or if the saved data is damaged, which is reported)
-    pub fn get_key_output(&self, keycode: u32, mods: u32, group: u32) -> Option<(u32, &str)> {
+    /// The raw keysym that this key gives with these modifiers (as sent by the compositor) and layout group held.
+    /// None if the keycode isn't in the keymap (or if the saved data is damaged, which is reported)
+    pub fn get_key_sym(&self, keycode: u32, mods: u32, group: u32) -> Option<u32> {
         let key_offset = keycode.checked_sub(self.first_keycode)? as usize;
         if key_offset >= self.num_keycodes {
             return None;
@@ -291,18 +275,18 @@ impl KeymapTable {
         // Note: A group past the end wraps around, which is what xkbcommon does by default
         let group_idx = group as usize % self.num_groups;
         let entry_idx = (key_offset * self.num_groups + group_idx) * NUM_COMBOS + get_combo_idx(mods);
-        let output = self
-            .get_entry_output_idxs()
+        let keysym = self
+            .get_entry_keysym_idxs()
             .get(entry_idx)
-            .and_then(|&output_idx| self.get_output(output_idx as usize));
-        if output.is_none() {
+            .and_then(|&keysym_idx| self.get_keysyms().get(keysym_idx as usize).copied());
+        if keysym.is_none() {
             eprintln!(
                 "The keymap cache is damaged (bad entry for keycode {keycode}), ignoring the key. \
                  Run with {} to remove it",
                 sconf::CLEAR_CACHE_ARG
             );
         }
-        output
+        keysym
     }
 
     pub fn get_key_repeats(&self, keycode: u32) -> bool {
@@ -325,18 +309,12 @@ impl KeymapTable {
         bytemuck::cast_slice(&self.file_words.as_slice()[self.layout.repeat_flags_start..self.layout.entries_start])
     }
 
-    fn get_entry_output_idxs(&self) -> &[u16] {
+    fn get_entry_keysym_idxs(&self) -> &[u16] {
         bytemuck::cast_slice(&self.file_words.as_slice()[self.layout.entries_start..self.layout.keysyms_start])
     }
 
-    /// The (keysym, utf8 text) of an output, or None if the index or the text isn't valid
-    fn get_output(&self, output_idx: usize) -> Option<(u32, &str)> {
-        let words = self.file_words.as_slice();
-        let keysyms = &words[self.layout.keysyms_start..self.layout.utf8_offsets_start];
-        let utf8_offsets = &words[self.layout.utf8_offsets_start..self.layout.utf8_text_start];
-        let utf8_text_bytes: &[u8] = bytemuck::cast_slice(&words[self.layout.utf8_text_start..]);
-        let utf8_texts = PackedStringView::new(utf8_offsets, utf8_text_bytes.get(..self.utf8_text_len)?);
-        Some((*keysyms.get(output_idx)?, utf8_texts.try_get(output_idx)?))
+    fn get_keysyms(&self) -> &[u32] {
+        &self.file_words.as_slice()[self.layout.keysyms_start..]
     }
 }
 
@@ -419,25 +397,22 @@ fn build_file_bytes(fingerprint: &KeymapFingerprint, table: &BuiltTable) -> Vec<
     write_u32(&mut file_bytes, table.num_keycodes as u32);
     write_u32(&mut file_bytes, table.num_groups as u32);
     write_u32(&mut file_bytes, table.keysyms.len() as u32);
-    write_u32(&mut file_bytes, table.utf8_texts.get_num_string_bytes() as u32);
     file_bytes.extend_from_slice(&table.repeat_flags);
     pad_to_word(&mut file_bytes);
-    for &output_idx in &table.entry_output_idxs {
-        file_bytes.extend_from_slice(&output_idx.to_le_bytes());
+    for &keysym_idx in &table.entry_keysym_idxs {
+        file_bytes.extend_from_slice(&keysym_idx.to_le_bytes());
     }
     pad_to_word(&mut file_bytes);
     for &keysym in &table.keysyms {
         write_u32(&mut file_bytes, keysym);
     }
-    write_column(&mut file_bytes, &table.utf8_texts); // The offsets (u32s), then the text
-    pad_to_word(&mut file_bytes);
     file_bytes
 }
 
 /// Returns None if the file isn't usable: it has a different magic, format version or fingerprint, or its size
 /// doesn't match what the header says (cut off, or extra bytes at the end).
 /// Note: Only the header and the total size are checked here, so this doesn't take longer for a bigger file. The
-/// contents of the sections are checked when they're used (see `get_output`).
+/// contents of the sections are checked when they're used (see `get_key_sym`).
 fn parse_file_words(file_words: FileWords, fingerprint: &KeymapFingerprint) -> Option<KeymapTable> {
     let words = file_words.as_slice();
     if words.len() < HEADER_WORDS {
@@ -455,29 +430,24 @@ fn parse_file_words(file_words: FileWords, fingerprint: &KeymapFingerprint) -> O
     let first_keycode = words[6];
     let num_keycodes = words[7] as usize;
     let num_groups = words[8] as usize;
-    let num_outputs = words[9] as usize;
-    let utf8_text_len = words[10] as usize;
-    // Note: The output indices are u16s, and there has to be at least one output for the entries to point at
-    if num_keycodes == 0 || num_groups == 0 || num_outputs == 0 || num_outputs > u16::MAX as usize + 1 {
+    let num_keysyms = words[9] as usize;
+    // Note: The entries' keysym indices are u16s, and there has to be at least one keysym for the entries to point at
+    if num_keycodes == 0 || num_groups == 0 || num_keysyms == 0 || num_keysyms > u16::MAX as usize + 1 {
         return None;
     }
-    let layout = Layout::new(num_keycodes, num_groups, num_outputs, utf8_text_len)?;
+    let layout = Layout::new(num_keycodes, num_groups, num_keysyms)?;
     if layout.total_words != words.len() {
         return None;
     }
-    Some(KeymapTable {
-        file_words,
-        layout,
-        first_keycode,
-        num_keycodes,
-        num_groups,
-        utf8_text_len,
-    })
+    Some(KeymapTable { file_words, layout, first_keycode, num_keycodes, num_groups })
 }
 
 #[cfg(test)]
 mod tests {
+    use kbvm::Keysym;
     use xkbcommon::xkb;
+
+    use crate::imports::keyboard::get_typed_char;
 
     use super::{
         ALT_MASK, COMBO_MASKS, CTRL_MASK, FORMAT_VERSION, FileWords, HEADER_WORDS, KeymapFingerprint, KeymapTable,
@@ -548,7 +518,7 @@ mod tests {
                         let live_keycode = xkb::Keycode::new(keycode);
                         let live_sym = xkb_state.key_get_one_sym(live_keycode).raw();
                         // Note: The table only covers the keycodes that the keymap defines keys for
-                        let Some((sym, utf8)) = table.get_key_output(keycode, mods, group) else {
+                        let Some(sym) = table.get_key_sym(keycode, mods, group) else {
                             assert_eq!(live_sym, xkb::keysyms::KEY_NoSymbol);
                             assert_eq!(xkb_state.key_get_utf8(live_keycode), "");
                             assert!(!keymap.key_repeats(live_keycode));
@@ -564,22 +534,15 @@ mod tests {
                             let context = format!("keycode {keycode}, mods {mods:#x}, group {group}");
                             assert_eq!(sym, live_sym, "{context}");
 
-                            // Note: Control characters aren't typed text (`action_from_keypress` skips them), and kbvm
-                            // and xkbcommon pick different ones for ctrl + digit. They also differ on these (where
-                            // kbvm gives text and xkbcommon doesn't): the XF86 'numeric' keys (which kbvm types as
-                            // their digit) and ctrl + keypad keys (kbvm doesn't ctrl-transform those)
-                            let get_typed_text = |text: String| {
-                                if text.chars().any(char::is_control) {
-                                    String::new()
-                                } else {
-                                    text
-                                }
-                            };
-                            let is_known_text_difference = (0x1008_1200..=0x1008_120B).contains(&sym)
-                                || (mods & CTRL_MASK != 0 && (0xFF80..=0xFFBF).contains(&sym));
-                            if !is_known_text_difference {
+                            // The text that gets typed comes from the keysym (see `get_typed_char`). Text is never
+                            // typed with ctrl held (xkbcommon gives control characters, or another layout's key)
+                            if mods & CTRL_MASK == 0 {
                                 let live_utf8 = xkb_state.key_get_utf8(live_keycode);
-                                assert_eq!(get_typed_text(utf8.to_owned()), get_typed_text(live_utf8), "{context}");
+                                let live_typed_text = (!live_utf8.is_empty()
+                                    && !live_utf8.chars().any(char::is_control))
+                                .then_some(live_utf8);
+                                let typed_text = get_typed_char(Keysym(sym), false).map(String::from);
+                                assert_eq!(typed_text, live_typed_text, "{context} (sym {sym:#x})");
                             }
                         }
                         assert_eq!(table.get_key_repeats(keycode), keymap.key_repeats(live_keycode));
@@ -587,8 +550,8 @@ mod tests {
                 }
             }
         }
-        assert!(table.get_key_output(first_keycode - 1, 0, 0).is_none());
-        assert!(table.get_key_output(keymap.max_keycode().raw() + 1, 0, 0).is_none());
+        assert!(table.get_key_sym(first_keycode - 1, 0, 0).is_none());
+        assert!(table.get_key_sym(keymap.max_keycode().raw() + 1, 0, 0).is_none());
         assert!(!table.get_key_repeats(keymap.max_keycode().raw() + 1));
     }
 
@@ -612,8 +575,8 @@ mod tests {
         let loaded = parse_file_bytes(table.get_file_bytes(), &make_fingerprint()).unwrap();
         assert_eq!(loaded.get_file_bytes(), table.get_file_bytes());
         assert_eq!(
-            loaded.get_key_output(10, SHIFT_MASK, 1),
-            table.get_key_output(10, SHIFT_MASK, 1)
+            loaded.get_key_sym(10, SHIFT_MASK, 1),
+            table.get_key_sym(10, SHIFT_MASK, 1)
         );
     }
 
@@ -630,8 +593,8 @@ mod tests {
         assert_eq!(loaded.get_file_bytes(), table.get_file_bytes());
         for (keycode, mods, group) in [(10, 0, 0), (10, SHIFT_MASK, 1), (38, LEVEL3_MASK, 1), (65, 0, 0)] {
             assert_eq!(
-                loaded.get_key_output(keycode, mods, group),
-                table.get_key_output(keycode, mods, group)
+                loaded.get_key_sym(keycode, mods, group),
+                table.get_key_sym(keycode, mods, group)
             );
         }
 
@@ -674,9 +637,9 @@ mod tests {
 
     #[test]
     fn damaged_counts_are_not_used() {
-        // The keycode count, the group count, the output count, then the utf8 text length
+        // The keycode count, the group count, then the keysym count
         let counts_pos = 7 * size_of::<u32>(); // After the magic, version, text length, hash and first keycode
-        for field_pos in [counts_pos, counts_pos + 4, counts_pos + 8, counts_pos + 12] {
+        for field_pos in [counts_pos, counts_pos + 4, counts_pos + 8] {
             let mut file_bytes = make_test_file_bytes();
             file_bytes[field_pos..field_pos + 4].copy_from_slice(&u32::MAX.to_le_bytes());
             assert!(parse_file_bytes(&file_bytes, &make_fingerprint()).is_none());
@@ -684,34 +647,34 @@ mod tests {
     }
 
     #[test]
-    fn outputs_are_shared_between_entries() {
+    fn keysyms_are_shared_between_entries() {
         let table = make_table("us");
-        let num_outputs = table.layout.utf8_offsets_start - table.layout.keysyms_start;
-        let entry_output_idxs = table.get_entry_output_idxs();
-        assert!(num_outputs < entry_output_idxs.len() / 8);
+        let keysyms = table.get_keysyms();
+        let entry_keysym_idxs = table.get_entry_keysym_idxs();
+        assert!(keysyms.len() < entry_keysym_idxs.len() / 8);
         assert!(
-            entry_output_idxs
+            entry_keysym_idxs
                 .iter()
-                .all(|&output_idx| (output_idx as usize) < num_outputs)
+                .all(|&keysym_idx| (keysym_idx as usize) < keysyms.len())
         );
 
-        // No two outputs are the same
-        let mut outputs: Vec<(u32, &str)> = (0..num_outputs).map(|idx| table.get_output(idx).unwrap()).collect();
-        outputs.sort();
-        outputs.dedup();
-        assert_eq!(outputs.len(), num_outputs);
+        // No two keysyms are the same
+        let mut sorted_keysyms = keysyms.to_vec();
+        sorted_keysyms.sort();
+        sorted_keysyms.dedup();
+        assert_eq!(sorted_keysyms.len(), keysyms.len());
     }
 
     #[test]
     fn a_damaged_entry_is_ignored_when_it_is_looked_up() {
-        // Note: The sizes are fine so the file loads, but the first entry points at an output that doesn't exist
+        // Note: The sizes are fine so the file loads, but the first entry points at a keysym that doesn't exist
         let table = make_table("us");
         let mut file_bytes = table.get_file_bytes().to_vec();
         let entries_pos = table.layout.entries_start * size_of::<u32>();
         file_bytes[entries_pos..entries_pos + 2].copy_from_slice(&u16::MAX.to_le_bytes());
 
         let damaged = parse_file_bytes(&file_bytes, &make_fingerprint()).unwrap();
-        assert!(damaged.get_key_output(table.first_keycode, 0, 0).is_none());
-        assert!(table.get_key_output(table.first_keycode, 0, 0).is_some());
+        assert!(damaged.get_key_sym(table.first_keycode, 0, 0).is_none());
+        assert!(table.get_key_sym(table.first_keycode, 0, 0).is_some());
     }
 }
