@@ -243,10 +243,10 @@ mod tests {
     use imports::config::shared as sconf;
     use imports::display_modes::SelectionChangeRequest;
     use imports::layout::{ContentRegions, Layout};
+    use imports::pixel_buffer::PixelBuffer;
     use imports::renderer::ModeIndicator;
     use imports::text_rendering::{Overflow, pick_text_color};
     use imports::user_input::UserTextInput;
-    use memmap2::MmapMut;
 
     const NUM_TEST_ROWS: usize = 30; // More than fit, so there is room to scroll
 
@@ -316,7 +316,7 @@ mod tests {
     /// background that matter here), and a mode with the given selection
     fn make_renderer_and_mode(selection: ListSelection) -> (Renderer, TestMode) {
         let layout = Layout::new();
-        let pixels = MmapMut::map_anon((layout.size.0 * layout.size.1 * 4) as usize).unwrap();
+        let pixels = PixelBuffer::new_anon(layout.size).pixels;
         let regions = layout.get_content_regions(0);
         let mut renderer = Renderer::new(pixels, layout);
         reset_background(&mut renderer);

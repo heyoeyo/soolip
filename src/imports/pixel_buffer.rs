@@ -1,4 +1,5 @@
-use memmap2::MmapMut;
+use memmap2::{MmapMut, MmapOptions};
+use std::os::fd::OwnedFd;
 
 use crate::imports::layout::Rect;
 
@@ -13,9 +14,38 @@ pub struct PixelBuffer {
     height: i32,
 }
 
+/// Maps an (already sized) shm fd for pixel writes, pre-faulting every page up front (so the first full draw doesn't
+/// take a page fault per 4KiB). Only use this for buffers we expect to fully draw
+pub fn map_shm_populated(shm_fd: &OwnedFd) -> MmapMut {
+    // Safety: The fd is a private memfd, so nothing outside our process truncates it while mapped
+    unsafe { MmapOptions::new().populate().map_mut(shm_fd) }.expect("Failed to mmap shm memfd")
+}
+
+/// An anonymous zeroed mapping big enough for a BGRA buffer of the given size
+fn map_anon_pixels(buffer_wh: (i32, i32), populate: bool) -> MmapMut {
+    let num_bytes = (buffer_wh.0 * buffer_wh.1) as usize * BYTES_PER_PIXEL;
+    let mut options = MmapOptions::new();
+    options.len(num_bytes);
+    if populate {
+        options.populate();
+    }
+    options.map_anon().expect("Failed to mmap pixel buffer")
+}
+
 impl PixelBuffer {
     pub fn new(pixels: MmapMut, buffer_wh: (i32, i32)) -> Self {
         Self { pixels, width: buffer_wh.0, height: buffer_wh.1 }
+    }
+
+    /// A zeroed anonymous buffer, with pages faulted in lazily (good for buffers we might only partly touch)
+    #[cfg(test)]
+    pub fn new_anon(buffer_wh: (i32, i32)) -> Self {
+        Self::new(map_anon_pixels(buffer_wh, false), buffer_wh)
+    }
+
+    /// A zeroed anonymous buffer with all pages pre-faulted (good for buffers we'll fully draw)
+    pub fn new_anon_populated(buffer_wh: (i32, i32)) -> Self {
+        Self::new(map_anon_pixels(buffer_wh, true), buffer_wh)
     }
 
     /// Fills the entire buffer with a solid BGRA color.
@@ -281,8 +311,7 @@ mod tests {
 
     /// An empty (all zero) buffer
     fn new_buffer(width: i32, height: i32) -> PixelBuffer {
-        let pixels = memmap2::MmapMut::map_anon((width * height) as usize * BYTES_PER_PIXEL).unwrap();
-        PixelBuffer::new(pixels, (width, height))
+        PixelBuffer::new_anon((width, height))
     }
 
     /// The buffer as text, one string per row, where '#' is a pixel with the line color and '.' is anything else

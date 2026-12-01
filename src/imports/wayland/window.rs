@@ -15,6 +15,7 @@ use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
 
 use crate::imports;
 use imports::layout::Rect;
+use imports::pixel_buffer;
 use imports::system_access::show_notification;
 use imports::wayland::connection::{Connection, Event};
 use imports::wayland::protocol::{
@@ -277,7 +278,7 @@ fn create_buffer(conn: &mut Connection, shm_id: u32, buffer_wh: (i32, i32)) -> (
     // Anonymous in-memory file (no path on disk)
     let shm_fd = memfd_create("loip-shm", MemfdFlags::CLOEXEC).expect("Failed to create shm memfd");
     ftruncate(&shm_fd, size as u64).expect("Failed to size shm memfd");
-    let pixels = unsafe { MmapMut::map_mut(&shm_fd) }.expect("Failed to mmap shm memfd");
+    let pixels = pixel_buffer::map_shm_populated(&shm_fd);
 
     // Note: Sending the fd closes our copy, but the memory stays (we have it mapped, and the compositor maps it too)
     let pool_id = protocol::create_shm_pool(conn, shm_id, shm_fd, size);

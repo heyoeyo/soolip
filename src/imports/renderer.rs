@@ -70,8 +70,7 @@ pub struct Renderer {
 /// Note: Hatching is relative to the divider's own rectangle, so this looks the same wherever it's copied to
 fn build_divider_strip(gap_w: i32) -> Vec<u8> {
     let gap_wh = (gap_w, sconf::LIST_DIVIDER_THICKNESS);
-    let pixels = MmapMut::map_anon((gap_wh.0 * gap_wh.1) as usize * BYTES_PER_PIXEL).expect("divider strip buffer");
-    let mut strip_buffer = PixelBuffer::new(pixels, gap_wh);
+    let mut strip_buffer = PixelBuffer::new_anon_populated(gap_wh);
     strip_buffer.fill(sconf::WINDOW_BG_BGRA);
     let div_rect = Rect::new((0, 0), gap_wh).inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
     strip_buffer.fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
@@ -540,13 +539,13 @@ impl DebugRowRenderTimer {
 mod tests {
     use super::{InputBadge, ModeIndicator, Renderer, get_common_prefix_len};
     use crate::imports::layout::Layout;
-    use crate::imports::pixel_buffer::BYTES_PER_PIXEL;
+    use crate::imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
     use crate::imports::user_input::UserTextInput;
 
     fn make_renderer() -> Renderer {
         let layout = Layout::new();
-        let num_bytes = (layout.size.0 * layout.size.1) as usize * BYTES_PER_PIXEL;
-        Renderer::new(memmap2::MmapMut::map_anon(num_bytes).unwrap(), layout)
+        let pixels = PixelBuffer::new_anon(layout.size).pixels;
+        Renderer::new(pixels, layout)
     }
 
     const BADGE: InputBadge = InputBadge {

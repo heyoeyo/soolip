@@ -596,7 +596,7 @@ mod tests {
         let from_byte = 3;
 
         // Draw only from `from_byte` on, and find which pixels got touched
-        let mut buffer = PixelBuffer::new(memmap2::MmapMut::map_anon(400 * 60 * 4).unwrap(), (400, 60));
+        let mut buffer = PixelBuffer::new_anon((400, 60));
         drawer.draw_text_from(&mut buffer, text_str, from_byte, rect, [255, 255, 255]);
         let bounds = drawer.get_bounding_rect(text_str, from_byte, rect);
         let (buf_w, _) = buffer.get_wh();

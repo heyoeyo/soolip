@@ -280,7 +280,7 @@ mod tests {
     use crate::imports::renderer::Renderer;
 
     fn make_test_renderer(layout: &Layout) -> Renderer {
-        let pixels = memmap2::MmapMut::map_anon((layout.size.0 * layout.size.1 * 4) as usize).unwrap();
+        let pixels = crate::imports::pixel_buffer::PixelBuffer::new_anon(layout.size).pixels;
         let mut renderer = Renderer::new(pixels, Layout::new());
         renderer.display_buffer.fill(sconf::WINDOW_BG_BGRA);
         renderer

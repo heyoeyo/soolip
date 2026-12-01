@@ -1299,7 +1299,7 @@ mod tests {
     /// A renderer over an in-memory buffer with the window background drawn
     fn make_test_renderer() -> crate::imports::renderer::Renderer {
         let layout = Layout::new();
-        let pixels = memmap2::MmapMut::map_anon((layout.size.0 * layout.size.1 * 4) as usize).unwrap();
+        let pixels = crate::imports::pixel_buffer::PixelBuffer::new_anon(layout.size).pixels;
         let mut renderer = crate::imports::renderer::Renderer::new(pixels, layout);
         renderer.display_buffer.fill(super::sconf::WINDOW_BG_BGRA);
         renderer
