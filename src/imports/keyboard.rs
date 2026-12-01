@@ -2,12 +2,12 @@ use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::time::{Duration, Instant};
 
+use kbvm::{Keysym, syms};
 use memmap2::MmapOptions;
-use xkbcommon::xkb;
 
 use crate::imports;
 use imports::caching::keymap_cache::{
-    ALT_MASK, CTRL_MASK, KeymapFingerprint, KeymapTable, load_keymap_table, save_keymap_table,
+    ALT_MASK, CTRL_MASK, KeymapFingerprint, KeymapTable, compile_keymap, load_keymap_table, save_keymap_table,
 };
 use imports::config::shared as sconf;
 use imports::wayland::protocol::wl_keyboard;
@@ -86,7 +86,7 @@ impl KeyRepeater {
 
 /// Keyboard state: the key lookup table for the compositor's keymap, the current modifiers/layout group, key
 /// repeating, and the actions that are waiting to be applied.
-/// Note: xkbcommon is only used when there's no usable saved table (see `keymap_cache`)
+/// Note: kbvm is only used when there's no usable saved table (see `keymap_cache`)
 pub struct KeyData {
     keymap_table: Option<KeymapTable>,
     mods: u32,  // Effective modifiers (depressed | latched | locked), as sent by the compositor
@@ -152,21 +152,10 @@ impl KeyData {
             return;
         }
 
-        // Otherwise compile the keymap with xkbcommon, build the table from it, and save it for next time
-        // Note: The text sent to us ends with a NUL byte, which xkbcommon doesn't want
+        // Otherwise compile the keymap with kbvm, build the table from it, and save it for next time
+        // Note: The text sent to us ends with a NUL byte, which the compiler doesn't want
         let keymap_text_bytes = keymap_map.split(|&byte| byte == 0).next().unwrap_or_default();
-        let Ok(keymap_text) = String::from_utf8(keymap_text_bytes.to_vec()) else {
-            eprintln!("The keymap isn't valid text");
-            return;
-        };
-        // Note: The keymap text is self-contained, so we never need xkb's include paths or env vars
-        let xkb_context = xkb::Context::new(xkb::CONTEXT_NO_DEFAULT_INCLUDES | xkb::CONTEXT_NO_ENVIRONMENT_NAMES);
-        let Some(keymap) = xkb::Keymap::new_from_string(
-            &xkb_context,
-            keymap_text,
-            xkb::KEYMAP_FORMAT_TEXT_V1,
-            xkb::KEYMAP_COMPILE_NO_FLAGS,
-        ) else {
+        let Some(keymap) = compile_keymap(keymap_text_bytes) else {
             eprintln!("Failed to compile the keymap");
             return;
         };
@@ -192,7 +181,7 @@ impl KeyData {
         let Some((sym_raw, utf8)) = keymap_table.get_key_output(keycode, self.mods, self.group) else {
             return;
         };
-        let sym = xkb::Keysym::new(sym_raw);
+        let sym = Keysym(sym_raw);
         let is_allowed_to_repeat = keymap_table.get_key_repeats(keycode);
         let is_ctrl_held = self.mods & CTRL_MASK != 0;
         let is_alt_held = self.mods & ALT_MASK != 0;
@@ -270,38 +259,37 @@ impl KeyAction {
 }
 
 /// Maps a key press to its action, or `None` if the key does nothing.
-fn action_from_keypress(sym: xkb::Keysym, utf8: &str, ctrl: bool, alt: bool) -> Option<KeyAction> {
-    use xkb::keysyms as k;
-    match (sym.raw(), ctrl) {
+fn action_from_keypress(sym: Keysym, utf8: &str, ctrl: bool, alt: bool) -> Option<KeyAction> {
+    match (sym, ctrl) {
         // Note: Alt is checked before the plain/ctrl arrows below, so alt wins if both are held
-        (k::KEY_Left, _) if alt => Some(KeyAction::CycleMode(-1)),
-        (k::KEY_Right, _) if alt => Some(KeyAction::CycleMode(1)),
-        (k::KEY_Return | k::KEY_KP_Enter, _) if alt || ctrl => Some(KeyAction::AltEnter),
-        (k::KEY_Escape, _) => Some(KeyAction::Quit),
-        (k::KEY_Return | k::KEY_KP_Enter, _) => Some(KeyAction::Enter),
-        (k::KEY_Tab | k::KEY_ISO_Left_Tab, _) => Some(KeyAction::Tab),
-        (k::KEY_Up, _) => Some(KeyAction::ScrollRows(-1)),
-        (k::KEY_Down, _) => Some(KeyAction::ScrollRows(1)),
-        (k::KEY_Page_Up, _) => Some(KeyAction::ScrollRows(-(sconf::NUM_ROWS as isize))),
-        (k::KEY_Page_Down, _) => Some(KeyAction::ScrollRows(sconf::NUM_ROWS as isize)),
-        (k::KEY_BackSpace, false) => Some(KeyAction::DeleteCharLeft),
-        (k::KEY_Delete, false) => Some(KeyAction::DeleteCharRight),
-        (k::KEY_BackSpace, true) => Some(KeyAction::DeleteWordLeft),
-        (k::KEY_Delete, true) => Some(KeyAction::DeleteWordRight),
-        (k::KEY_Left, false) => Some(KeyAction::MoveCharLeft),
-        (k::KEY_Right, false) => Some(KeyAction::MoveCharRight),
-        (k::KEY_Left, true) => Some(KeyAction::MoveWordLeft),
-        (k::KEY_Right, true) => Some(KeyAction::MoveWordRight),
-        (k::KEY_Home, false) => Some(KeyAction::MoveToStart),
-        (k::KEY_End, false) => Some(KeyAction::MoveToEnd),
-        (k::KEY_Home, true) => Some(KeyAction::ScrollToStart),
-        (k::KEY_End, true) => Some(KeyAction::ScrollToEnd),
-        (k::KEY_i | k::KEY_I, true) => Some(KeyAction::DebugDesktopEntry),
-        (k::KEY_r | k::KEY_R, true) => Some(KeyAction::ClearCaches),
-        (k::KEY_grave, true) => Some(KeyAction::SwitchUi),
-        (k::KEY_v | k::KEY_V, true) => Some(KeyAction::Paste),
-        (k::KEY_s | k::KEY_S, true) => Some(KeyAction::Save),
-        (k::KEY_h | k::KEY_H, true) => Some(KeyAction::Hide),
+        (syms::Left, _) if alt => Some(KeyAction::CycleMode(-1)),
+        (syms::Right, _) if alt => Some(KeyAction::CycleMode(1)),
+        (syms::Return | syms::KP_Enter, _) if alt || ctrl => Some(KeyAction::AltEnter),
+        (syms::Escape, _) => Some(KeyAction::Quit),
+        (syms::Return | syms::KP_Enter, _) => Some(KeyAction::Enter),
+        (syms::Tab | syms::ISO_Left_Tab, _) => Some(KeyAction::Tab),
+        (syms::Up, _) => Some(KeyAction::ScrollRows(-1)),
+        (syms::Down, _) => Some(KeyAction::ScrollRows(1)),
+        (syms::Page_Up, _) => Some(KeyAction::ScrollRows(-(sconf::NUM_ROWS as isize))),
+        (syms::Page_Down, _) => Some(KeyAction::ScrollRows(sconf::NUM_ROWS as isize)),
+        (syms::BackSpace, false) => Some(KeyAction::DeleteCharLeft),
+        (syms::Delete, false) => Some(KeyAction::DeleteCharRight),
+        (syms::BackSpace, true) => Some(KeyAction::DeleteWordLeft),
+        (syms::Delete, true) => Some(KeyAction::DeleteWordRight),
+        (syms::Left, false) => Some(KeyAction::MoveCharLeft),
+        (syms::Right, false) => Some(KeyAction::MoveCharRight),
+        (syms::Left, true) => Some(KeyAction::MoveWordLeft),
+        (syms::Right, true) => Some(KeyAction::MoveWordRight),
+        (syms::Home, false) => Some(KeyAction::MoveToStart),
+        (syms::End, false) => Some(KeyAction::MoveToEnd),
+        (syms::Home, true) => Some(KeyAction::ScrollToStart),
+        (syms::End, true) => Some(KeyAction::ScrollToEnd),
+        (syms::i | syms::I, true) => Some(KeyAction::DebugDesktopEntry),
+        (syms::r | syms::R, true) => Some(KeyAction::ClearCaches),
+        (syms::grave, true) => Some(KeyAction::SwitchUi),
+        (syms::v | syms::V, true) => Some(KeyAction::Paste),
+        (syms::s | syms::S, true) => Some(KeyAction::Save),
+        (syms::h | syms::H, true) => Some(KeyAction::Hide),
         // Keys like Tab/Enter/Escape also report utf8, but as control
         // characters (as does Ctrl+letter), so only genuine text is inserted.
         _ if !utf8.is_empty() && !utf8.chars().any(char::is_control) => Some(KeyAction::InsertText(utf8.to_owned())),

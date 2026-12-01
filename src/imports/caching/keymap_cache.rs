@@ -1,5 +1,5 @@
 //! A saved lookup table for the compositor's keyboard layout, so later launches can skip compiling the keymap with
-//! xkbcommon (see `KeymapTable`). The table holds everything `keyboard.rs` needs per key press: the keysym, the utf8
+//! kbvm (see `KeymapTable`). The table holds everything `keyboard.rs` needs per key press: the keysym, the utf8
 //! text, and whether the key repeats.
 //!
 //! The file is for one keymap only, identified by its 'fingerprint' (the length and a hash of the keymap text that the
@@ -40,14 +40,17 @@ use crate::imports;
 use imports::caching::binary_io::{get_cache_file_path, remove_file_if_exists, write_column, write_u32, write_u64};
 use imports::config::shared as sconf;
 use imports::packed_string::{PackedString, PackedStringView};
-use xkbcommon::xkb;
+use kbvm::xkb::Context;
+use kbvm::xkb::Keymap;
+use kbvm::xkb::diagnostic::{Severity, WriteToStderr};
+use kbvm::{GroupIndex, Keycode, ModifierMask};
 
 // Note: The file's numbers are used in place, so they have to already be in the machine's byte order
 #[cfg(not(target_endian = "little"))]
 compile_error!("The keymap cache file is little-endian and is not converted when loaded");
 
 const MAGIC: [u8; 8] = *b"LOIP\n\0\0\0";
-const FORMAT_VERSION: u32 = 3; // Increase whenever the layout of the file changes
+const FORMAT_VERSION: u32 = 4; // Increase whenever the layout of the file changes
 const HEADER_WORDS: usize = 11; // Header size, in u32s
 const MAX_FILE_BYTES: u64 = 1 << 24; // Just to avoid reading in something absurd. The real file is tens of KB
 
@@ -69,6 +72,26 @@ pub fn clear_keymap_cache_file() -> io::Result<bool> {
         Some(file_path) => remove_file_if_exists(&file_path),
         None => Ok(false),
     }
+}
+
+/// Compiles the keymap text that the compositor sends us (without the trailing NUL). Problems are printed to stderr
+pub fn compile_keymap(keymap_text: &[u8]) -> Option<Keymap> {
+    // Note: The keymap text is self-contained, so we never need include paths or env vars
+    let mut context_builder = Context::builder();
+    context_builder.enable_default_includes(false);
+    context_builder.enable_environment(false);
+    // Note: Warnings are off by default, since normal keymaps trigger a lot of them (e.g. for actions kbvm doesn't
+    // implement)
+    let min_severity = if imports::config::debug::PRINT_KEYMAP_WARNINGS {
+        Severity::Warning
+    } else {
+        Severity::Error
+    };
+    let diagnostic_handler = (WriteToStderr, min_severity);
+    context_builder
+        .build()
+        .keymap_from_bytes(diagnostic_handler, None, keymap_text)
+        .ok()
 }
 
 /// Identifies a keymap by its text: the length and a hash of every byte. Used to tell if a saved table is still valid
@@ -112,17 +135,31 @@ struct BuiltTable {
 
 impl BuiltTable {
     /// Asks a compiled keymap about every key (so this is the slow path)
-    fn from_keymap(keymap: &xkb::Keymap) -> Self {
-        let first_keycode = keymap.min_keycode().raw();
-        let num_keycodes = (keymap.max_keycode().raw().saturating_sub(first_keycode) + 1) as usize;
-        let num_groups = (keymap.num_layouts() as usize).max(1);
+    fn from_keymap(keymap: &Keymap) -> Self {
+        // The keycode range and group count come from the keys that the keymap defines
+        let mut first_keycode = u32::MAX;
+        let mut last_keycode = 0;
+        let mut num_groups = 1;
+        let mut repeating_keycodes: Vec<u32> = Vec::new();
+        for key in keymap.keys() {
+            let keycode = key.keycode().to_x11();
+            first_keycode = first_keycode.min(keycode);
+            last_keycode = last_keycode.max(keycode);
+            num_groups = num_groups.max(key.groups().count());
+            if key.repeats() {
+                repeating_keycodes.push(keycode);
+            }
+        }
+        if first_keycode > last_keycode {
+            first_keycode = last_keycode; // No keys at all
+        }
+        let num_keycodes = (last_keycode - first_keycode + 1) as usize;
 
         // Which keys repeat
         let mut repeat_flags = vec![0u8; num_keycodes.div_ceil(8)];
-        for key_offset in 0..num_keycodes {
-            if keymap.key_repeats(xkb::Keycode::new(first_keycode + key_offset as u32)) {
-                repeat_flags[key_offset / 8] |= 1 << (key_offset % 8);
-            }
+        for keycode in repeating_keycodes {
+            let key_offset = (keycode - first_keycode) as usize;
+            repeat_flags[key_offset / 8] |= 1 << (key_offset % 8);
         }
 
         // What each key gives, for every group and combo
@@ -131,16 +168,26 @@ impl BuiltTable {
         let mut keysyms: Vec<u32> = Vec::new();
         let mut utf8_texts = PackedString::with_capacity(0, 0);
         let mut output_lookup: HashMap<(u32, String), u16> = HashMap::new(); // Finds outputs we've already stored
-        let mut xkb_state = xkb::State::new(keymap);
+        let lookup_table = keymap.to_builder().build_lookup_table();
         for group_idx in 0..num_groups {
             for combo_idx in 0..NUM_COMBOS {
-                xkb_state.update_mask(get_mods_from_combo_idx(combo_idx), 0, 0, 0, 0, group_idx as u32);
+                let mods = ModifierMask(get_mods_from_combo_idx(combo_idx));
                 for key_offset in 0..num_keycodes {
-                    let keycode = xkb::Keycode::new(first_keycode + key_offset as u32);
+                    let keycode = Keycode::from_x11(first_keycode + key_offset as u32);
                     let entry_idx = (key_offset * num_groups + group_idx) * NUM_COMBOS + combo_idx;
+
+                    // Note: Like xkbcommon's 'one sym', a key that gives several keysyms has no single keysym.
+                    // Also like xkbcommon, the ctrl fallback (ctrl + a non-latin key giving another layout's latin
+                    // key) only applies to the text, so the keysym is looked up without it
+                    let lookup = lookup_table.lookup(GroupIndex(group_idx as u32), mods, keycode);
+                    let keysym_props: Vec<_> = lookup.with_ctrl_fallback(false).into_iter().collect();
+                    let keysym_raw = match keysym_props.as_slice() {
+                        [only_props] => only_props.keysym().0,
+                        _ => 0,
+                    };
                     let output = (
-                        xkb_state.key_get_one_sym(keycode).raw(),
-                        xkb_state.key_get_utf8(keycode),
+                        keysym_raw,
+                        lookup.into_iter().filter_map(|props| props.char()).collect::<String>(),
                     );
                     entry_output_idxs[entry_idx] = match output_lookup.entry(output) {
                         Entry::Occupied(found) => *found.get(),
@@ -228,7 +275,7 @@ pub struct KeymapTable {
 
 impl KeymapTable {
     /// Builds the table by asking a compiled keymap about every key (so this is the slow path)
-    pub fn from_keymap(keymap: &xkb::Keymap, fingerprint: &KeymapFingerprint) -> Self {
+    pub fn from_keymap(keymap: &Keymap, fingerprint: &KeymapFingerprint) -> Self {
         let file_bytes = build_file_bytes(fingerprint, &BuiltTable::from_keymap(keymap));
         let words = get_words_from_bytes(&file_bytes).expect("a freshly built file is a whole number of words");
         parse_file_words(FileWords::Owned(words), fingerprint).expect("a freshly built file is valid")
@@ -434,8 +481,8 @@ mod tests {
 
     use super::{
         ALT_MASK, COMBO_MASKS, CTRL_MASK, FORMAT_VERSION, FileWords, HEADER_WORDS, KeymapFingerprint, KeymapTable,
-        LEVEL3_MASK, MAGIC, NUM_COMBOS, SHIFT_MASK, get_combo_idx, get_mods_from_combo_idx, get_words_from_bytes,
-        load_keymap_table_from, parse_file_words,
+        LEVEL3_MASK, MAGIC, NUM_COMBOS, SHIFT_MASK, compile_keymap, get_combo_idx, get_mods_from_combo_idx,
+        get_words_from_bytes, load_keymap_table_from, parse_file_words,
     };
 
     fn make_keymap(layouts: &str) -> xkb::Keymap {
@@ -444,12 +491,18 @@ mod tests {
             .expect("Failed to compile a keymap (are the xkb data files installed?)")
     }
 
+    /// The same keymap as `make_keymap`, but compiled by kbvm (through its text, like the compositor sends it)
+    fn make_kbvm_keymap(layouts: &str) -> kbvm::xkb::Keymap {
+        let keymap_text = make_keymap(layouts).get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+        compile_keymap(keymap_text.as_bytes()).expect("kbvm failed to compile the keymap")
+    }
+
     fn make_fingerprint() -> KeymapFingerprint {
         KeymapFingerprint::new(b"a keymap text that is longer than one word")
     }
 
     fn make_table(layouts: &str) -> KeymapTable {
-        KeymapTable::from_keymap(&make_keymap(layouts), &make_fingerprint())
+        KeymapTable::from_keymap(&make_kbvm_keymap(layouts), &make_fingerprint())
     }
 
     fn make_test_file_bytes() -> Vec<u8> {
@@ -479,10 +532,10 @@ mod tests {
     }
 
     #[test]
-    fn table_matches_live_xkb_for_every_key() {
+    fn table_made_with_kbvm_matches_live_xkbcommon_for_every_key() {
         // Note: Two layouts, so that the layout group lookup is covered too
         let keymap = make_keymap("us,de");
-        let table = KeymapTable::from_keymap(&keymap, &make_fingerprint());
+        let table = make_table("us,de");
         let mut xkb_state = xkb::State::new(&keymap);
         let first_keycode = keymap.min_keycode().raw();
 
@@ -494,7 +547,13 @@ mod tests {
                     for keycode in first_keycode..=keymap.max_keycode().raw() {
                         let live_keycode = xkb::Keycode::new(keycode);
                         let live_sym = xkb_state.key_get_one_sym(live_keycode).raw();
-                        let (sym, utf8) = table.get_key_output(keycode, mods, group).unwrap();
+                        // Note: The table only covers the keycodes that the keymap defines keys for
+                        let Some((sym, utf8)) = table.get_key_output(keycode, mods, group) else {
+                            assert_eq!(live_sym, xkb::keysyms::KEY_NoSymbol);
+                            assert_eq!(xkb_state.key_get_utf8(live_keycode), "");
+                            assert!(!keymap.key_repeats(live_keycode));
+                            continue;
+                        };
 
                         // Note: Alt is deliberately not tracked. It's only known to matter for Print -> Sys_Req, and
                         // for ctrl+alt keypad keys giving the XF86 server-action keysyms (VT switching and the like)
@@ -502,8 +561,26 @@ mod tests {
                             && (live_sym == xkb::keysyms::KEY_Sys_Req
                                 || (0x1008_FE00..=0x1008_FEFF).contains(&live_sym));
                         if !is_known_alt_difference {
-                            assert_eq!(sym, live_sym);
-                            assert_eq!(utf8, xkb_state.key_get_utf8(live_keycode));
+                            let context = format!("keycode {keycode}, mods {mods:#x}, group {group}");
+                            assert_eq!(sym, live_sym, "{context}");
+
+                            // Note: Control characters aren't typed text (`action_from_keypress` skips them), and kbvm
+                            // and xkbcommon pick different ones for ctrl + digit. They also differ on these (where
+                            // kbvm gives text and xkbcommon doesn't): the XF86 'numeric' keys (which kbvm types as
+                            // their digit) and ctrl + keypad keys (kbvm doesn't ctrl-transform those)
+                            let get_typed_text = |text: String| {
+                                if text.chars().any(char::is_control) {
+                                    String::new()
+                                } else {
+                                    text
+                                }
+                            };
+                            let is_known_text_difference = (0x1008_1200..=0x1008_120B).contains(&sym)
+                                || (mods & CTRL_MASK != 0 && (0xFF80..=0xFFBF).contains(&sym));
+                            if !is_known_text_difference {
+                                let live_utf8 = xkb_state.key_get_utf8(live_keycode);
+                                assert_eq!(get_typed_text(utf8.to_owned()), get_typed_text(live_utf8), "{context}");
+                            }
                         }
                         assert_eq!(table.get_key_repeats(keycode), keymap.key_repeats(live_keycode));
                     }
