@@ -131,10 +131,12 @@ impl KeyData {
             return;
         }
 
-        // Map the keymap text (Note: the protocol requires a private mapping)
+        // Map the keymap text (Note: the protocol requires a private mapping). It's populated because the fingerprint
+        // reads all of it, so this avoids a page fault per page
         let map_result = unsafe {
             MmapOptions::new()
                 .len(size as usize)
+                .populate()
                 .map_copy_read_only(&File::from(fd))
         };
         let keymap_map = match map_result {

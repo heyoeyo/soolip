@@ -2,10 +2,10 @@
 //! kbvm (see `KeymapTable`). The table holds everything `keyboard.rs` needs per key press: the keysym, and whether the
 //! key repeats. (The typed text isn't stored, `keyboard.rs` gets it from the keysym.)
 //!
-//! The file is for one keymap only, identified by its 'fingerprint' (the length and a hash of the keymap text that the
-//! compositor sends us). A file saved for a different keymap isn't used, and gets replaced when we save. Note that the
-//! fingerprint is not a perfect check (two different keymaps could in theory match), so clearing the caches is the
-//! fallback if the wrong keys ever show up.
+//! The file is for one keymap only, identified by its 'fingerprint' (the length and a hash of a sample of the keymap
+//! text that the compositor sends us). A file saved for a different keymap isn't used, and gets replaced when we save.
+//! Note that the fingerprint is not a perfect check (it only samples the text, so a small change could be missed), so
+//! clearing the caches is the fallback if the wrong keys ever show up.
 //!
 //! The table only tracks the modifiers that can change what a key types: Shift, Lock (caps), Control, Mod2 (num lock)
 //! and Mod5 (AltGr / level 3). Every combination of those is stored for every key and layout group ('combos').
@@ -93,7 +93,13 @@ pub fn compile_keymap(keymap_text: &[u8]) -> Option<Keymap> {
         .ok()
 }
 
-/// Identifies a keymap by its text: the length and a hash of every byte. Used to tell if a saved table is still valid
+/// Only every Nth 8-byte word of the keymap text goes into the fingerprint's hash (so one in every 128 bytes)
+const FINGERPRINT_STRIDE_WORDS: usize = 16;
+
+/// Identifies a keymap by its text: the length and a hash of a sample of its bytes. Used to tell if a saved table is
+/// still valid. Note: Keymaps rarely change, so this trades some accuracy for speed. A change that only touches a few
+/// bytes could be missed (a changed layout or option list changes far more than that, and the length too). Clearing
+/// the caches is the fallback if the wrong keys ever show up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeymapFingerprint {
     text_len: u32,
@@ -101,19 +107,19 @@ pub struct KeymapFingerprint {
 }
 
 impl KeymapFingerprint {
-    /// Note: The hash reads 8 bytes per step (a multiply-and-xor hash, not a secure one) to keep the cost down
+    /// Note: The hash reads 8 bytes per step (a multiply-and-xor hash, not a secure one) to keep the cost down.
+    /// Samples are spread over the whole text, since the layout specific parts aren't at the start.
     pub fn new(keymap_text: &[u8]) -> Self {
         const MULTIPLIER: u64 = 0x9E37_79B9_7F4A_7C15;
         let mut hash = keymap_text.len() as u64;
-        let mut chunks = keymap_text.chunks_exact(8);
-        for chunk in &mut chunks {
+        for chunk in keymap_text.chunks_exact(8).step_by(FINGERPRINT_STRIDE_WORDS) {
             let word = u64::from_le_bytes(chunk.try_into().unwrap());
             hash = (hash.rotate_left(5) ^ word).wrapping_mul(MULTIPLIER);
         }
 
-        // Tail bytes that don't fill a whole word
+        // Tail bytes that don't fill a whole word (always included, it's at most 7 bytes)
         let mut tail_word = [0u8; 8];
-        let tail = chunks.remainder();
+        let tail = keymap_text.chunks_exact(8).remainder();
         tail_word[..tail.len()].copy_from_slice(tail);
         hash = (hash.rotate_left(5) ^ u64::from_le_bytes(tail_word)).wrapping_mul(MULTIPLIER);
 
@@ -509,9 +515,9 @@ mod tests {
     use crate::imports::keyboard::get_typed_char;
 
     use super::{
-        ALT_MASK, COMBO_MASKS, CTRL_MASK, FORMAT_VERSION, FileWords, HEADER_WORDS, KeymapFingerprint, KeymapTable,
-        LEVEL3_MASK, MAGIC, NUM_COMBOS, SHIFT_MASK, compile_keymap, get_combo_idx, get_mods_from_combo_idx,
-        get_words_from_bytes, load_keymap_table_from, parse_file_words,
+        ALT_MASK, COMBO_MASKS, CTRL_MASK, FINGERPRINT_STRIDE_WORDS, FORMAT_VERSION, FileWords, HEADER_WORDS,
+        KeymapFingerprint, KeymapTable, LEVEL3_MASK, MAGIC, NUM_COMBOS, SHIFT_MASK, compile_keymap, get_combo_idx,
+        get_mods_from_combo_idx, get_words_from_bytes, load_keymap_table_from, parse_file_words,
     };
 
     fn make_keymap(layouts: &str) -> xkb::Keymap {
@@ -615,15 +621,25 @@ mod tests {
     }
 
     #[test]
-    fn fingerprints_notice_any_change() {
-        let text = b"xkb_keymap { some text that isn't a multiple of eight bytes long }".to_vec();
+    fn fingerprints_notice_changes_to_sampled_bytes_and_to_the_length() {
+        // Note: 1003 bytes, so there are many strides and the last few bytes don't fill a word
+        let text: Vec<u8> = (0..1003u32).map(|n| (n * 7 % 251) as u8).collect();
         let fingerprint = KeymapFingerprint::new(&text);
         assert_eq!(fingerprint, KeymapFingerprint::new(&text));
+
+        let tail_start = text.len() / 8 * 8;
+        let mut num_sampled = 0;
         for pos in 0..text.len() {
-            let mut changed = text.clone();
-            changed[pos] ^= 1;
-            assert_ne!(fingerprint, KeymapFingerprint::new(&changed), "byte {pos}");
+            let is_sampled = pos >= tail_start || (pos / 8) % FINGERPRINT_STRIDE_WORDS == 0;
+            if is_sampled {
+                num_sampled += 1;
+                let mut changed = text.clone();
+                changed[pos] ^= 1;
+                assert_ne!(fingerprint, KeymapFingerprint::new(&changed), "byte {pos}");
+            }
         }
+        assert!(num_sampled < text.len() / 8); // Most of the text isn't sampled
+
         assert_ne!(fingerprint, KeymapFingerprint::new(&text[..text.len() - 1]));
         assert_ne!(KeymapFingerprint::new(b"a"), KeymapFingerprint::new(b"a\0"));
     }
