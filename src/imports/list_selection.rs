@@ -93,6 +93,17 @@ impl ListSelection {
         count > 0 && self.select_row(count - 1, visible_rows)
     }
 
+    /// Selects the first row currently on screen, without scrolling. Returns true if the selection changed.
+    pub fn move_to_visible_start(&mut self, count: usize, visible_rows: usize) -> bool {
+        count > 0 && self.select_row(self.scroll_offset_idx.min(count - 1), visible_rows)
+    }
+
+    /// Selects the last row currently on screen, without scrolling. Returns true if the selection changed.
+    pub fn move_to_visible_end(&mut self, count: usize, visible_rows: usize) -> bool {
+        let end_idx = (self.scroll_offset_idx + visible_rows.max(1)).min(count);
+        end_idx > 0 && self.select_row(end_idx - 1, visible_rows)
+    }
+
     /// Selects `row_idx` and scrolls the minimum amount needed to show it. Returns true if it wasn't already selected.
     fn select_row(&mut self, row_idx: usize, visible_rows: usize) -> bool {
         let changed = self.selected_idx != Some(row_idx);

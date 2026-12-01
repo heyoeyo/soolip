@@ -477,6 +477,14 @@ impl AppList {
         self.selection.move_to_end(self.order.len(), visible_rows)
     }
 
+    pub fn move_selection_to_visible_start(&mut self, visible_rows: usize) -> bool {
+        self.selection.move_to_visible_start(self.order.len(), visible_rows)
+    }
+
+    pub fn move_selection_to_visible_end(&mut self, visible_rows: usize) -> bool {
+        self.selection.move_to_visible_end(self.order.len(), visible_rows)
+    }
+
     /// How many entries are on screen: those from the scroll position on, up to `visible_rows`
     pub fn get_num_visible(&self, visible_rows: usize) -> usize {
         self.order

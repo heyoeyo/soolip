@@ -170,4 +170,12 @@ impl CalcHistory {
     pub fn move_selection_to_end(&mut self, num_rows: usize) -> bool {
         self.selection.move_to_end(self.entries.len(), num_rows)
     }
+
+    pub fn move_selection_to_visible_start(&mut self, num_rows: usize) -> bool {
+        self.selection.move_to_visible_start(self.entries.len(), num_rows)
+    }
+
+    pub fn move_selection_to_visible_end(&mut self, num_rows: usize) -> bool {
+        self.selection.move_to_visible_end(self.entries.len(), num_rows)
+    }
 }

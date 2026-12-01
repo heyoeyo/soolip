@@ -10,6 +10,8 @@ pub enum SelectionChangeRequest {
     JumpRows(isize),
     ToStart,
     ToEnd,
+    ToVisibleStart, // First row on screen (no scrolling)
+    ToVisibleEnd,   // Last row on screen
 }
 
 /// What should happen after a mode handled an Enter key press

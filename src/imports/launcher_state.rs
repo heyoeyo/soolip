@@ -253,6 +253,18 @@ impl LauncherState {
             KeyAction::ScrollToEnd => {
                 mode_redraw_flags = self.mode_data.get_mut().change_selection(SelectionChangeRequest::ToEnd)
             }
+            KeyAction::SnapToVisibleStart => {
+                mode_redraw_flags = self
+                    .mode_data
+                    .get_mut()
+                    .change_selection(SelectionChangeRequest::ToVisibleStart)
+            }
+            KeyAction::SnapToVisibleEnd => {
+                mode_redraw_flags = self
+                    .mode_data
+                    .get_mut()
+                    .change_selection(SelectionChangeRequest::ToVisibleEnd)
+            }
             KeyAction::InsertChar(typed_char) => {
                 let mut utf8_buf = [0u8; 4];
                 let text = typed_char.encode_utf8(&mut utf8_buf);

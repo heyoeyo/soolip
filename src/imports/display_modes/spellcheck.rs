@@ -120,6 +120,8 @@ impl Mode for SpellcheckMode {
             SelectionChangeRequest::JumpRows(delta) => results.move_selection(delta, num_rows),
             SelectionChangeRequest::ToStart => results.move_selection_to_start(num_rows),
             SelectionChangeRequest::ToEnd => results.move_selection_to_end(num_rows),
+            SelectionChangeRequest::ToVisibleStart => results.move_selection_to_visible_start(num_rows),
+            SelectionChangeRequest::ToVisibleEnd => results.move_selection_to_visible_end(num_rows),
         };
         RedrawFlags::PARTIAL_LIST_ROWS.when(is_moved)
     }
@@ -325,6 +327,14 @@ impl SpellcheckResults {
 
     fn move_selection_to_end(&mut self, visible_rows: usize) -> bool {
         self.selection.move_to_end(self.get_num_rows(), visible_rows)
+    }
+
+    fn move_selection_to_visible_start(&mut self, visible_rows: usize) -> bool {
+        self.selection.move_to_visible_start(self.get_num_rows(), visible_rows)
+    }
+
+    fn move_selection_to_visible_end(&mut self, visible_rows: usize) -> bool {
+        self.selection.move_to_visible_end(self.get_num_rows(), visible_rows)
     }
 }
 
