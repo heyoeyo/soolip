@@ -24,13 +24,17 @@
 //! Entries are ordered by keycode, then layout group, then combo.
 //!
 //! Every section starts on a 4-byte boundary (the ones that end early are padded with zeros). That is what lets us
-//! load the file into a `Vec<u32>` and use the sections in place, without copying them out (see `Layout`). The
-//! sections are only checked for size when loading, so each lookup has to check that what it finds is valid.
+//! map the file into memory (which is page-aligned) and use the sections in place, without copying them out (see
+//! `Layout`). The sections are only checked for size when loading, so each lookup has to check that what it finds is
+//! valid.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io;
+use std::path::Path;
+
+use memmap2::Mmap;
 
 use crate::imports;
 use imports::caching::binary_io::{get_cache_file_path, remove_file_if_exists, write_column, write_u32, write_u64};
@@ -196,10 +200,25 @@ impl Layout {
     }
 }
 
+/// The file's contents as u32s (so they're correctly aligned), either mapped from the file or built in memory
+enum FileWords {
+    Mapped(Mmap), // A page-aligned mapping, whose length was checked to be a whole number of u32s
+    Owned(Vec<u32>),
+}
+
+impl FileWords {
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            FileWords::Mapped(mapped_bytes) => bytemuck::cast_slice(mapped_bytes),
+            FileWords::Owned(words) => words,
+        }
+    }
+}
+
 /// What every key gives for every layout group and combination of modifiers, plus which keys repeat.
-/// Note: This is just the file's contents (as u32s, so they're correctly aligned). The sections are used in place
+/// Note: This is just the file's contents. The sections are used in place
 pub struct KeymapTable {
-    words: Vec<u32>,
+    file_words: FileWords,
     layout: Layout,
     first_keycode: u32,
     num_keycodes: usize,
@@ -212,7 +231,7 @@ impl KeymapTable {
     pub fn from_keymap(keymap: &xkb::Keymap, fingerprint: &KeymapFingerprint) -> Self {
         let file_bytes = build_file_bytes(fingerprint, &BuiltTable::from_keymap(keymap));
         let words = get_words_from_bytes(&file_bytes).expect("a freshly built file is a whole number of words");
-        parse_file_words(words, fingerprint).expect("a freshly built file is valid")
+        parse_file_words(FileWords::Owned(words), fingerprint).expect("a freshly built file is valid")
     }
 
     /// The (raw keysym, utf8 text) that this key types with these modifiers (as sent by the compositor) and layout
@@ -250,24 +269,25 @@ impl KeymapTable {
 
     /// The whole file, as it's saved
     fn get_file_bytes(&self) -> &[u8] {
-        bytemuck::cast_slice(&self.words)
+        bytemuck::cast_slice(self.file_words.as_slice())
     }
 
     // Note: These slice the sections (and cast them without copying). The slicing can't go out of range because
     // `parse_file_words` made sure that the layout fits the words exactly
     fn get_repeat_flag_bytes(&self) -> &[u8] {
-        bytemuck::cast_slice(&self.words[self.layout.repeat_flags_start..self.layout.entries_start])
+        bytemuck::cast_slice(&self.file_words.as_slice()[self.layout.repeat_flags_start..self.layout.entries_start])
     }
 
     fn get_entry_output_idxs(&self) -> &[u16] {
-        bytemuck::cast_slice(&self.words[self.layout.entries_start..self.layout.keysyms_start])
+        bytemuck::cast_slice(&self.file_words.as_slice()[self.layout.entries_start..self.layout.keysyms_start])
     }
 
     /// The (keysym, utf8 text) of an output, or None if the index or the text isn't valid
     fn get_output(&self, output_idx: usize) -> Option<(u32, &str)> {
-        let keysyms = &self.words[self.layout.keysyms_start..self.layout.utf8_offsets_start];
-        let utf8_offsets = &self.words[self.layout.utf8_offsets_start..self.layout.utf8_text_start];
-        let utf8_text_bytes: &[u8] = bytemuck::cast_slice(&self.words[self.layout.utf8_text_start..]);
+        let words = self.file_words.as_slice();
+        let keysyms = &words[self.layout.keysyms_start..self.layout.utf8_offsets_start];
+        let utf8_offsets = &words[self.layout.utf8_offsets_start..self.layout.utf8_text_start];
+        let utf8_text_bytes: &[u8] = bytemuck::cast_slice(&words[self.layout.utf8_text_start..]);
         let utf8_texts = PackedStringView::new(utf8_offsets, utf8_text_bytes.get(..self.utf8_text_len)?);
         Some((*keysyms.get(output_idx)?, utf8_texts.try_get(output_idx)?))
     }
@@ -291,16 +311,23 @@ fn get_mods_from_combo_idx(combo_idx: usize) -> u32 {
 
 /// Loads the saved table, if there is one and it's for the keymap with this fingerprint
 pub fn load_keymap_table(fingerprint: &KeymapFingerprint) -> Option<KeymapTable> {
-    let mut file = File::open(get_cache_file_path(sconf::KEYMAP_CACHE_FILE_NAME)?).ok()?;
+    load_keymap_table_from(&get_cache_file_path(sconf::KEYMAP_CACHE_FILE_NAME)?, fingerprint)
+}
+
+fn load_keymap_table_from(file_path: &Path, fingerprint: &KeymapFingerprint) -> Option<KeymapTable> {
+    let file = File::open(file_path).ok()?;
     let file_len = file.metadata().ok()?.len();
     if file_len % size_of::<u32>() as u64 != 0 || file_len > MAX_FILE_BYTES {
         return None;
     }
 
-    // Note: Reading into a Vec<u32> (viewed as bytes) is what guarantees the alignment that the sections need
-    let mut words = vec![0u32; file_len as usize / size_of::<u32>()];
-    file.read_exact(bytemuck::cast_slice_mut(&mut words)).ok()?;
-    parse_file_words(words, fingerprint)
+    // Safety: A mapping is only a problem if the file gets shorter while it's mapped (touching the missing part would
+    // crash the process). We never edit the file in place: saving replaces it with a new file, which leaves existing
+    // mappings alone (the same reasoning as the app cache's mapping)
+    let mapped_bytes = unsafe { Mmap::map(&file) }.ok()?;
+    // Note: The mapping starts on a page boundary, so this alignment check is just here to avoid a panic later
+    bytemuck::try_cast_slice::<u8, u32>(&mapped_bytes).ok()?;
+    parse_file_words(FileWords::Mapped(mapped_bytes), fingerprint)
 }
 
 /// Saves the table (which is for the keymap with the fingerprint it was made with). The new file replaces any old
@@ -364,7 +391,8 @@ fn build_file_bytes(fingerprint: &KeymapFingerprint, table: &BuiltTable) -> Vec<
 /// doesn't match what the header says (cut off, or extra bytes at the end).
 /// Note: Only the header and the total size are checked here, so this doesn't take longer for a bigger file. The
 /// contents of the sections are checked when they're used (see `get_output`).
-fn parse_file_words(words: Vec<u32>, fingerprint: &KeymapFingerprint) -> Option<KeymapTable> {
+fn parse_file_words(file_words: FileWords, fingerprint: &KeymapFingerprint) -> Option<KeymapTable> {
+    let words = file_words.as_slice();
     if words.len() < HEADER_WORDS {
         return None;
     }
@@ -391,7 +419,7 @@ fn parse_file_words(words: Vec<u32>, fingerprint: &KeymapFingerprint) -> Option<
         return None;
     }
     Some(KeymapTable {
-        words,
+        file_words,
         layout,
         first_keycode,
         num_keycodes,
@@ -405,8 +433,9 @@ mod tests {
     use xkbcommon::xkb;
 
     use super::{
-        ALT_MASK, COMBO_MASKS, CTRL_MASK, FORMAT_VERSION, HEADER_WORDS, KeymapFingerprint, KeymapTable, MAGIC,
-        NUM_COMBOS, SHIFT_MASK, get_combo_idx, get_mods_from_combo_idx, get_words_from_bytes, parse_file_words,
+        ALT_MASK, COMBO_MASKS, CTRL_MASK, FORMAT_VERSION, FileWords, HEADER_WORDS, KeymapFingerprint, KeymapTable,
+        LEVEL3_MASK, MAGIC, NUM_COMBOS, SHIFT_MASK, get_combo_idx, get_mods_from_combo_idx, get_words_from_bytes,
+        load_keymap_table_from, parse_file_words,
     };
 
     fn make_keymap(layouts: &str) -> xkb::Keymap {
@@ -428,7 +457,7 @@ mod tests {
     }
 
     fn parse_file_bytes(file_bytes: &[u8], fingerprint: &KeymapFingerprint) -> Option<KeymapTable> {
-        parse_file_words(get_words_from_bytes(file_bytes)?, fingerprint)
+        parse_file_words(FileWords::Owned(get_words_from_bytes(file_bytes)?), fingerprint)
     }
 
     #[test]
@@ -509,6 +538,33 @@ mod tests {
             loaded.get_key_output(10, SHIFT_MASK, 1),
             table.get_key_output(10, SHIFT_MASK, 1)
         );
+    }
+
+    #[test]
+    fn a_mapped_file_gives_the_same_keys_as_the_table_it_was_saved_from() {
+        let dir_path = std::env::temp_dir().join(format!("loip_keymap_cache_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir_path).unwrap();
+        let file_path = dir_path.join("keymap.bin");
+
+        let table = make_table("us,de");
+        std::fs::write(&file_path, table.get_file_bytes()).unwrap();
+        let loaded = load_keymap_table_from(&file_path, &make_fingerprint()).unwrap();
+        assert!(matches!(loaded.file_words, FileWords::Mapped(_)));
+        assert_eq!(loaded.get_file_bytes(), table.get_file_bytes());
+        for (keycode, mods, group) in [(10, 0, 0), (10, SHIFT_MASK, 1), (38, LEVEL3_MASK, 1), (65, 0, 0)] {
+            assert_eq!(
+                loaded.get_key_output(keycode, mods, group),
+                table.get_key_output(keycode, mods, group)
+            );
+        }
+
+        // Other keymaps, empty files and missing files aren't used
+        let other_fingerprint = KeymapFingerprint::new(b"some other keymap text");
+        assert!(load_keymap_table_from(&file_path, &other_fingerprint).is_none());
+        std::fs::write(&file_path, []).unwrap();
+        assert!(load_keymap_table_from(&file_path, &make_fingerprint()).is_none());
+        assert!(load_keymap_table_from(&dir_path.join("missing.bin"), &make_fingerprint()).is_none());
+        let _ = std::fs::remove_dir_all(&dir_path);
     }
 
     #[test]
