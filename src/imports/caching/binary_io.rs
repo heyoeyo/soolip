@@ -1,8 +1,8 @@
 //! Small helpers shared by the cache files: where they live, writing/removing them, and reading/writing the
 //! (little-endian) numbers and bytes that they're made of.
 
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -60,6 +60,18 @@ pub fn get_cache_file_path(file_name: &str) -> Option<PathBuf> {
     cache_home().map(|dir_path| dir_path.join(sconf::DIR_SAVE_NAME).join(file_name))
 }
 
+/// Reads a whole file, or None if it can't be read. Unlike `fs::read`, this knows the length up front (from the open
+/// file) so it asks for exactly that many bytes, and doesn't need an extra read call to find the end of the file.
+pub fn read_file_bytes(file_path: &Path) -> Option<Vec<u8>> {
+    let file = File::open(file_path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    let mut file_bytes = Vec::with_capacity(usize::try_from(file_len).ok()?);
+
+    // Note: `take` stops at the expected length, so the read ends without asking the file for more
+    file.take(file_len).read_to_end(&mut file_bytes).ok()?;
+    (file_bytes.len() as u64 == file_len).then_some(file_bytes)
+}
+
 /// Removes the file at `file_path`. Returns true if there was a file to remove (not having one isn't an error)
 pub fn remove_file_if_exists(file_path: &Path) -> io::Result<bool> {
     match fs::remove_file(file_path) {
@@ -103,15 +115,25 @@ impl<'a> ByteReader<'a> {
     pub fn read_u32(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.read_bytes(4)?.try_into().ok()?))
     }
-
-    pub fn read_u64(&mut self) -> Option<u64> {
-        Some(u64::from_le_bytes(self.read_bytes(8)?.try_into().ok()?))
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ByteReader, write_u32};
+    use super::{ByteReader, read_file_bytes, write_u32};
+
+    #[test]
+    fn whole_files_are_read() {
+        let dir_path = std::env::temp_dir().join(format!("loip_binary_io_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir_path).unwrap();
+        let file_path = dir_path.join("bytes.bin");
+
+        std::fs::write(&file_path, [1u8, 2, 3, 4, 5]).unwrap();
+        assert_eq!(read_file_bytes(&file_path), Some(vec![1, 2, 3, 4, 5]));
+        std::fs::write(&file_path, []).unwrap();
+        assert_eq!(read_file_bytes(&file_path), Some(Vec::new()));
+        assert_eq!(read_file_bytes(&dir_path.join("missing.bin")), None);
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
 
     #[test]
     fn values_round_trip() {

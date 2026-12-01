@@ -10,11 +10,12 @@ use std::fs;
 use std::io;
 
 use crate::imports;
-use imports::caching::binary_io::{ByteReader, get_cache_file_path, remove_file_if_exists, write_u32};
+use imports::caching::binary_io::{ByteReader, get_cache_file_path, read_file_bytes, remove_file_if_exists, write_u32};
 use imports::config::shared as sconf;
 
 const MAGIC: [u8; 5] = *b"LOIP\n";
 const FORMAT_VERSION: u32 = 1; // Increase whenever the layout of the file changes
+const HEADER_LEN: usize = MAGIC.len() + size_of::<u32>();
 
 /// Removes the saved icons. Returns true if there was a file to remove (not having one isn't an error)
 pub fn clear_cb_icon_cache_file() -> io::Result<bool> {
@@ -43,27 +44,38 @@ pub fn save_icon_pixels(pixels: &[u8]) -> io::Result<()> {
     fs::rename(&temp_path, file_path)
 }
 
-/// Loads the saved icon pixels. Returns None if there's no usable file: it can't be read, was saved with a different
-/// format, or doesn't hold exactly `expected_len` bytes of pixels
-pub fn load_icon_pixels(expected_len: usize) -> Option<Vec<u8>> {
-    let file_bytes = fs::read(get_cache_file_path(sconf::CB_ICON_CACHE_FILE_NAME)?).ok()?;
-    parse_file_bytes(&file_bytes, expected_len)
+/// A loaded icon cache file, which has been checked to be usable
+pub struct SavedIconPixels {
+    file_bytes: Vec<u8>,
 }
 
-fn parse_file_bytes(file_bytes: &[u8], expected_len: usize) -> Option<Vec<u8>> {
+impl SavedIconPixels {
+    /// All of the icons' pixels, back to back (borrowed from the loaded file, so they don't need copying out of it)
+    pub fn get_pixels(&self) -> &[u8] {
+        &self.file_bytes[HEADER_LEN..]
+    }
+}
+
+/// Loads the saved icon pixels. Returns None if there's no usable file: it can't be read, was saved with a different
+/// format, or doesn't hold exactly `expected_len` bytes of pixels
+pub fn load_icon_pixels(expected_len: usize) -> Option<SavedIconPixels> {
+    let file_bytes = read_file_bytes(&get_cache_file_path(sconf::CB_ICON_CACHE_FILE_NAME)?)?;
+    check_file_bytes(&file_bytes, expected_len)?;
+    Some(SavedIconPixels { file_bytes })
+}
+
+/// Returns None unless the file has the right header followed by exactly `expected_len` bytes of pixels
+fn check_file_bytes(file_bytes: &[u8], expected_len: usize) -> Option<()> {
     let mut reader = ByteReader::new(file_bytes);
     if reader.read_bytes(MAGIC.len())? != MAGIC || reader.read_u32()? != FORMAT_VERSION {
         return None;
     }
-    if reader.get_remaining_len() != expected_len {
-        return None;
-    }
-    Some(reader.read_bytes(expected_len)?.to_vec())
+    (reader.get_remaining_len() == expected_len).then_some(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FORMAT_VERSION, MAGIC, parse_file_bytes};
+    use super::{FORMAT_VERSION, HEADER_LEN, MAGIC, check_file_bytes};
     use crate::imports::caching::binary_io::write_u32;
 
     fn make_file_bytes(pixels: &[u8]) -> Vec<u8> {
@@ -76,16 +88,17 @@ mod tests {
     #[test]
     fn pixels_of_the_expected_length_are_loaded() {
         let file_bytes = make_file_bytes(&[1, 2, 3, 4]);
-        assert_eq!(parse_file_bytes(&file_bytes, 4), Some(vec![1, 2, 3, 4]));
+        assert!(check_file_bytes(&file_bytes, 4).is_some());
+        assert_eq!(&file_bytes[HEADER_LEN..], [1, 2, 3, 4]);
     }
 
     #[test]
     fn wrong_length_or_damaged_files_are_refused() {
         let file_bytes = make_file_bytes(&[1, 2, 3, 4]);
-        assert!(parse_file_bytes(&file_bytes, 8).is_none());
-        assert!(parse_file_bytes(&file_bytes, 3).is_none());
-        assert!(parse_file_bytes(&file_bytes[..3], 4).is_none());
-        assert!(parse_file_bytes(b"not a cache file", 4).is_none());
-        assert!(parse_file_bytes(&[], 0).is_none());
+        assert!(check_file_bytes(&file_bytes, 8).is_none());
+        assert!(check_file_bytes(&file_bytes, 3).is_none());
+        assert!(check_file_bytes(&file_bytes[..3], 4).is_none());
+        assert!(check_file_bytes(b"not a cache file", 4).is_none());
+        assert!(check_file_bytes(&[], 0).is_none());
     }
 }

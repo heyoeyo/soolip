@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use crate::imports;
 use imports::caching::binary_io::{
-    ByteReader, get_cache_file_path, read_column, remove_file_if_exists, write_column, write_u32,
+    ByteReader, get_cache_file_path, read_column, read_file_bytes, remove_file_if_exists, write_column, write_u32,
 };
 use imports::config::shared as sconf;
 use imports::packed_string::PackedString;
@@ -64,7 +64,7 @@ pub fn load_theme_cache(file_path: &Path, config_key: &str, max_age: Duration) -
     if age > max_age {
         return None;
     }
-    parse_file_bytes(&fs::read(file_path).ok()?, config_key)
+    parse_file_bytes(&read_file_bytes(file_path)?, config_key)
 }
 
 fn build_file_bytes(config_key: &str, data: &ThemeScanData) -> Vec<u8> {

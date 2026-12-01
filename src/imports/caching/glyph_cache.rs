@@ -16,7 +16,7 @@ use std::fs;
 use std::io;
 
 use crate::imports;
-use imports::caching::binary_io::{ByteReader, get_cache_file_path, remove_file_if_exists, write_u32};
+use imports::caching::binary_io::{ByteReader, get_cache_file_path, read_file_bytes, remove_file_if_exists, write_u32};
 use imports::config::shared as sconf;
 use imports::text_rendering::AsciiGlyphStore;
 
@@ -46,7 +46,7 @@ impl GlyphCacheFile {
     /// Reads the file. If it can't be read, isn't usable, or is for a different font, this is just empty
     pub fn load(font_key: &str) -> Self {
         let entries = get_cache_file_path(sconf::GLYPH_CACHE_FILE_NAME)
-            .and_then(|file_path| fs::read(file_path).ok())
+            .and_then(|file_path| read_file_bytes(&file_path))
             .and_then(|file_bytes| parse_file_bytes(&file_bytes, font_key))
             .unwrap_or_default();
         Self { font_key: font_key.to_string(), entries }

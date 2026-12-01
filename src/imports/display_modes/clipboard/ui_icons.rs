@@ -90,9 +90,9 @@ impl CBUiIcons {
             .sum();
 
         let icons = match load_icon_pixels(total_len) {
-            Some(all_pixels) => {
+            Some(saved_pixels) => {
                 // Split the cached bytes back into icons
-                let mut remaining_pixels = all_pixels.as_slice();
+                let mut remaining_pixels = saved_pixels.get_pixels();
                 specs.map(|(_, size_px)| {
                     let (icon_pixels, rest) = remaining_pixels.split_at(UiIconData::get_byte_len(size_px));
                     remaining_pixels = rest;
