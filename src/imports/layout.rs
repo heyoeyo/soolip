@@ -156,7 +156,8 @@ impl ContentRegions {
 /// All regions sit inside the border, which is drawn over the window's edge.
 pub struct Layout {
     pub size: (i32, i32),
-    pub overlay: Rect, // Everything inside the border: the part of the window covered by the changing (content) layer
+    pub overlay: Rect, // Everything inside the border: the part of the window covered by the changing overlay layer
+    pub highlight_size: (i32, i32), // A selected row plus the divider gaps on each side (same for every mode)
     pub input: Rect,
     pub top_divider: Rect,
     pub content: Rect,
@@ -196,6 +197,10 @@ impl Layout {
         Self {
             size: (sconf::DISPLAY_WIDTH, footer.bottom() + border_thick),
             overlay: Rect::new((shared_x, border_thick), (shared_w, footer.bottom() - border_thick)),
+            highlight_size: (
+                shared_w - 2 * sconf::LIST_INSET_X,
+                sconf::LIST_ROW_HEIGHT + 2 * sconf::LIST_DIVIDER_THICKNESS,
+            ),
             input,
             top_divider,
             content,

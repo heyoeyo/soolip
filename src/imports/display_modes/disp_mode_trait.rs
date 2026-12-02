@@ -160,8 +160,9 @@ pub trait Mode {
     /// mode's current state. Assumes the row background is already drawn
     fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize);
 
-    /// Draws the list row in visible slot `slot`: its background (plain or selection highlight), then its content
-    /// Note: A highlight also covers the dividers around the row, so de-selecting a row means re-drawing those too
+    /// Draws the list row in visible slot `slot`: clears it (to transparent, and for the selected row this also
+    /// positions the separate highlight layer), then draws its content
+    /// Note: The highlight also covers the dividers around the row, so de-selecting a row means re-drawing those too
     fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
         let selection = self.get_list_selection();
         let is_selected = selection.is_selected(selection.get_scroll() + slot);

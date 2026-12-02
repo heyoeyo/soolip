@@ -95,7 +95,7 @@ impl std::fmt::Debug for RedrawFlags {
 pub enum RowAction {
     Keep,            // Already on screen exactly as it should be
     CopyFrom(usize), // On screen in this other slot, so the row's pixels can be copied over
-    Draw,            // Needs its background and foreground drawn
+    Draw,            // Needs to be cleared and its content drawn
     Clear,           // Was in use, but there's no row for it anymore
 }
 

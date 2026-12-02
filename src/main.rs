@@ -108,8 +108,17 @@ fn main() {
     };
 
     let layout = Layout::new();
-    let (window, bg_buffer, overlay_buffer) = WaylandWindow::new(layout.size, layout.overlay);
-    let mut state = LauncherState::new(window, bg_buffer, overlay_buffer, KeyData::new(), layout, ui_kind);
+    let (window, bg_buffer, overlay_buffer, highlight_buffer) =
+        WaylandWindow::new(layout.size, layout.overlay, layout.highlight_size);
+    let mut state = LauncherState::new(
+        window,
+        bg_buffer,
+        overlay_buffer,
+        highlight_buffer,
+        KeyData::new(),
+        layout,
+        ui_kind,
+    );
 
     // The first frame is drawn from the layer surface's `configure` handler.
     run_event_loop(&mut state, lock)

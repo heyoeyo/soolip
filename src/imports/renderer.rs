@@ -48,9 +48,10 @@ fn get_common_prefix_len(a: &str, b: &str) -> usize {
 /// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
 /// that are shared by every mode. The fields are public so a mode can draw its own list area with
 /// them, e.g. `renderer.list_text.draw_text(&mut renderer.overlay_buffer, ...)`.
-/// The window is drawn as two layers. `bg_buffer` is the whole window and holds what never changes (window and band
-/// fills, dividers, the border). `overlay_buffer` is the overlay layer drawn over it, covering just the inside of the
-/// border, and is transparent wherever nothing is drawn, so "erasing" there means clearing to transparent
+/// The window is drawn as three layers. `bg_buffer` is the whole window and holds what never changes (window and band
+/// fills, dividers, the border). The selection highlight is a separate layer above it that's filled once and then only
+/// moved (see `get_highlight_xy`). `overlay_buffer` is drawn over both, covering just the inside of the border, and is
+/// transparent wherever nothing is drawn, so "erasing" there means clearing to transparent
 pub struct Renderer {
     bg_buffer: PixelBuffer,
     pub overlay_buffer: PixelBuffer,
@@ -67,6 +68,7 @@ pub struct Renderer {
     is_full_damage: bool,        // True once the whole overlay layer is damaged (so `damage_rects` is just that rect)
     bg_damage_rects: Vec<Rect>,  // Parts of the background layer changed since the last present
     is_bg_drawn: bool,           // True once the static background is drawn (it's only redrawn when it changes)
+    highlight_xy: Option<(i32, i32)>, // Where the highlight layer goes (it's drawn once, at startup, then only moved)
     drawn_query: Option<DrawnQuery>, // None until the input box is first drawn
     is_focused: bool,            // Last focus state drawn in the border (needed to re-draw the corners)
     corner_radius: i32,          // The configured radius if it's usable, otherwise 0 (no rounding)
@@ -114,7 +116,15 @@ fn build_divider_strip(gap_w: i32) -> Vec<u8> {
 
 impl Renderer {
     /// `bg_buffer` covers the whole window, `overlay_buffer` just the part inside the border (see `Layout::overlay`)
-    pub fn new(bg_buffer: PixelBuffer, overlay_buffer: PixelBuffer, layout: Layout) -> Self {
+    /// and `highlight_buffer` is one selected row (see `Layout::highlight_size`), which is filled in here
+    pub fn new(
+        bg_buffer: PixelBuffer,
+        overlay_buffer: PixelBuffer,
+        mut highlight_buffer: PixelBuffer,
+        layout: Layout,
+    ) -> Self {
+        highlight_buffer.fill_rect(highlight_buffer.get_rect(), sconf::LIST_SELECTED_BG_BGRA);
+
         // Text drawers (the glyph cache file is only written if the set of sizes changed)
         let fonts = TextFonts::new_embedded();
         let input_text = fonts.make_drawer(sconf::INPUT_FONT_SIZE);
@@ -141,6 +151,7 @@ impl Renderer {
             is_full_damage: false,
             bg_damage_rects: Vec::with_capacity(8),
             is_bg_drawn: false,
+            highlight_xy: None,
             drawn_query: None,
             is_focused: false,
             corner_radius,
@@ -153,7 +164,8 @@ impl Renderer {
         let overlay = layout.overlay;
         let bg_buffer = PixelBuffer::new_anon(layout.size);
         let overlay_buffer = PixelBuffer::new_anon((overlay.w, overlay.h)).with_origin((overlay.x, overlay.y));
-        Self::new(bg_buffer, overlay_buffer, layout)
+        let highlight_buffer = PixelBuffer::new_anon(layout.highlight_size);
+        Self::new(bg_buffer, overlay_buffer, highlight_buffer, layout)
     }
 
     /// The first pixel (in window coordinates) of the overlay layer that differs from `old_pixels` (a copy of its
@@ -495,29 +507,35 @@ impl Renderer {
         }
     }
 
-    /// Helper used to draw the highlight that indicates a selected row
-    pub fn draw_selected_region(&mut self, region: Rect) {
-        self.overlay_buffer.fill_rect(region, sconf::LIST_SELECTED_BG_BGRA);
+    /// Where the selection highlight's top-left should be in the window, or None if there's no selected row
+    pub fn get_highlight_xy(&self) -> Option<(i32, i32)> {
+        self.highlight_xy
     }
 
-    /// Draws the background of a single list entry: a selection highlight, or nothing (clear to the plain background)
-    /// Note: Only the row itself is cleared. A highlight also covers the dividers above & below the row, so
-    /// de-selecting a row means re-drawing those with `redraw_list_gap`
+    /// Prepares the background of a single list entry: clears it to transparent, and for the selected row also moves
+    /// the highlight (a separate layer, drawn under this one) to it
+    /// Note: The highlight also covers the dividers above & below the row, so those are cleared too. De-selecting a
+    /// row means re-drawing them with `redraw_list_gap`
     pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
+        let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
         if is_selected && sconf::DRAW_SELECTION_HIGHLIGHT {
-            let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
-            self.draw_selected_region(Rect {
+            self.overlay_buffer.clear_rect(Rect {
                 y: row_rect.y - div_thickness,
                 h: row_rect.h + 2 * div_thickness,
                 ..row_rect
             });
+            self.highlight_xy = Some((row_rect.x, row_rect.y - div_thickness));
         } else {
             self.overlay_buffer.clear_rect(row_rect);
+            // Note: The row that was highlighted being de-selected means no row is highlighted (until another is)
+            if self.highlight_xy.is_some_and(|(_, y)| y + div_thickness == row_rect.y) {
+                self.highlight_xy = None;
+            }
         }
     }
 
     /// Draws the dividers between the first `num_rows` rows (and below the last one, if there's space)
-    /// Note: Draw these before the rows, so any selection highlight is drawn over its neighboring dividers
+    /// Note: Draw these before the rows, so the rows can clear the dividers around the selected one
     pub fn draw_list_dividers(&mut self, regions: &ContentRegions, num_rows: usize) {
         for gap_idx in 1..=num_rows {
             if self.has_list_divider(regions, gap_idx) {
@@ -559,6 +577,7 @@ impl Renderer {
         let list_area = self.get_list_area_rect(regions);
         self.overlay_buffer.clear_rect(list_area);
         self.add_damage(list_area);
+        self.highlight_xy = None; // The rows that follow set it again if one is selected
     }
 
     /// Marks the row in visible slot `slot` as changed, along with the gaps above & below it (which a selection
@@ -687,6 +706,7 @@ impl DebugRowRenderTimer {
 #[cfg(test)]
 mod tests {
     use super::{InputBadge, ModeIndicator, Renderer, get_common_prefix_len};
+    use crate::imports::config::shared as sconf;
     use crate::imports::layout::Layout;
     use crate::imports::pixel_buffer::BYTES_PER_PIXEL;
     use crate::imports::user_input::UserTextInput;
@@ -831,5 +851,30 @@ mod tests {
                 "step {step_num}: a changed pixel isn't damaged"
             );
         }
+    }
+
+    #[test]
+    fn highlight_follows_the_selected_row() {
+        let mut renderer = Renderer::new_in_memory(Layout::new());
+        let regions = renderer.layout.get_content_regions(0);
+        let (row_0, row_1) = (regions.get_list_row_rect(0), regions.get_list_row_rect(1));
+        assert_eq!(renderer.get_highlight_xy(), None);
+
+        // Selecting a row puts the highlight on it (starting at its top divider gap)
+        let gap_h = sconf::LIST_DIVIDER_THICKNESS;
+        renderer.draw_list_row_background(row_0, true);
+        assert_eq!(renderer.get_highlight_xy(), Some((row_0.x, row_0.y - gap_h)));
+
+        // Moving the selection (in either drawing order) leaves it on the new row
+        renderer.draw_list_row_background(row_1, true);
+        renderer.draw_list_row_background(row_0, false);
+        assert_eq!(renderer.get_highlight_xy(), Some((row_1.x, row_1.y - gap_h)));
+
+        // De-selecting that row, or clearing the list, hides it
+        renderer.draw_list_row_background(row_1, false);
+        assert_eq!(renderer.get_highlight_xy(), None);
+        renderer.draw_list_row_background(row_1, true);
+        renderer.clear_list_area(&regions);
+        assert_eq!(renderer.get_highlight_xy(), None);
     }
 }
