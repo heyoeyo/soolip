@@ -4,8 +4,9 @@ pub enum SelectionChangeRequest {
     JumpRowsNoWrap(isize),
     ToStart,
     ToEnd,
-    ToVisibleStart, // First row on screen (no scrolling)
-    ToVisibleEnd,   // Last row on screen
+    ToVisibleStart,      // First row on screen (no scrolling)
+    ToVisibleEnd,        // Last row on screen
+    ToVisibleRow(usize), // The row in this on-screen slot (0 is the first visible row). Ignored if the slot is empty
 }
 
 /// Which row of a list is selected, and how far the list is scrolled to keep that row on screen.
@@ -85,6 +86,7 @@ impl ListSelection {
             SelectionChangeRequest::ToEnd => self.move_to_end(count, visible_rows),
             SelectionChangeRequest::ToVisibleStart => self.move_to_visible_start(count, visible_rows),
             SelectionChangeRequest::ToVisibleEnd => self.move_to_visible_end(count, visible_rows),
+            SelectionChangeRequest::ToVisibleRow(slot) => self.move_to_visible_row(slot, count, visible_rows),
         }
     }
 
@@ -133,6 +135,13 @@ impl ListSelection {
     pub fn move_to_visible_end(&mut self, count: usize, visible_rows: usize) -> bool {
         let end_idx = (self.scroll_offset_idx + visible_rows.max(1)).min(count);
         end_idx > 0 && self.select_row(end_idx - 1, visible_rows)
+    }
+
+    /// Selects the row in on-screen slot `slot` (0 is the first visible row), without scrolling. Does nothing if the
+    /// slot has no row (past the end of the list, or past the visible rows). Returns true if the selection changed.
+    pub fn move_to_visible_row(&mut self, slot: usize, count: usize, visible_rows: usize) -> bool {
+        let row_idx = self.scroll_offset_idx + slot;
+        slot < visible_rows && row_idx < count && self.select_row(row_idx, visible_rows)
     }
 
     /// Selects `row_idx` and scrolls the minimum amount needed to show it. Returns true if it wasn't already selected.
@@ -185,6 +194,31 @@ mod tests {
         selection.clear();
         assert!(selection.move_by_nowrap(-1, 3, 3));
         assert_eq!(selection.get_selected(), Some(2));
+    }
+
+    #[test]
+    fn visible_row_slots_are_relative_to_the_scroll() {
+        let mut selection = ListSelection::new();
+        assert!(selection.move_to_visible_row(2, 10, 3));
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(2), 0));
+
+        // Scrolled down by 4, slot 1 is row 5, and picking it doesn't scroll
+        selection.move_to_end(10, 3);
+        selection.move_by(-2, 10, 3);
+        selection.move_to_start(10, 3);
+        for _ in 0..4 {
+            selection.move_by(1, 10, 3);
+        }
+        assert_eq!(selection.get_scroll(), 2);
+        assert!(selection.move_to_visible_row(1, 10, 3));
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(3), 2));
+        assert!(!selection.move_to_visible_row(1, 10, 3));
+
+        // Empty slots do nothing: past the visible rows, or past the end of a short list
+        assert!(!selection.move_to_visible_row(3, 10, 3));
+        let mut short = ListSelection::new();
+        assert!(!short.move_to_visible_row(2, 2, 3));
+        assert_eq!(short.get_selected(), Some(0));
     }
 
     #[test]

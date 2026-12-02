@@ -14,6 +14,7 @@ use imports::renderer::Renderer;
 use imports::system_access::spawn_self;
 use imports::user_input::UserTextInput;
 use imports::wayland::paste::paste_from_clipboard;
+use imports::wayland::protocol::wl_pointer;
 use imports::wayland::window::WaylandWindow;
 
 pub struct LauncherState {
@@ -250,6 +251,15 @@ impl LauncherState {
                     .get_mut()
                     .change_selection(SelectionChangeRequest::JumpRowsNoWrap(*delta));
             }
+            KeyAction::ClickVisibleRow(slot) => {
+                // Note: Enter acts on the selected row, so select it first. If Enter doesn't exit, the selection
+                // change still needs drawing
+                mode_redraw_flags = self
+                    .mode_data
+                    .get_mut()
+                    .change_selection(SelectionChangeRequest::ToVisibleRow(*slot));
+                self.apply_action(&KeyAction::Enter);
+            }
             KeyAction::ScrollToStart => {
                 mode_redraw_flags = self
                     .mode_data
@@ -353,6 +363,24 @@ impl LauncherState {
         }
         if !redraw_flags.is_empty() {
             self.request_redraw(redraw_flags);
+        }
+    }
+
+    /// A mouse button was released with the pointer at `pos` (in buffer pixels). Clicks act on release (where the
+    /// press started doesn't matter), so the user can cancel a mistaken press by dragging off the list first
+    pub fn on_pointer_released(&mut self, button: u32, pos: (i32, i32)) {
+        if button != wl_pointer::BTN_LEFT {
+            return;
+        }
+
+        // Clicking a row that has something in it acts like pressing Enter on it
+        // Note: Empty slots must be skipped here, or Enter would act on whatever was already selected
+        let mode = self.mode_data.get_mut();
+        let Some(slot) = mode.get_content_regions().get_list_row_index_at(pos) else {
+            return;
+        };
+        if slot < mode.get_num_visible_rows() {
+            self.apply_action(&KeyAction::ClickVisibleRow(slot));
         }
     }
 

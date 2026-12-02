@@ -18,6 +18,11 @@ impl Rect {
         Self { x: xy.0, y: xy.1, w: wh.0, h: wh.1 }
     }
 
+    /// True if the point is inside the rectangle (the left/top edges count, the right/bottom edges don't)
+    pub fn contains_xy(&self, point_xy: (i32, i32)) -> bool {
+        point_xy.0 >= self.x && point_xy.0 < self.right() && point_xy.1 >= self.y && point_xy.1 < self.bottom()
+    }
+
     /// Get x-coord of the right edge of the rectangle
     pub fn right(&self) -> i32 {
         self.x + self.w
@@ -124,6 +129,16 @@ impl ContentRegions {
         }
     }
 
+    /// The visible row (0 is the first visible row) at a point, or None if the point isn't over the list's rows.
+    /// Note: The thin divider below a row counts as part of that row, so there are no dead strips between rows
+    pub fn get_list_row_index_at(&self, point_xy: (i32, i32)) -> Option<usize> {
+        if !self.list_rect.contains_xy(point_xy) {
+            return None;
+        }
+        let row_index = ((point_xy.1 - self.list_rect.y) / LIST_ROW_PITCH) as usize;
+        (row_index < self.num_list_rows).then_some(row_index)
+    }
+
     /// The thin gap above the row at `row_index`, where a divider goes (so gap 0 is the empty space above the list,
     /// and gap N is the divider between rows N-1 and N). A selected row's highlight reaches into the gaps on both sides
     pub fn get_list_gap_rect(&self, row_index: usize) -> Rect {
@@ -212,4 +227,32 @@ pub const fn get_total_border_thickness() -> i32 {
         return (sconf::BORDER_FOCUS_WIDTH + 2 * sconf::BORDER_BG_THICKNESS) as i32;
     }
     sconf::BORDER_BG_THICKNESS as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn points_map_to_list_rows() {
+        let regions = Layout::new().get_content_regions(0);
+        let list_rect = regions.list_rect;
+        let x = list_rect.x + 1;
+
+        assert_eq!(regions.get_list_row_index_at((x, list_rect.y)), Some(0));
+        assert_eq!(
+            regions.get_list_row_index_at((x, list_rect.y + LIST_ROW_PITCH - 1)),
+            Some(0)
+        ); // Divider is part of row
+        assert_eq!(
+            regions.get_list_row_index_at((x, list_rect.y + LIST_ROW_PITCH)),
+            Some(1)
+        );
+
+        // Outside the list's area, or below the last row
+        assert_eq!(regions.get_list_row_index_at((x, list_rect.y - 1)), None);
+        assert_eq!(regions.get_list_row_index_at((list_rect.x - 1, list_rect.y)), None);
+        let below_last_y = list_rect.y + regions.num_list_rows as i32 * LIST_ROW_PITCH;
+        assert_eq!(regions.get_list_row_index_at((x, below_last_y)), None);
+    }
 }

@@ -58,6 +58,10 @@ pub enum WaylandEvent {
         delay: i32,
     },
     PointerScroll(i32), // Mouse wheel scrolled enough to move this many rows (negative is up)
+    PointerReleased {
+        button: u32,     // A Linux evdev code, see `wl_pointer::BTN_LEFT`
+        pos: (i32, i32), // In buffer pixels, relative to the window's top-left corner
+    },
 }
 
 pub struct WaylandWindow {
@@ -66,10 +70,11 @@ pub struct WaylandWindow {
     buffer_id: u32,
     layer_surface_id: u32,
     seat_id: u32,
-    keyboard_id: u32,       // 0 until the seat reports that it has a keyboard
-    pointer_id: u32,        // 0 until the seat reports that it has a pointer (mouse)
-    scroll_rows: f32,       // Fractional rows scrolled but not yet applied
-    frame_callback_id: u32, // 0 unless a frame is pending (from `present()` until the compositor's frame callback)
+    keyboard_id: u32,        // 0 until the seat reports that it has a keyboard
+    pointer_id: u32,         // 0 until the seat reports that it has a pointer (mouse)
+    pointer_pos: (i32, i32), // Last known pointer position, in buffer pixels
+    scroll_rows: f32,        // Fractional rows scrolled but not yet applied
+    frame_callback_id: u32,  // 0 unless a frame is pending (from `present()` until the compositor's frame callback)
     /// Set once the first `configure` is acked; before that, attaching a buffer is a protocol error.
     configured: bool,
 }
@@ -109,6 +114,7 @@ impl WaylandWindow {
             seat_id,
             keyboard_id: 0,
             pointer_id: 0,
+            pointer_pos: (0, 0),
             scroll_rows: 0.0,
             frame_callback_id: 0,
             configured: false,
@@ -187,6 +193,29 @@ impl WaylandWindow {
         const FIXED_POINT_TO_ROWS: f32 = sconf::SCROLLWHEEL_SPEED_FACTOR / (256.0 * 10.0);
 
         match event.opcode {
+            // Note: We only remember where the pointer is (instead of sending an event per movement), since nothing
+            // reacts to hovering yet. Positions are fixed-point, and the shift drops the fractional bits
+            wl_pointer::EVT_ENTER => {
+                let (_serial, _surface) = (event.read_uint(), event.read_object());
+                self.pointer_pos = (event.read_int() >> 8, event.read_int() >> 8);
+                None
+            }
+            wl_pointer::EVT_MOTION => {
+                let _time = event.read_uint();
+                self.pointer_pos = (event.read_int() >> 8, event.read_int() >> 8);
+                None
+            }
+            wl_pointer::EVT_BUTTON => {
+                let (_serial, _time, button, state) = (
+                    event.read_uint(),
+                    event.read_uint(),
+                    event.read_uint(),
+                    event.read_uint(),
+                );
+                // Note: While a button is held, the pointer keeps reporting positions even outside our window
+                (state == wl_pointer::BUTTON_STATE_RELEASED)
+                    .then_some(WaylandEvent::PointerReleased { button, pos: self.pointer_pos })
+            }
             wl_pointer::EVT_AXIS => {
                 let (_time, axis, fixed_value) = (event.read_uint(), event.read_uint(), event.read_int());
                 if axis != wl_pointer::AXIS_VERTICAL_SCROLL {

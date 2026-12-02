@@ -47,6 +47,8 @@ pub mod wl_pointer {
     pub const EVT_BUTTON: u16 = 3; // (serial: uint, time: uint, button: uint, state: uint)
     pub const EVT_AXIS: u16 = 4; // (time: uint, axis: uint, value: fixed). Scrolling, positive value is down/right
     pub const AXIS_VERTICAL_SCROLL: u32 = 0; // (horizontal is 1)
+    pub const BUTTON_STATE_RELEASED: u32 = 0; // (pressed is 1)
+    pub const BTN_LEFT: u32 = 0x110; // Buttons are Linux evdev codes (see linux/input-event-codes.h). Right is 0x111
 }
 
 pub mod wl_compositor {
