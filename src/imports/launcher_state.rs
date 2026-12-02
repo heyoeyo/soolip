@@ -419,10 +419,10 @@ impl LauncherState {
     }
 
     /// The wheel scrolled `rows` rows (negative is up) with the pointer at `pos`. Over the list, the view scrolls and
-    /// the row under the pointer (or the last visible one, if it's over empty space) is selected, so the highlight
-    /// stays on screen. Elsewhere the selection moves instead, like the arrow keys (but without wrapping around)
+    /// the row under the pointer is selected, so the highlight stays on screen. Elsewhere (including empty list
+    /// space) the selection moves instead, like the arrow keys (but without wrapping around)
     pub fn on_pointer_scroll(&mut self, rows: isize, pos: (i32, i32)) {
-        let (PointerTarget::Row(slot) | PointerTarget::EmptyRow(slot)) = self.get_pointer_target(pos) else {
+        let PointerTarget::Row(slot) = self.get_pointer_target(pos) else {
             self.apply_pointer_action(PointerAction::ScrollSelection(rows));
             return;
         };
