@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
 
 use crate::imports;
-use imports::config::shared as sconf;
+use imports::config::{debug, shared as sconf};
 use imports::layout::Rect;
 use imports::pixel_buffer::{self, PixelBuffer};
 use imports::system_access::show_notification;
@@ -57,6 +57,10 @@ pub enum WaylandEvent {
         rate: i32,
         delay: i32,
     },
+    PointerMoved {
+        pos: (i32, i32),
+    },
+    PointerLeave,
     PointerScroll(i32), // Mouse wheel scrolled enough to move this many rows (negative is up)
     PointerReleased {
         button: u32,     // A Linux evdev code, see `wl_pointer::BTN_LEFT`
@@ -193,17 +197,22 @@ impl WaylandWindow {
         const FIXED_POINT_TO_ROWS: f32 = sconf::SCROLLWHEEL_SPEED_FACTOR / (256.0 * 10.0);
 
         match event.opcode {
-            // Note: We only remember where the pointer is (instead of sending an event per movement), since nothing
-            // reacts to hovering yet. Positions are fixed-point, and the shift drops the fractional bits
+            // Note: Positions are fixed-point, and the shift drops the fractional bits
+            // Entering only remembers the position (no event), so a window that opens under a resting mouse doesn't
+            // grab the selection from the keyboard. Only real movement counts as hovering
             wl_pointer::EVT_ENTER => {
                 let (_serial, _surface) = (event.read_uint(), event.read_object());
                 self.pointer_pos = (event.read_int() >> 8, event.read_int() >> 8);
                 None
             }
+            wl_pointer::EVT_LEAVE => Some(WaylandEvent::PointerLeave),
             wl_pointer::EVT_MOTION => {
                 let _time = event.read_uint();
                 self.pointer_pos = (event.read_int() >> 8, event.read_int() >> 8);
-                None
+                if debug::PRINT_MOUSE_XY_EVENTS {
+                    println!("MOUSE XY: {:?}", self.pointer_pos);
+                }
+                Some(WaylandEvent::PointerMoved { pos: self.pointer_pos })
             }
             wl_pointer::EVT_BUTTON => {
                 let (_serial, _time, button, state) = (

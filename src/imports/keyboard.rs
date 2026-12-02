@@ -225,6 +225,7 @@ pub enum KeyAction {
     ScrollRowsNoWrap(isize),
     ClickQuery(i32),
     ClickVisibleRow(usize),
+    HoverVisibleRow(usize),
     ScrollToStart,
     ScrollToEnd,
     SnapToVisibleStart,

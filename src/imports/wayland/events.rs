@@ -50,6 +50,8 @@ impl LauncherState {
                 self.key_data.on_modifiers(depressed, latched, locked, group)
             }
             WaylandEvent::RepeatInfo { rate, delay } => self.key_data.on_repeat_info(rate, delay),
+            WaylandEvent::PointerMoved { pos } => self.on_pointer_moved(pos),
+            WaylandEvent::PointerLeave => self.on_pointer_leave(),
             WaylandEvent::PointerScroll(rows) => self.apply_action(&KeyAction::ScrollRowsNoWrap(rows as isize)),
             WaylandEvent::PointerReleased { button, pos } => self.on_pointer_released(button, pos),
         }

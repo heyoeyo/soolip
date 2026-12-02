@@ -25,6 +25,7 @@ pub struct LauncherState {
     ui_kind: UiKind,
     renderer: Renderer,
     redraw_flags: RedrawFlags,
+    last_hovered_slot: Option<usize>, // The list slot the pointer last moved onto (None after it leaves the window)
     last_drawn_selection: Option<ListSelection>,
     last_drawn_row_keys: Vec<Option<u32>>, // What each visible list slot showed at the last draw
     last_drawn_selected_row_key: Option<u32>, // The key of the selected row at the last draw (what the footer shows)
@@ -52,6 +53,7 @@ impl LauncherState {
             ui_kind,
             renderer,
             redraw_flags: RedrawFlags::NONE,
+            last_hovered_slot: None,
             last_drawn_selection: None,
             last_drawn_row_keys: Vec::new(),
             last_drawn_selected_row_key: None,
@@ -265,6 +267,12 @@ impl LauncherState {
                     .change_selection(SelectionChangeRequest::ToVisibleRow(*slot));
                 self.apply_action(&KeyAction::Enter);
             }
+            KeyAction::HoverVisibleRow(slot) => {
+                mode_redraw_flags = self
+                    .mode_data
+                    .get_mut()
+                    .change_selection(SelectionChangeRequest::ToVisibleRow(*slot));
+            }
             KeyAction::ScrollToStart => {
                 mode_redraw_flags = self
                     .mode_data
@@ -369,6 +377,30 @@ impl LauncherState {
         if !redraw_flags.is_empty() {
             self.request_redraw(redraw_flags);
         }
+    }
+
+    /// The pointer moved to `pos`. Moving onto a different filled row selects it. Only a change of row counts, so
+    /// jitter within a row can't take the selection back after the keyboard moved it
+    pub fn on_pointer_moved(&mut self, pos: (i32, i32)) {
+        let mode = self.mode_data.get_mut();
+        let slot = mode
+            .get_content_regions()
+            .get_list_row_index_at(pos)
+            .filter(|&slot| slot < mode.get_num_visible_rows());
+        // Note: Header, query and empty space leave the selection (and the remembered row) alone
+        let Some(slot) = slot else {
+            return;
+        };
+        if self.last_hovered_slot == Some(slot) {
+            return;
+        }
+        self.last_hovered_slot = Some(slot);
+        self.apply_action(&KeyAction::HoverVisibleRow(slot));
+    }
+
+    /// The pointer left the window, so the next row it moves onto counts as new
+    pub fn on_pointer_leave(&mut self) {
+        self.last_hovered_slot = None;
     }
 
     /// A mouse button was released with the pointer at `pos` (in buffer pixels). Clicks act on release (where the

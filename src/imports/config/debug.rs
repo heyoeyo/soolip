@@ -12,6 +12,7 @@ pub enum FooterStat {
 pub const FOOTER_STAT: FooterStat = FooterStat::ItemCount;
 pub const PRINT_ROW_TIMES: bool = false;
 pub const PRINT_REDRAW_FLAGS: bool = false;
+pub const PRINT_MOUSE_XY_EVENTS: bool = false;
 
 pub const PRINT_LOAD_TIMES: bool = false;
 pub const PRINT_GLYPH_CACHE_STATS: bool = false;
