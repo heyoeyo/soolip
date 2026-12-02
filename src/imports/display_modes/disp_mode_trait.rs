@@ -66,6 +66,12 @@ pub trait Mode {
         RedrawFlags::NONE
     }
 
+    /// The header was clicked at `pos` (in buffer pixels). Returns which parts of the display changed (so need a
+    /// redraw). The query is passed along because this may change what the list shows. By default nothing happens
+    fn on_header_clicked(&mut self, _pos: (i32, i32), _query_str: &str) -> RedrawFlags {
+        RedrawFlags::NONE
+    }
+
     /// Ctrl+S was pressed (save the selected entry, e.g. as a clipboard favorite). Returns true if anything changed
     /// (so a redraw is needed). The query is passed along because this may change what the list shows. By default
     /// nothing happens

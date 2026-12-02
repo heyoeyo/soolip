@@ -6,7 +6,8 @@ pub enum PointerAction {
         num_rows_to_scroll: isize,
         select_slot: usize,
     },
-    ClickQuery(i32), // Carries the click's x position
+    ClickQuery(i32),         // Carries the click's x position
+    ClickHeader((i32, i32)), // Carries the click's position
     ClickVisibleRow(usize),
     HoverVisibleRow(usize),
 }

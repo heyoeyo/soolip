@@ -376,6 +376,10 @@ impl LauncherState {
                 is_caret_moved = user_input.set_cursor_idx(caret_idx);
                 self.mode_data.get_mut().on_query_clicked(user_input.as_str())
             }
+            PointerAction::ClickHeader(pos) => self
+                .mode_data
+                .get_mut()
+                .on_header_clicked(pos, self.user_input.as_str()),
             PointerAction::ClickVisibleRow(slot) => {
                 // Note: Enter acts on the selected row, so select it first. If Enter doesn't exit, the selection
                 // change still needs drawing
@@ -453,9 +457,15 @@ impl LauncherState {
             return;
         }
 
+        // Clicking the header is up to the mode (e.g. the clipboard's tabs)
+        let mode = self.mode_data.get_mut();
+        if mode.get_content_regions().header_rect.contains_xy(pos) {
+            self.apply_pointer_action(PointerAction::ClickHeader(pos));
+            return;
+        }
+
         // Clicking a row that has something in it acts like pressing Enter on it
         // Note: Empty slots must be skipped here, or Enter would act on whatever was already selected
-        let mode = self.mode_data.get_mut();
         let Some(slot) = mode.get_content_regions().get_list_row_index_at(pos) else {
             return;
         };

@@ -481,7 +481,12 @@ impl ClipboardMode {
             .position(|&tab| tab == self.active_tab)
             .unwrap_or(0);
         let new_tab_idx = (tab_idx as isize + delta).rem_euclid(num_tabs) as usize;
-        self.active_tab = ClipboardTab::TABS[new_tab_idx];
+        self.set_tab(new_tab_idx, query_str);
+    }
+
+    /// Switches to the tab at `tab_idx` and re-filters the list
+    fn set_tab(&mut self, tab_idx: usize, query_str: &str) {
+        self.active_tab = ClipboardTab::TABS[tab_idx];
         self.tab_generation = self.tab_generation.wrapping_add(1);
         self.order_by_query(query_str);
     }
@@ -633,6 +638,25 @@ impl Mode for ClipboardMode {
         let is_focus_changed = !self.is_query_focused && !query_str.is_empty();
         self.is_query_focused |= !query_str.is_empty();
         RedrawFlags::HEADER.when(is_focus_changed)
+    }
+
+    /// Clicking a tab switches to it and hands the tabs focus (like using the arrows). Only the tab's column matters,
+    /// so a click anywhere down the header's height counts
+    fn on_header_clicked(&mut self, pos: (i32, i32), query_str: &str) -> RedrawFlags {
+        let Some(tab_idx) = (0..ClipboardTab::TABS.len()).find(|&tab_idx| {
+            let tab_rect = self.get_tab_rect(tab_idx);
+            pos.0 >= tab_rect.x && pos.0 < tab_rect.right()
+        }) else {
+            return RedrawFlags::NONE;
+        };
+
+        let is_focus_changed = self.is_query_focused;
+        self.is_query_focused = false;
+        if ClipboardTab::TABS[tab_idx] == self.active_tab {
+            return RedrawFlags::HEADER.when(is_focus_changed);
+        }
+        self.set_tab(tab_idx, query_str);
+        RedrawFlags::HEADER | RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER
     }
 
     /// Left/right steps through the tabs while they have focus. On an empty query (where the caret has nowhere to go)
@@ -1221,6 +1245,27 @@ mod tests {
         // Text is the last tab
         mode.on_horizontal_arrow(1, "a");
         assert_eq!(mode.order, [2]);
+    }
+
+    #[test]
+    fn clicking_a_tab_switches_to_it_and_focuses_the_tabs() {
+        let mut mode = mode_with_entries(&["https://a.example", "plain a"]);
+        mode.is_query_focused = true;
+        let file_tab_rect = mode.get_tab_rect(2);
+        let click_pos = (file_tab_rect.x + file_tab_rect.w / 2, file_tab_rect.y);
+
+        let tab_change_flags = RedrawFlags::HEADER | RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER;
+        assert_eq!(mode.on_header_clicked(click_pos, ""), tab_change_flags);
+        assert_eq!(mode.active_tab, super::ClipboardTab::File);
+        assert!(!mode.is_query_focused);
+
+        // Clicking the active tab again changes nothing (focus was already on the tabs)
+        assert_eq!(mode.on_header_clicked(click_pos, ""), RedrawFlags::NONE);
+
+        // Clicking the active tab while the query has focus only moves the focus
+        mode.is_query_focused = true;
+        assert_eq!(mode.on_header_clicked(click_pos, ""), RedrawFlags::HEADER);
+        assert!(!mode.is_query_focused);
     }
 
     #[test]
