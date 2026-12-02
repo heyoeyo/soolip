@@ -64,6 +64,7 @@ pub const DIVIDER_BGRA: [u8; 4] = [0, 0, 0, 255];
 // Input query settings
 pub const INPUT_PADDING_X: i32 = 20;
 pub const INPUT_HEIGHT: i32 = 64;
+pub const INPUT_RCLICK_ZONE_PERCENT: i32 = 25; // A right click this far in from the query area's right edge closes
 pub const INPUT_BG_BGRA: [u8; 4] = WINDOW_BG_BGRA;
 
 // Small tag drawn at the far right of the input box (e.g. 'off' when the clipboard daemon isn't running)

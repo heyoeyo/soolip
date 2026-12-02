@@ -9,7 +9,7 @@ use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
 use imports::list_selection::ListSelection;
 use imports::pixel_buffer::PixelBuffer;
-use imports::pointer::{PointerAction, PointerData};
+use imports::pointer::{PointerAction, PointerData, PointerTarget, get_pointer_target};
 use imports::redraw::{RedrawFlags, redraw_list_rows};
 use imports::renderer::Renderer;
 use imports::system_access::spawn_self;
@@ -370,6 +370,7 @@ impl LauncherState {
                 .mode_data
                 .get_mut()
                 .change_selection(SelectionChangeRequest::ScrollViewport { num_rows_to_scroll, select_slot }),
+            PointerAction::Close => self.quit(),
             PointerAction::ClickQuery(click_x) => {
                 let user_input = &mut self.user_input;
                 let caret_idx = self.renderer.get_query_caret_idx_at(user_input.as_str(), click_x);
@@ -408,13 +409,8 @@ impl LauncherState {
     /// The pointer moved to `pos`. Moving onto a different filled row selects it. Only a change of row counts, so
     /// jitter within a row can't take the selection back after the keyboard moved it
     pub fn on_pointer_moved(&mut self, pos: (i32, i32)) {
-        let mode = self.mode_data.get_mut();
-        let slot = mode
-            .get_content_regions()
-            .get_list_row_index_at(pos)
-            .filter(|&slot| slot < mode.get_num_visible_rows());
         // Note: Header, query and empty space leave the selection (and the remembered row) alone
-        let Some(slot) = slot else {
+        let PointerTarget::Row(slot) = self.get_pointer_target(pos) else {
             return;
         };
         if self.pointer_data.set_hovered_slot(slot) {
@@ -426,12 +422,7 @@ impl LauncherState {
     /// the row under the pointer (or the last visible one, if it's over empty space) is selected, so the highlight
     /// stays on screen. Elsewhere the selection moves instead, like the arrow keys (but without wrapping around)
     pub fn on_pointer_scroll(&mut self, rows: isize, pos: (i32, i32)) {
-        let Some(slot) = self
-            .mode_data
-            .get_mut()
-            .get_content_regions()
-            .get_list_row_index_at(pos)
-        else {
+        let (PointerTarget::Row(slot) | PointerTarget::EmptyRow(slot)) = self.get_pointer_target(pos) else {
             self.apply_pointer_action(PointerAction::ScrollSelection(rows));
             return;
         };
@@ -447,31 +438,33 @@ impl LauncherState {
     /// A mouse button was released with the pointer at `pos` (in buffer pixels). Clicks act on release (where the
     /// press started doesn't matter), so the user can cancel a mistaken press by dragging off the list first
     pub fn on_pointer_released(&mut self, button: u32, pos: (i32, i32)) {
-        if button != wl_pointer::BTN_LEFT {
-            return;
-        }
-
-        // Clicking anywhere in the query area moves the caret (only the x position matters)
-        if self.renderer.layout.input.contains_xy(pos) {
-            self.apply_pointer_action(PointerAction::ClickQuery(pos.0));
-            return;
-        }
-
-        // Clicking the header is up to the mode (e.g. the clipboard's tabs)
-        let mode = self.mode_data.get_mut();
-        if mode.get_content_regions().header_rect.contains_xy(pos) {
-            self.apply_pointer_action(PointerAction::ClickHeader(pos));
-            return;
-        }
-
-        // Clicking a row that has something in it acts like pressing Enter on it
-        // Note: Empty slots must be skipped here, or Enter would act on whatever was already selected
-        let Some(slot) = mode.get_content_regions().get_list_row_index_at(pos) else {
-            return;
+        let target = self.get_pointer_target(pos);
+        let action = match (button, target) {
+            // A right click in the right-most part of the query area closes (like pressing Escape)
+            (wl_pointer::BTN_RIGHT, PointerTarget::QueryCloseZone) => PointerAction::Close,
+            // Clicking anywhere in the query area moves the caret (only the x position matters)
+            (wl_pointer::BTN_LEFT, PointerTarget::Query | PointerTarget::QueryCloseZone) => {
+                PointerAction::ClickQuery(pos.0)
+            }
+            // Clicking the header is up to the mode (e.g. the clipboard's tabs)
+            (wl_pointer::BTN_LEFT, PointerTarget::Header) => PointerAction::ClickHeader(pos),
+            // Clicking a row that has something in it acts like pressing Enter on it
+            // Note: Empty slots are a separate target, or Enter would act on whatever was already selected
+            (wl_pointer::BTN_LEFT, PointerTarget::Row(slot)) => PointerAction::ClickVisibleRow(slot),
+            _ => return,
         };
-        if slot < mode.get_num_visible_rows() {
-            self.apply_pointer_action(PointerAction::ClickVisibleRow(slot));
-        }
+        self.apply_pointer_action(action);
+    }
+
+    /// What's under the pointer at `pos` (in buffer pixels) for the active mode
+    fn get_pointer_target(&mut self, pos: (i32, i32)) -> PointerTarget {
+        let mode = self.mode_data.get_mut();
+        get_pointer_target(
+            pos,
+            self.renderer.layout.input,
+            &mode.get_content_regions(),
+            mode.get_num_visible_rows(),
+        )
     }
 
     /// Marks the content as changed and draws immediately if the window can show a
