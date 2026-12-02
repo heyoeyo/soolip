@@ -4,7 +4,6 @@
 use std::time::Instant;
 
 use crate::imports;
-use imports::keyboard::KeyAction;
 use imports::launcher_state::LauncherState;
 use imports::wayland::window::WaylandEvent;
 
@@ -52,7 +51,7 @@ impl LauncherState {
             WaylandEvent::RepeatInfo { rate, delay } => self.key_data.on_repeat_info(rate, delay),
             WaylandEvent::PointerMoved { pos } => self.on_pointer_moved(pos),
             WaylandEvent::PointerLeave => self.on_pointer_leave(),
-            WaylandEvent::PointerScroll(rows) => self.apply_action(&KeyAction::ScrollRowsNoWrap(rows as isize)),
+            WaylandEvent::PointerScroll { rows, pos } => self.on_pointer_scroll(rows as isize, pos),
             WaylandEvent::PointerReleased { button, pos } => self.on_pointer_released(button, pos),
         }
     }

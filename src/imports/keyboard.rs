@@ -225,6 +225,10 @@ pub enum KeyAction {
     ScrollRowsNoWrap(isize),
     ClickQuery(i32),
     ClickVisibleRow(usize),
+    ScrollViewport {
+        num_rows_to_scroll: isize,
+        select_slot: usize,
+    },
     HoverVisibleRow(usize),
     ScrollToStart,
     ScrollToEnd,

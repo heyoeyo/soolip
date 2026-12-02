@@ -7,6 +7,10 @@ pub enum SelectionChangeRequest {
     ToVisibleStart,      // First row on screen (no scrolling)
     ToVisibleEnd,        // Last row on screen
     ToVisibleRow(usize), // The row in this on-screen slot (0 is the first visible row). Ignored if the slot is empty
+    ScrollViewport {
+        num_rows_to_scroll: isize,
+        select_slot: usize,
+    },
 }
 
 /// Which row of a list is selected, and how far the list is scrolled to keep that row on screen.
@@ -87,7 +91,27 @@ impl ListSelection {
             SelectionChangeRequest::ToVisibleStart => self.move_to_visible_start(count, visible_rows),
             SelectionChangeRequest::ToVisibleEnd => self.move_to_visible_end(count, visible_rows),
             SelectionChangeRequest::ToVisibleRow(slot) => self.move_to_visible_row(slot, count, visible_rows),
+            SelectionChangeRequest::ScrollViewport { num_rows_to_scroll: rows, select_slot } => {
+                self.scroll_viewport(rows, select_slot, count, visible_rows)
+            }
         }
+    }
+
+    /// Scrolls the view by `rows` (negative is up, stopping at the ends), then selects the row in on-screen slot
+    /// `select_slot`, clamped to the last row on screen. Returns true if the selection or scroll changed.
+    pub fn scroll_viewport(&mut self, rows: isize, select_slot: usize, count: usize, visible_rows: usize) -> bool {
+        if count == 0 {
+            return false;
+        }
+        let visible_count = visible_rows.max(1);
+        let old_scroll = self.scroll_offset_idx;
+        let max_scroll = count.saturating_sub(visible_count);
+        self.scroll_offset_idx = self.scroll_offset_idx.saturating_add_signed(rows).min(max_scroll);
+
+        let num_on_screen = (count - self.scroll_offset_idx).min(visible_count);
+        let slot = select_slot.min(num_on_screen - 1);
+        let is_selection_changed = self.select_row(self.scroll_offset_idx + slot, visible_rows);
+        is_selection_changed || self.scroll_offset_idx != old_scroll
     }
 
     /// Moves the selection by `delta` rows (negative is up). Returns true if the selection changed.
@@ -219,6 +243,29 @@ mod tests {
         let mut short = ListSelection::new();
         assert!(!short.move_to_visible_row(2, 2, 3));
         assert_eq!(short.get_selected(), Some(0));
+    }
+
+    #[test]
+    fn viewport_scroll_keeps_the_selection_on_screen() {
+        // 10 rows, 3 visible. Scrolling down 2 with the mouse on slot 1 selects row 3
+        let mut selection = ListSelection::new();
+        assert!(selection.scroll_viewport(2, 1, 10, 3));
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(3), 2));
+
+        // Stops at the ends, but still selects under the mouse
+        assert!(selection.scroll_viewport(100, 2, 10, 3));
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(9), 7));
+        assert!(selection.scroll_viewport(1, 0, 10, 3));
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(7), 7));
+        assert!(!selection.scroll_viewport(1, 0, 10, 3));
+        assert!(selection.scroll_viewport(-100, 1, 10, 3));
+        assert_eq!((selection.get_selected(), selection.get_scroll()), (Some(1), 0));
+
+        // A slot past the last filled row clamps to the last row on screen
+        let mut short = ListSelection::new();
+        assert!(short.scroll_viewport(0, 2, 2, 3));
+        assert_eq!(short.get_selected(), Some(1));
+        assert!(!ListSelection::new().scroll_viewport(1, 0, 0, 3));
     }
 
     #[test]

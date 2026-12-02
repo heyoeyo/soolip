@@ -61,7 +61,10 @@ pub enum WaylandEvent {
         pos: (i32, i32),
     },
     PointerLeave,
-    PointerScroll(i32), // Mouse wheel scrolled enough to move this many rows (negative is up)
+    PointerScroll {
+        rows: i32,       // Mouse wheel scrolled enough to move this many rows (negative is up)
+        pos: (i32, i32), // Where the pointer was, in buffer pixels
+    },
     PointerReleased {
         button: u32,     // A Linux evdev code, see `wl_pointer::BTN_LEFT`
         pos: (i32, i32), // In buffer pixels, relative to the window's top-left corner
@@ -240,7 +243,8 @@ impl WaylandWindow {
                 self.scroll_rows += scrolled_rows;
                 let whole_rows = self.scroll_rows.trunc();
                 self.scroll_rows -= whole_rows; // Keep the fractional part for the next event
-                (whole_rows != 0.0).then_some(WaylandEvent::PointerScroll(whole_rows as i32))
+                (whole_rows != 0.0)
+                    .then_some(WaylandEvent::PointerScroll { rows: whole_rows as i32, pos: self.pointer_pos })
             }
             _ => None,
         }

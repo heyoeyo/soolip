@@ -253,6 +253,15 @@ impl LauncherState {
                     .get_mut()
                     .change_selection(SelectionChangeRequest::JumpRowsNoWrap(*delta));
             }
+            KeyAction::ScrollViewport { num_rows_to_scroll: rows, select_slot } => {
+                mode_redraw_flags = self
+                    .mode_data
+                    .get_mut()
+                    .change_selection(SelectionChangeRequest::ScrollViewport {
+                        num_rows_to_scroll: *rows,
+                        select_slot: *select_slot,
+                    });
+            }
             KeyAction::ClickQuery(click_x) => {
                 let caret_idx = self.renderer.get_query_caret_idx_at(user_input.as_str(), *click_x);
                 is_caret_moved = user_input.set_cursor_idx(caret_idx);
@@ -396,6 +405,23 @@ impl LauncherState {
         }
         self.last_hovered_slot = Some(slot);
         self.apply_action(&KeyAction::HoverVisibleRow(slot));
+    }
+
+    /// The wheel scrolled `rows` rows (negative is up) with the pointer at `pos`. Over the list, the view scrolls and
+    /// the row under the pointer (or the last visible one, if it's over empty space) is selected, so the highlight
+    /// stays on screen. Elsewhere the selection moves instead, like the arrow keys (but without wrapping around)
+    pub fn on_pointer_scroll(&mut self, rows: isize, pos: (i32, i32)) {
+        let Some(slot) = self
+            .mode_data
+            .get_mut()
+            .get_content_regions()
+            .get_list_row_index_at(pos)
+        else {
+            self.apply_action(&KeyAction::ScrollRowsNoWrap(rows));
+            return;
+        };
+        self.last_hovered_slot = Some(slot); // The row under the pointer is now selected, so it isn't a 'new' hover
+        self.apply_action(&KeyAction::ScrollViewport { num_rows_to_scroll: rows, select_slot: slot });
     }
 
     /// The pointer left the window, so the next row it moves onto counts as new
