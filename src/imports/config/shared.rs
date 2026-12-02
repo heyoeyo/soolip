@@ -4,8 +4,11 @@ use std::time::Duration;
 pub const DISPLAY_WIDTH: i32 = 768;
 pub const NUM_ROWS: usize = 8;
 pub const WINDOW_BG_BGRA: [u8; 4] = [65, 65, 65, 255];
+
+// Input settings
 pub const DEFAULT_REPEAT_DELAY: Duration = Duration::from_millis(400);
 pub const DEFAULT_REPEAT_INTERVAL: Duration = Duration::from_millis(100);
+pub const SCROLLWHEEL_SPEED_FACTOR: f32 = 1.0;
 
 // Shared text colors
 pub const ACCENT_BGR: [u8; 3] = [100, 170, 225];

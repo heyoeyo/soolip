@@ -244,6 +244,12 @@ impl LauncherState {
                     .get_mut()
                     .change_selection(SelectionChangeRequest::JumpRows(*delta));
             }
+            KeyAction::ScrollRowsNoWrap(delta) => {
+                mode_redraw_flags = self
+                    .mode_data
+                    .get_mut()
+                    .change_selection(SelectionChangeRequest::JumpRowsNoWrap(*delta));
+            }
             KeyAction::ScrollToStart => {
                 mode_redraw_flags = self
                     .mode_data

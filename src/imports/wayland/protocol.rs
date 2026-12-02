@@ -33,9 +33,20 @@ pub mod wl_callback {
 
 pub mod wl_seat {
     pub const NAME: &str = "wl_seat";
-    pub const REQ_GET_KEYBOARD: u16 = 1; // (id: new_id). get_pointer is 0, get_touch is 2
+    pub const REQ_GET_POINTER: u16 = 0; // (id: new_id)
+    pub const REQ_GET_KEYBOARD: u16 = 1; // (id: new_id). get_touch is 2
     pub const EVT_CAPABILITIES: u16 = 0; // (capabilities: uint bitmask)
-    pub const CAPABILITY_KEYBOARD: u32 = 2; // A bit in the capabilities (pointer is 1, touch is 4)
+    pub const CAPABILITY_POINTER: u32 = 1; // A bit in the capabilities (keyboard is 2, touch is 4)
+    pub const CAPABILITY_KEYBOARD: u32 = 2;
+}
+
+pub mod wl_pointer {
+    pub const EVT_ENTER: u16 = 0; // (serial: uint, surface: object, x: fixed, y: fixed)
+    pub const EVT_LEAVE: u16 = 1; // (serial: uint, surface: object)
+    pub const EVT_MOTION: u16 = 2; // (time: uint, x: fixed, y: fixed)
+    pub const EVT_BUTTON: u16 = 3; // (serial: uint, time: uint, button: uint, state: uint)
+    pub const EVT_AXIS: u16 = 4; // (time: uint, axis: uint, value: fixed). Scrolling, positive value is down/right
+    pub const AXIS_VERTICAL_SCROLL: u32 = 0; // (horizontal is 1)
 }
 
 pub mod wl_compositor {
@@ -214,6 +225,12 @@ pub fn request_frame_callback(conn: &mut Connection, surface_id: u32) -> u32 {
 
 pub fn commit(conn: &mut Connection, surface_id: u32) {
     conn.request(surface_id, wl_surface::REQ_COMMIT);
+}
+
+pub fn get_pointer(conn: &mut Connection, seat_id: u32) -> u32 {
+    let pointer_id = conn.alloc_id();
+    conn.request(seat_id, wl_seat::REQ_GET_POINTER).object(pointer_id);
+    pointer_id
 }
 
 pub fn get_keyboard(conn: &mut Connection, seat_id: u32) -> u32 {

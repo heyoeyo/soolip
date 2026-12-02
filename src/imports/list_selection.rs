@@ -1,6 +1,7 @@
 /// A way to indicate a selection change to a list
 pub enum SelectionChangeRequest {
     JumpRows(isize),
+    JumpRowsNoWrap(isize),
     ToStart,
     ToEnd,
     ToVisibleStart, // First row on screen (no scrolling)
@@ -79,6 +80,7 @@ impl ListSelection {
     pub fn apply(&mut self, request: SelectionChangeRequest, count: usize, visible_rows: usize) -> bool {
         match request {
             SelectionChangeRequest::JumpRows(delta) => self.move_by(delta, count, visible_rows),
+            SelectionChangeRequest::JumpRowsNoWrap(delta) => self.move_by_nowrap(delta, count, visible_rows),
             SelectionChangeRequest::ToStart => self.move_to_start(count, visible_rows),
             SelectionChangeRequest::ToEnd => self.move_to_end(count, visible_rows),
             SelectionChangeRequest::ToVisibleStart => self.move_to_visible_start(count, visible_rows),
@@ -88,6 +90,15 @@ impl ListSelection {
 
     /// Moves the selection by `delta` rows (negative is up). Returns true if the selection changed.
     pub fn move_by(&mut self, delta: isize, count: usize, visible_rows: usize) -> bool {
+        self.move_by_inner(delta, count, visible_rows, true)
+    }
+
+    /// Like `move_by`, but a single step at either end stays there instead of wrapping around
+    pub fn move_by_nowrap(&mut self, delta: isize, count: usize, visible_rows: usize) -> bool {
+        self.move_by_inner(delta, count, visible_rows, false)
+    }
+
+    fn move_by_inner(&mut self, delta: isize, count: usize, visible_rows: usize, wrap_single_steps: bool) -> bool {
         if count == 0 || delta == 0 {
             return false;
         }
@@ -97,7 +108,7 @@ impl ListSelection {
             None if delta > 0 => delta - 1,
             None => count as isize + delta,
         };
-        let new_idx = if delta.abs() == 1 {
+        let new_idx = if wrap_single_steps && delta.abs() == 1 {
             target_idx.rem_euclid(count as isize)
         } else {
             target_idx.clamp(0, last_idx)
@@ -155,6 +166,25 @@ mod tests {
         assert!(!selection.move_by(5, 3, 3));
         assert!(selection.move_by(-5, 3, 3));
         assert_eq!(selection.get_selected(), Some(0));
+    }
+
+    #[test]
+    fn clamped_steps_stop_at_the_ends() {
+        let mut selection = ListSelection::new();
+        assert!(!selection.move_by_nowrap(-1, 3, 3));
+        assert_eq!(selection.get_selected(), Some(0));
+        assert!(selection.move_by_nowrap(1, 3, 3));
+        assert!(selection.move_by_nowrap(1, 3, 3));
+        assert!(!selection.move_by_nowrap(1, 3, 3));
+        assert_eq!(selection.get_selected(), Some(2));
+
+        // From nothing selected, a step down picks the first row and a step up picks the last
+        selection.clear();
+        assert!(selection.move_by_nowrap(1, 3, 3));
+        assert_eq!(selection.get_selected(), Some(0));
+        selection.clear();
+        assert!(selection.move_by_nowrap(-1, 3, 3));
+        assert_eq!(selection.get_selected(), Some(2));
     }
 
     #[test]

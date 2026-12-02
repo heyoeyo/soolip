@@ -222,6 +222,7 @@ pub enum KeyAction {
     Enter,
     AltEnter,
     ScrollRows(isize),
+    ScrollRowsNoWrap(isize),
     ScrollToStart,
     ScrollToEnd,
     SnapToVisibleStart,

@@ -13,13 +13,14 @@ use std::time::{Duration, Instant};
 use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
 
 use crate::imports;
+use imports::config::shared as sconf;
 use imports::layout::Rect;
 use imports::pixel_buffer::{self, PixelBuffer};
 use imports::system_access::show_notification;
 use imports::wayland::connection::{Connection, Event};
 use imports::wayland::protocol::{
-    self, BindError, Globals, wl_callback, wl_compositor, wl_keyboard, wl_seat, wl_shm, zwlr_layer_shell_v1,
-    zwlr_layer_surface_v1,
+    self, BindError, Globals, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_seat, wl_shm,
+    zwlr_layer_shell_v1, zwlr_layer_surface_v1,
 };
 
 const NO_LAYER_SHELL_MSG: &str = "Cannot open launcher! Compositor doesn't support wlr-layer-shell";
@@ -56,6 +57,7 @@ pub enum WaylandEvent {
         rate: i32,
         delay: i32,
     },
+    PointerScroll(i32), // Mouse wheel scrolled enough to move this many rows (negative is up)
 }
 
 pub struct WaylandWindow {
@@ -65,6 +67,8 @@ pub struct WaylandWindow {
     layer_surface_id: u32,
     seat_id: u32,
     keyboard_id: u32,       // 0 until the seat reports that it has a keyboard
+    pointer_id: u32,        // 0 until the seat reports that it has a pointer (mouse)
+    scroll_rows: f32,       // Fractional rows scrolled but not yet applied
     frame_callback_id: u32, // 0 unless a frame is pending (from `present()` until the compositor's frame callback)
     /// Set once the first `configure` is acked; before that, attaching a buffer is a protocol error.
     configured: bool,
@@ -104,6 +108,8 @@ impl WaylandWindow {
             layer_surface_id,
             seat_id,
             keyboard_id: 0,
+            pointer_id: 0,
+            scroll_rows: 0.0,
             frame_callback_id: 0,
             configured: false,
         };
@@ -157,15 +163,48 @@ impl WaylandWindow {
             (event.opcode == wl_callback::EVT_DONE).then_some(WaylandEvent::FrameDone)
         } else if event.object_id == self.keyboard_id {
             self.translate_keyboard_event(event)
+        } else if event.object_id == self.pointer_id {
+            self.translate_pointer_event(event)
         } else if event.is(self.seat_id, wl_seat::EVT_CAPABILITIES) {
-            let has_keyboard = event.read_uint() & wl_seat::CAPABILITY_KEYBOARD != 0;
-            if has_keyboard && self.keyboard_id == 0 {
+            let capabilities = event.read_uint();
+            if capabilities & wl_seat::CAPABILITY_KEYBOARD != 0 && self.keyboard_id == 0 {
                 wayland_log!("Seat has a keyboard, binding it");
                 self.keyboard_id = protocol::get_keyboard(&mut self.conn, self.seat_id);
+            }
+            if capabilities & wl_seat::CAPABILITY_POINTER != 0 && self.pointer_id == 0 {
+                wayland_log!("Seat has a pointer, binding it");
+                self.pointer_id = protocol::get_pointer(&mut self.conn, self.seat_id);
             }
             None
         } else {
             None
+        }
+    }
+
+    fn translate_pointer_event(&mut self, mut event: Event) -> Option<WaylandEvent> {
+        // Wayland's fixed-point numbers have 8 fractional bits, so this turns a raw scroll value straight into rows
+        // -> The extra factor of 10.0 is for scaling the user-facing speed factor (to make the numbers nicer)
+        const FIXED_POINT_TO_ROWS: f32 = sconf::SCROLLWHEEL_SPEED_FACTOR / (256.0 * 10.0);
+
+        match event.opcode {
+            wl_pointer::EVT_AXIS => {
+                let (_time, axis, fixed_value) = (event.read_uint(), event.read_uint(), event.read_int());
+                if axis != wl_pointer::AXIS_VERTICAL_SCROLL {
+                    return None;
+                }
+
+                // Note: Wheels send big steps and touchpads send many small ones, so both are summed up until they
+                // add up to whole rows. A leftover from the other direction is dropped so reversing responds at once
+                let scrolled_rows = fixed_value as f32 * FIXED_POINT_TO_ROWS;
+                if scrolled_rows * self.scroll_rows < 0.0 {
+                    self.scroll_rows = 0.0;
+                }
+                self.scroll_rows += scrolled_rows;
+                let whole_rows = self.scroll_rows.trunc();
+                self.scroll_rows -= whole_rows; // Keep the fractional part for the next event
+                (whole_rows != 0.0).then_some(WaylandEvent::PointerScroll(whole_rows as i32))
+            }
+            _ => None,
         }
     }
 
