@@ -243,7 +243,6 @@ mod tests {
     use imports::config::shared as sconf;
     use imports::display_modes::SelectionChangeRequest;
     use imports::layout::{ContentRegions, Layout};
-    use imports::pixel_buffer::PixelBuffer;
     use imports::renderer::ModeIndicator;
     use imports::text_rendering::{Overflow, pick_text_color};
     use imports::user_input::UserTextInput;
@@ -312,53 +311,28 @@ mod tests {
         }
     }
 
-    /// A renderer over an in-memory buffer, with the window & footer backgrounds drawn (the parts of the shared
-    /// background that matter here), and a mode with the given selection
+    /// A renderer over in-memory buffers (with the shared background drawn), and a mode with the given selection
     fn make_renderer_and_mode(selection: ListSelection) -> (Renderer, TestMode) {
         let layout = Layout::new();
-        let display_buffer = PixelBuffer::new_anon(layout.size);
         let regions = layout.get_content_regions(0);
-        let mut renderer = Renderer::new(display_buffer, layout);
+        let mut renderer = Renderer::new_in_memory(layout);
         reset_background(&mut renderer);
         let row_ids = (0..NUM_TEST_ROWS as u32).collect();
         (renderer, TestMode { regions, selection, row_ids })
     }
 
-    /// Fills the window & footer backgrounds directly in the buffer
-    /// Note: The footer's blank flag is also reset, since the buffer was changed behind the renderer's back
+    /// Clears the content layer back to its blank state, like the start of a full redraw does
     fn reset_background(renderer: &mut Renderer) {
-        renderer.display_buffer.fill(sconf::WINDOW_BG_BGRA);
-        renderer.is_footer_text_blank = false;
-        renderer.clear_footer();
+        renderer.draw_shared_background(true);
     }
 
     /// Asserts every pixel that differs between `old_pixels` and the renderer's buffer is inside its damage rects
-    /// Note: This is the dangerous failure mode of damage tracking (changed pixels that never reach the screen)
     fn assert_changes_are_damaged(renderer: &Renderer, old_pixels: &[u8], context_str: &str) {
-        let width = renderer.layout.size.0 as usize;
-        let damage_rects = renderer.get_damage_rects();
-        let new_pixels = &renderer.display_buffer.pixels[..];
-        let row_len = width * 4;
-        for (y, (old_row, new_row)) in old_pixels
-            .chunks_exact(row_len)
-            .zip(new_pixels.chunks_exact(row_len))
-            .enumerate()
-        {
-            // Note: Whole unchanged rows are skipped with a fast compare, since nearly everything is unchanged
-            if old_row == new_row {
-                continue;
-            }
-            for (x, (old_px, new_px)) in old_row.chunks_exact(4).zip(new_row.chunks_exact(4)).enumerate() {
-                let (x, y) = (x as i32, y as i32);
-                let is_damaged = damage_rects
-                    .iter()
-                    .any(|rect| x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom());
-                assert!(
-                    old_px == new_px || is_damaged,
-                    "changed pixel ({x}, {y}) is outside the damage when moving {context_str}"
-                );
-            }
-        }
+        assert_eq!(
+            renderer.find_undamaged_change(old_pixels),
+            None,
+            "a changed pixel is outside the damage when moving {context_str}"
+        );
     }
 
     /// Selection with `row_idx` selected and the list scrolled as little as needed to show it

@@ -19,7 +19,7 @@ use imports::pixel_buffer::{self, PixelBuffer};
 use imports::system_access::show_notification;
 use imports::wayland::connection::{Connection, Event};
 use imports::wayland::protocol::{
-    self, BindError, Globals, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_seat, wl_shm,
+    self, BindError, Globals, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_seat, wl_shm, wl_subcompositor,
     zwlr_layer_shell_v1, zwlr_layer_surface_v1,
 };
 
@@ -30,6 +30,7 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(1); // For the compositor to
 // (e.g. a seat newer than v5 would also send `repeated` key events, which we don't want to deal with)
 const COMPOSITOR_VERSIONS: (u32, u32) = (4, 4); // damage_buffer needs v4
 const SHM_VERSIONS: (u32, u32) = (1, 1);
+const SUBCOMPOSITOR_VERSIONS: (u32, u32) = (1, 1);
 const SEAT_VERSIONS: (u32, u32) = (4, 5); // The keyboard's repeat_info needs v4
 const LAYER_SHELL_VERSIONS: (u32, u32) = (4, 4); // on_demand keyboard interactivity needs v4
 
@@ -71,10 +72,16 @@ pub enum WaylandEvent {
     },
 }
 
+/// The window is two layers: the background is the layer-shell surface itself (the whole window, redrawn rarely), and
+/// the content (everything inside the border that changes) is a subsurface on top of it, covering just the `overlay`
+/// part of the window. The content is a sync subsurface, so its updates show up together with the background's commit
 pub struct WaylandWindow {
     conn: Connection,
-    surface_id: u32,
-    buffer_id: u32,
+    surface_id: u32,         // The background (the layer surface's wl_surface)
+    buffer_id: u32,          // The background's buffer
+    content_surface_id: u32, // The content subsurface
+    content_buffer_id: u32,
+    content_origin_xy: (i32, i32), // Where the content layer sits in the window (and so how its damage is shifted)
     layer_surface_id: u32,
     seat_id: u32,
     keyboard_id: u32,        // 0 until the seat reports that it has a keyboard
@@ -87,10 +94,12 @@ pub struct WaylandWindow {
 }
 
 impl WaylandWindow {
-    /// Connects, creates the surface, gives it its layer-shell role and allocates its buffer.
-    /// Also returns the buffer's pixel memory to draw into. Exits if the compositor lacks what we need (e.g.
-    /// layer-shell), since there's nothing the launcher can do without it.
-    pub fn new(size: (i32, i32)) -> (Self, PixelBuffer) {
+    /// Connects, creates the surface, gives it its layer-shell role and allocates its buffers, for a window of `size`
+    /// whose content layer covers `overlay` (in window coordinates).
+    /// Also returns the pixel memory to draw into: first the background's, then the content's (which is transparent
+    /// until drawn on). Exits if the compositor lacks what we need (e.g. layer-shell), since there's nothing the
+    /// launcher can do without it.
+    pub fn new(size: (i32, i32), overlay: Rect) -> (Self, PixelBuffer, PixelBuffer) {
         let mut conn = Connection::connect().unwrap_or_else(|err| exit_with_error(&format!("Can't connect: {err}")));
         wayland_log!("Connected to Wayland server!");
 
@@ -98,6 +107,7 @@ impl WaylandWindow {
             .unwrap_or_else(|err| exit_with_error(&format!("Can't get the compositor's globals: {err}")));
         let compositor_id = bind_global(&mut conn, &globals, wl_compositor::NAME, COMPOSITOR_VERSIONS);
         let shm_id = bind_global(&mut conn, &globals, wl_shm::NAME, SHM_VERSIONS);
+        let subcompositor_id = bind_global(&mut conn, &globals, wl_subcompositor::NAME, SUBCOMPOSITOR_VERSIONS);
         // Note: Binding the seat is what makes the compositor send its capabilities (and so lets us get the keyboard)
         let seat_id = bind_global(&mut conn, &globals, wl_seat::NAME, SEAT_VERSIONS);
         let layer_shell_id = bind_global(&mut conn, &globals, zwlr_layer_shell_v1::NAME, LAYER_SHELL_VERSIONS);
@@ -106,9 +116,16 @@ impl WaylandWindow {
         let layer_surface_id = protocol::get_overlay_layer_surface(&mut conn, layer_shell_id, surface_id, "launcher");
         protocol::set_layer_surface_size(&mut conn, layer_surface_id, size.0 as u32, size.1 as u32);
         protocol::set_keyboard_on_demand(&mut conn, layer_surface_id);
+
+        // The content layer: a subsurface that's placed over the inside of the window and ignores the pointer (so the
+        // background surface keeps getting all pointer events, in window coordinates)
+        let content_surface_id = protocol::create_surface(&mut conn, compositor_id);
+        let subsurface_id = protocol::get_subsurface(&mut conn, subcompositor_id, content_surface_id, surface_id);
+        protocol::set_subsurface_position(&mut conn, subsurface_id, overlay.x, overlay.y);
+        protocol::set_empty_input_region(&mut conn, compositor_id, content_surface_id);
         protocol::commit(&mut conn, surface_id);
 
-        let (buffer_id, pixels) = create_buffer(&mut conn, shm_id, size);
+        let buffers = create_buffers(&mut conn, shm_id, size, overlay);
         if let Err(err) = conn.flush() {
             exit_with_error(&format!("Can't send to the compositor: {err}"));
         }
@@ -116,7 +133,10 @@ impl WaylandWindow {
         let window = Self {
             conn,
             surface_id,
-            buffer_id,
+            buffer_id: buffers.bg_buffer_id,
+            content_surface_id,
+            content_buffer_id: buffers.content_buffer_id,
+            content_origin_xy: (overlay.x, overlay.y),
             layer_surface_id,
             seat_id,
             keyboard_id: 0,
@@ -126,7 +146,7 @@ impl WaylandWindow {
             frame_callback_id: 0,
             configured: false,
         };
-        (window, pixels)
+        (window, buffers.bg_pixels, buffers.content_pixels)
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -312,14 +332,26 @@ impl WaylandWindow {
         self.configured && self.frame_callback_id == 0
     }
 
-    /// Shows the buffer's current contents. Must not be called before the first
-    /// `configure` has been acked. `damage_rects` are the parts of the buffer that changed since the last present
+    /// Shows the buffers' current contents. Must not be called before the first `configure` has been acked.
+    /// `bg_damage_rects` and `content_damage_rects` are the parts of each layer that changed since the last present
+    /// (in window coordinates)
     /// Note: Anything changed but missing from the damage may not update on screen
-    pub fn present(&mut self, damage_rects: &[Rect]) {
+    pub fn present(&mut self, bg_damage_rects: &[Rect], content_damage_rects: &[Rect]) {
+        // The content goes first. It's a sync subsurface, so this only takes effect with the background's commit below
+        if !content_damage_rects.is_empty() {
+            protocol::attach_buffer(&mut self.conn, self.content_surface_id, self.content_buffer_id);
+            let (origin_x, origin_y) = self.content_origin_xy;
+            for rect in content_damage_rects {
+                let (x, y) = (rect.x - origin_x, rect.y - origin_y);
+                protocol::damage_buffer(&mut self.conn, self.content_surface_id, x, y, rect.w, rect.h);
+            }
+            protocol::commit(&mut self.conn, self.content_surface_id);
+        }
+
         // The frame request takes effect with the commit below, so it must come first.
         self.frame_callback_id = protocol::request_frame_callback(&mut self.conn, self.surface_id);
         protocol::attach_buffer(&mut self.conn, self.surface_id, self.buffer_id);
-        for rect in damage_rects {
+        for rect in bg_damage_rects {
             protocol::damage_buffer(&mut self.conn, self.surface_id, rect.x, rect.y, rect.w, rect.h);
         }
         protocol::commit(&mut self.conn, self.surface_id);
@@ -348,24 +380,38 @@ fn bind_global(conn: &mut Connection, globals: &Globals, interface: &str, versio
     })
 }
 
-/// Allocates a single shm-backed buffer for the lifetime of the app, mmap'd for
-/// direct pixel writes so redrawing doesn't require recreating the buffer each time.
-fn create_buffer(conn: &mut Connection, shm_id: u32, buffer_wh: (i32, i32)) -> (u32, PixelBuffer) {
-    let (buf_w, buf_h) = buffer_wh;
-    let stride = buf_w * 4;
-    let size = stride * buf_h;
+/// The two layers' shm buffers, and the pixel memory behind each
+struct LayerBuffers {
+    bg_buffer_id: u32,
+    bg_pixels: PixelBuffer,
+    content_buffer_id: u32,
+    content_pixels: PixelBuffer,
+}
+
+/// Allocates the background's buffer (the whole window) and the content's (just the `overlay` part), for the lifetime
+/// of the app. Both are carved out of one shm pool and mmap'd for direct pixel writes, so redrawing doesn't require
+/// recreating them. The content's pixels know where they sit in the window, so drawing takes window coordinates.
+fn create_buffers(conn: &mut Connection, shm_id: u32, window_wh: (i32, i32), overlay: Rect) -> LayerBuffers {
+    let bg_bytes = window_wh.0 * window_wh.1 * 4;
+    let content_bytes = overlay.w * overlay.h * 4;
 
     // Anonymous in-memory file (no path on disk)
     let shm_fd = memfd_create("loip-shm", MemfdFlags::CLOEXEC).expect("Failed to create shm memfd");
-    ftruncate(&shm_fd, size as u64).expect("Failed to size shm memfd");
-    let pixels = pixel_buffer::map_shm_populated(&shm_fd, buffer_wh);
+    ftruncate(&shm_fd, (bg_bytes + content_bytes) as u64).expect("Failed to size shm memfd");
+
+    // Note: Both are pre-faulted. The first frame draws all of the background and most of the content's pages, and the
+    // compositor reads all of both, so faulting them in as one batch beats a page fault per 4KiB
+    let bg_pixels = pixel_buffer::map_shm(&shm_fd, 0, window_wh, true);
+    let content_pixels = pixel_buffer::map_shm(&shm_fd, bg_bytes as usize, (overlay.w, overlay.h), true)
+        .with_origin((overlay.x, overlay.y));
 
     // Note: Sending the fd closes our copy, but the memory stays (we have it mapped, and the compositor maps it too)
-    let pool_id = protocol::create_shm_pool(conn, shm_id, shm_fd, size);
-    let buffer_id = protocol::create_buffer(conn, pool_id, buf_w, buf_h, stride);
+    let pool_id = protocol::create_shm_pool(conn, shm_id, shm_fd, bg_bytes + content_bytes);
+    let bg_buffer_id = protocol::create_buffer(conn, pool_id, 0, window_wh.0, window_wh.1, window_wh.0 * 4);
+    let content_buffer_id = protocol::create_buffer(conn, pool_id, bg_bytes, overlay.w, overlay.h, overlay.w * 4);
     protocol::destroy_shm_pool(conn, pool_id);
 
-    (buffer_id, pixels)
+    LayerBuffers { bg_buffer_id, bg_pixels, content_buffer_id, content_pixels }
 }
 
 /// Reports a problem that stops the launcher from opening (on stderr and as a desktop notification, in case we weren't

@@ -48,7 +48,11 @@ fn get_common_prefix_len(a: &str, b: &str) -> usize {
 /// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
 /// that are shared by every mode. The fields are public so a mode can draw its own list area with
 /// them, e.g. `renderer.list_text.draw_text(&mut renderer.display_buffer, ...)`.
+/// The window is drawn as two layers. `bg_buffer` is the whole window and holds what never changes (window and band
+/// fills, dividers, the border). `display_buffer` is the content layer drawn over it, covering just the inside of the
+/// border, and is transparent wherever nothing is drawn, so "erasing" there means clearing to transparent
 pub struct Renderer {
+    bg_buffer: PixelBuffer,
     pub display_buffer: PixelBuffer,
     pub input_text: TextBoxDrawer,
     pub footer_text: TextBoxDrawer,
@@ -59,8 +63,10 @@ pub struct Renderer {
     scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
     list_div_pixels: Vec<u8>,    // Re-used pixels for list entry dividers
     pub is_footer_text_blank: bool, // True if no footer text was drawn since the last clear (so it can be skipped)
-    damage_rects: Vec<Rect>,     // Parts of the buffer changed since the last present
-    is_full_damage: bool,        // True once the whole buffer is damaged (so `damage_rects` is just that one rect)
+    damage_rects: Vec<Rect>,     // Parts of the content layer changed since the last present
+    is_full_damage: bool,        // True once the whole content layer is damaged (so `damage_rects` is just that rect)
+    bg_damage_rects: Vec<Rect>,  // Parts of the background layer changed since the last present
+    is_bg_drawn: bool,           // True once the static background is drawn (it's only redrawn when it changes)
     drawn_query: Option<DrawnQuery>, // None until the input box is first drawn
     is_focused: bool,            // Last focus state drawn in the border (needed to re-draw the corners)
     corner_radius: i32,          // The configured radius if it's usable, otherwise 0 (no rounding)
@@ -95,20 +101,20 @@ fn get_valid_corner_radius(window_wh: (i32, i32)) -> i32 {
     radius
 }
 
-/// Draws one list divider gap (the background with the hatched line inside the divider's inset) into a small
+/// Draws one list divider gap (the hatched line inside the divider's inset, on a transparent background) into a small
 /// separate buffer and returns its pixels, so a divider can be drawn later by copying instead of hatching again
 /// Note: Hatching is relative to the divider's own rectangle, so this looks the same wherever it's copied to
 fn build_divider_strip(gap_w: i32) -> Vec<u8> {
     let gap_wh = (gap_w, sconf::LIST_DIVIDER_THICKNESS);
-    let mut strip_buffer = PixelBuffer::new_anon_populated(gap_wh);
-    strip_buffer.fill(sconf::WINDOW_BG_BGRA);
+    let mut strip_buffer = PixelBuffer::new_anon_populated(gap_wh); // Starts out transparent
     let div_rect = Rect::new((0, 0), gap_wh).inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
     strip_buffer.fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
     strip_buffer.pixels.to_vec()
 }
 
 impl Renderer {
-    pub fn new(display_buffer: PixelBuffer, layout: Layout) -> Self {
+    /// `bg_buffer` covers the whole window, `display_buffer` just the part inside the border (see `Layout::overlay`)
+    pub fn new(bg_buffer: PixelBuffer, display_buffer: PixelBuffer, layout: Layout) -> Self {
         // Text drawers (the glyph cache file is only written if the set of sizes changed)
         let fonts = TextFonts::new_embedded();
         let input_text = fonts.make_drawer(sconf::INPUT_FONT_SIZE);
@@ -120,6 +126,7 @@ impl Renderer {
         let corner_radius = get_valid_corner_radius(layout.size);
 
         Self {
+            bg_buffer,
             display_buffer,
             input_text,
             footer_text,
@@ -132,13 +139,51 @@ impl Renderer {
             is_footer_text_blank: false,
             damage_rects: Vec::with_capacity(8),
             is_full_damage: false,
+            bg_damage_rects: Vec::with_capacity(8),
+            is_bg_drawn: false,
             drawn_query: None,
             is_focused: false,
             corner_radius,
         }
     }
 
-    /// Marks a part of the buffer as changed, so the compositor knows to re-read it on the next present
+    /// A renderer that draws into in-memory buffers, laid out like the window's two layers
+    #[cfg(test)]
+    pub fn new_in_memory(layout: Layout) -> Self {
+        let overlay = layout.overlay;
+        let bg_buffer = PixelBuffer::new_anon(layout.size);
+        let display_buffer = PixelBuffer::new_anon((overlay.w, overlay.h)).with_origin((overlay.x, overlay.y));
+        Self::new(bg_buffer, display_buffer, layout)
+    }
+
+    /// The first pixel (in window coordinates) of the content layer that differs from `old_pixels` (a copy of its
+    /// pixels from earlier) without being inside the damage, if there is one
+    /// Note: This is the dangerous failure mode of damage tracking (changed pixels that never reach the screen)
+    #[cfg(test)]
+    pub fn find_undamaged_change(&self, old_pixels: &[u8]) -> Option<(i32, i32)> {
+        let buffer_rect = self.display_buffer.get_rect();
+        let row_len = buffer_rect.w as usize * BYTES_PER_PIXEL;
+        let new_rows = self.display_buffer.pixels.chunks_exact(row_len);
+        for (row_idx, (old_row, new_row)) in old_pixels.chunks_exact(row_len).zip(new_rows).enumerate() {
+            // Note: Whole unchanged rows are skipped with a fast compare, since nearly everything is unchanged
+            if old_row == new_row {
+                continue;
+            }
+            let pixel_pairs = old_row
+                .chunks_exact(BYTES_PER_PIXEL)
+                .zip(new_row.chunks_exact(BYTES_PER_PIXEL));
+            for (col_idx, (old_px, new_px)) in pixel_pairs.enumerate() {
+                let xy = (buffer_rect.x + col_idx as i32, buffer_rect.y + row_idx as i32);
+                if old_px != new_px && !self.damage_rects.iter().any(|rect| rect.contains_xy(xy)) {
+                    return Some(xy);
+                }
+            }
+        }
+        None
+    }
+
+    /// Marks a part of the content layer as changed (in window coordinates), so the compositor knows to re-read it on
+    /// the next present
     /// Note: Pixels written without being damaged may not show up on screen. Over-damaging is always safe
     pub fn add_damage(&mut self, rect: Rect) {
         if !self.is_full_damage {
@@ -146,42 +191,70 @@ impl Renderer {
         }
     }
 
-    /// Marks the whole buffer as changed (replacing any smaller rects, which it covers)
+    /// Marks the whole content layer as changed (replacing any smaller rects, which it covers)
     pub fn add_full_damage(&mut self) {
         self.damage_rects.clear();
-        self.damage_rects.push(Rect::new((0, 0), self.layout.size));
+        self.damage_rects.push(self.display_buffer.get_rect());
         self.is_full_damage = true;
     }
 
-    /// The parts of the buffer changed since the last `clear_damage`
+    /// Marks a part of the background layer as changed (in window coordinates)
+    fn add_bg_damage(&mut self, rect: Rect) {
+        self.bg_damage_rects.push(rect);
+    }
+
+    /// The parts of the content layer changed since the last `clear_damage`
     pub fn get_damage_rects(&self) -> &[Rect] {
         &self.damage_rects
+    }
+
+    /// The parts of the background layer changed since the last `clear_damage`
+    pub fn get_bg_damage_rects(&self) -> &[Rect] {
+        &self.bg_damage_rects
     }
 
     /// Forgets the recorded damage (call once it's been handed to the compositor)
     pub fn clear_damage(&mut self) {
         self.damage_rects.clear();
         self.is_full_damage = false;
+        self.bg_damage_rects.clear();
     }
 
-    /// Clears the frame, then draws everything that looks the same in every mode: the window background,
-    /// the dividers, the footer band and the border.
+    /// Clears the content layer for a full redraw. The background underneath is drawn too the first time (and
+    /// is otherwise left alone, apart from the border's focus color if that changed)
     /// Note: The input box is left for `draw_query_area`, since it depends on the mode & user input
     pub fn draw_shared_background(&mut self, is_focused: bool) {
-        self.display_buffer.fill(sconf::WINDOW_BG_BGRA);
+        // Note: The very first draw skips the clear, since the buffer starts out transparent
+        if self.is_bg_drawn {
+            self.display_buffer.clear_rect(self.display_buffer.get_rect());
+        }
         self.add_full_damage();
-
-        self.display_buffer
-            .fill_rect(self.layout.top_divider, sconf::DIVIDER_BGRA);
-        self.display_buffer
-            .fill_rect(self.layout.bot_divider, sconf::DIVIDER_BGRA);
-        self.display_buffer.fill_rect(self.layout.footer, sconf::FOOTER_BG_BGRA);
         self.is_footer_text_blank = true;
+
+        if !self.is_bg_drawn {
+            self.draw_static_background(is_focused);
+        } else if is_focused != self.is_focused {
+            self.draw_focus_border(is_focused);
+        }
+    }
+
+    /// Draws everything in the background layer, which looks the same in every mode: the window background, the
+    /// dividers, the input & footer bands and the border (with the rounded corners last, so they cover the bands)
+    fn draw_static_background(&mut self, is_focused: bool) {
+        self.bg_buffer.fill(sconf::WINDOW_BG_BGRA);
+        self.bg_damage_rects.clear();
+        self.add_bg_damage(self.bg_buffer.get_rect());
+
+        self.bg_buffer.fill_rect(self.layout.input, sconf::INPUT_BG_BGRA);
+        self.bg_buffer.fill_rect(self.layout.top_divider, sconf::DIVIDER_BGRA);
+        self.bg_buffer.fill_rect(self.layout.bot_divider, sconf::DIVIDER_BGRA);
+        self.bg_buffer.fill_rect(self.layout.footer, sconf::FOOTER_BG_BGRA);
 
         // Draw outer-mose (double) border
         let border_thickness = get_total_border_thickness();
-        self.display_buffer.draw_border(border_thickness, sconf::BORDER_BG_BGRA);
+        self.bg_buffer.draw_border(border_thickness, sconf::BORDER_BG_BGRA);
         self.draw_focus_border(is_focused);
+        self.is_bg_drawn = true;
     }
 
     /// Draws the window's rounded corners (transparent outside the curve, with the border's rings along it)
@@ -199,7 +272,7 @@ impl Renderer {
 
         // Note: Without a focus ring, the border is just the one background ring
         let used_rings = if focus_thickness > 0 { &rings[..] } else { &rings[..1] };
-        self.display_buffer.draw_rounded_corners(radius, used_rings);
+        self.bg_buffer.draw_rounded_corners(radius, used_rings);
     }
 
     fn get_focus_border_color(&self) -> [u8; 4] {
@@ -219,8 +292,9 @@ impl Renderer {
         placeholder_str: &str,
         input_badge: Option<InputBadge>,
     ) {
-        // Text box background: a full-width band of rows near the top.
-        self.display_buffer.fill_rect(self.layout.input, sconf::INPUT_BG_BGRA);
+        // Text box: a full-width band of rows near the top. Its background is part of the static background, so this
+        // just clears whatever was drawn over it
+        self.display_buffer.clear_rect(self.layout.input);
         self.add_damage(self.layout.input);
 
         // Draw indicator icon for current mode (next to query input)
@@ -328,7 +402,7 @@ impl Renderer {
             w: (clear_right_x - clear_left_x).max(0),
             ..new_bounds
         };
-        self.display_buffer.fill_rect(clear_rect, sconf::INPUT_BG_BGRA);
+        self.display_buffer.clear_rect(clear_rect);
         self.add_damage(clear_rect);
 
         self.draw_query_text(user_input, placeholder_str, input_badge, redraw_byte);
@@ -394,7 +468,7 @@ impl Renderer {
         }
         let border_color = self.get_focus_border_color();
         let focus_width = sconf::BORDER_FOCUS_WIDTH as i32;
-        let (disp_w, disp_h) = self.display_buffer.get_wh();
+        let (disp_w, disp_h) = self.layout.size;
         let fg_inset = ((get_total_border_thickness() - focus_width) / 2).max(0);
         let border_inset_rect = Rect {
             x: fg_inset,
@@ -405,8 +479,8 @@ impl Renderer {
 
         // Note: Damaged as the outline's 4 strips, since the area inside it is unchanged
         for strip in border_inset_rect.get_outline_strips(focus_width) {
-            self.display_buffer.fill_rect(strip, border_color);
-            self.add_damage(strip);
+            self.bg_buffer.fill_rect(strip, border_color);
+            self.add_bg_damage(strip);
         }
 
         // The corners' arcs include part of the outline, so draw them over the strips (and damage them too)
@@ -415,7 +489,7 @@ impl Renderer {
             self.draw_corners();
             for corner_x in [0, disp_w - radius] {
                 for corner_y in [0, disp_h - radius] {
-                    self.add_damage(Rect::new((corner_x, corner_y), (radius, radius)));
+                    self.add_bg_damage(Rect::new((corner_x, corner_y), (radius, radius)));
                 }
             }
         }
@@ -426,7 +500,7 @@ impl Renderer {
         self.display_buffer.fill_rect(region, sconf::LIST_SELECTED_BG_BGRA);
     }
 
-    /// Draws the background of a single list entry: a selection highlight, or the plain background
+    /// Draws the background of a single list entry: a selection highlight, or nothing (clear to the plain background)
     /// Note: Only the row itself is cleared. A highlight also covers the dividers above & below the row, so
     /// de-selecting a row means re-drawing those with `redraw_list_gap`
     pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
@@ -438,7 +512,7 @@ impl Renderer {
                 ..row_rect
             });
         } else {
-            self.display_buffer.fill_rect(row_rect, sconf::WINDOW_BG_BGRA);
+            self.display_buffer.clear_rect(row_rect);
         }
     }
 
@@ -452,14 +526,13 @@ impl Renderer {
         }
     }
 
-    /// Re-draws the gap above row `gap_idx` from scratch: its divider if it has one, otherwise the plain background
+    /// Re-draws the gap above row `gap_idx` from scratch: its divider if it has one, otherwise nothing (cleared)
     /// This is for gaps that a selection highlight was drawn over
     pub fn redraw_list_gap(&mut self, regions: &ContentRegions, gap_idx: usize, num_rows: usize) {
         if (1..=num_rows).contains(&gap_idx) && self.has_list_divider(regions, gap_idx) {
             self.copy_list_divider(regions, gap_idx);
         } else {
-            self.display_buffer
-                .fill_rect(regions.get_list_gap_rect(gap_idx), sconf::WINDOW_BG_BGRA);
+            self.display_buffer.clear_rect(regions.get_list_gap_rect(gap_idx));
         }
     }
 
@@ -470,7 +543,7 @@ impl Renderer {
         regions.get_list_row_rect(gap_idx - 1).bottom() < draw_region_bot_y
     }
 
-    /// Copies the pre-drawn divider (including the plain background around its line) over the gap above row `gap_idx`
+    /// Copies the pre-drawn divider (including the transparent space around its line) over the gap above row `gap_idx`
     fn copy_list_divider(&mut self, regions: &ContentRegions, gap_idx: usize) {
         let gap_rect = regions.get_list_gap_rect(gap_idx);
         let expected_len = (gap_rect.w * gap_rect.h) as usize * BYTES_PER_PIXEL;
@@ -484,7 +557,7 @@ impl Renderer {
     /// Clears everything under the header (the list's rows, dividers and insets) back to the window background
     pub fn clear_list_area(&mut self, regions: &ContentRegions) {
         let list_area = self.get_list_area_rect(regions);
-        self.display_buffer.fill_rect(list_area, sconf::WINDOW_BG_BGRA);
+        self.display_buffer.clear_rect(list_area);
         self.add_damage(list_area);
     }
 
@@ -516,8 +589,7 @@ impl Renderer {
         if self.is_footer_text_blank {
             return;
         }
-        self.display_buffer
-            .fill_rect(self.layout.footer_left, sconf::FOOTER_BG_BGRA);
+        self.display_buffer.clear_rect(self.layout.footer_left);
         self.add_damage(self.layout.footer_left);
         self.is_footer_text_blank = true;
     }
@@ -560,8 +632,7 @@ impl Renderer {
     pub fn draw_footer_stat(&mut self, stat_start: Instant, selected_idx: Option<usize>, total_rows: usize) {
         use imports::config::debug::{FOOTER_STAT, FooterStat};
         if FOOTER_STAT != FooterStat::Off {
-            self.display_buffer
-                .fill_rect(self.layout.footer_right, sconf::FOOTER_BG_BGRA);
+            self.display_buffer.clear_rect(self.layout.footer_right);
             self.add_damage(self.layout.footer_right);
             self.scratch_string.clear();
             if FOOTER_STAT == FooterStat::ItemCount {
@@ -617,12 +688,11 @@ impl DebugRowRenderTimer {
 mod tests {
     use super::{InputBadge, ModeIndicator, Renderer, get_common_prefix_len};
     use crate::imports::layout::Layout;
-    use crate::imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
+    use crate::imports::pixel_buffer::BYTES_PER_PIXEL;
     use crate::imports::user_input::UserTextInput;
 
     fn make_renderer() -> Renderer {
-        let layout = Layout::new();
-        Renderer::new(PixelBuffer::new_anon(layout.size), layout)
+        Renderer::new_in_memory(Layout::new())
     }
 
     const BADGE: InputBadge = InputBadge {
@@ -643,7 +713,7 @@ mod tests {
         let (w, h) = renderer.layout.size;
         let pixel_at = |renderer: &Renderer, x: i32, y: i32| -> [u8; BYTES_PER_PIXEL] {
             let offset = ((y * w + x) as usize) * BYTES_PER_PIXEL;
-            renderer.display_buffer.pixels[offset..offset + BYTES_PER_PIXEL]
+            renderer.bg_buffer.pixels[offset..offset + BYTES_PER_PIXEL]
                 .try_into()
                 .unwrap()
         };
@@ -654,8 +724,8 @@ mod tests {
         }
         assert_eq!(pixel_at(&renderer, w / 2, 0), sconf::BORDER_BG_BGRA);
 
-        // Drawing the input (fully or partly) may only change border pixels on the innermost ring, so everything
-        // transparent or focus-colored must stay as it was
+        // Drawing the input (fully or partly) happens on the content layer, so the corners (in the background layer)
+        // must stay exactly as they were
         let corner_snapshot = |renderer: &Renderer| -> Vec<[u8; 4]> {
             let r = renderer.corner_radius;
             let mut out = Vec::new();
@@ -737,7 +807,6 @@ mod tests {
         let mut reference = make_renderer();
         partial.draw_query_area(&input, mode_indicator, "type here", None);
 
-        let (buf_w, _) = partial.layout.size;
         for (step_num, step) in steps.iter().enumerate() {
             step(&mut input);
             let badge = (step_num % 4 == 3).then_some(BADGE); // Comes and goes
@@ -754,27 +823,13 @@ mod tests {
             );
 
             // Every pixel that changed must be inside the reported damage
-            // Note: Text running past the box's right edge draws into the border strip, which was never damaged (the
-            // full redraw doesn't either), so only the box itself is checked
-            let input_rect = partial.layout.input;
-            for (idx, (old, new)) in pixels_before
-                .chunks_exact(BYTES_PER_PIXEL)
-                .zip(pixels_after.chunks_exact(BYTES_PER_PIXEL))
-                .enumerate()
-            {
-                let (x, y) = (idx as i32 % buf_w, idx as i32 / buf_w);
-                if x >= input_rect.right() {
-                    continue;
-                }
-                let is_damaged = partial
-                    .get_damage_rects()
-                    .iter()
-                    .any(|r| x >= r.x && x < r.right() && y >= r.y && y < r.bottom());
-                assert!(
-                    old == new || is_damaged,
-                    "step {step_num}: changed pixel ({x}, {y}) isn't damaged"
-                );
-            }
+            // Note: Text running past the box's right edge is clipped by the content layer's edge (it can't reach the
+            // border, which is in the background layer)
+            assert_eq!(
+                partial.find_undamaged_change(&pixels_before),
+                None,
+                "step {step_num}: a changed pixel isn't damaged"
+            );
         }
     }
 }

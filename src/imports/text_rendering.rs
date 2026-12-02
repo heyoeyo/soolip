@@ -525,6 +525,7 @@ impl TextBoxDrawer {
         color_bgr: [u8; 3],
     ) {
         let (buf_w, buf_h) = buffer.get_wh();
+        let (origin_x, origin_y) = buffer.get_origin();
         let baseline = self.font.get_baseline(rect.h);
 
         let mut curr_x_pos: f32 = start_x;
@@ -534,8 +535,9 @@ impl TextBoxDrawer {
             // ymin is the distance from the baseline up to the bottom of the bitmap,
             // so the top edge on screen is baseline - height - ymin.
             let (glyph_w, glyph_h) = (metrics.width as usize, metrics.height as usize);
-            let char_x = curr_x_pos.round() as i32 + metrics.xmin as i32;
-            let char_y = rect.y + baseline - glyph_h as i32 - metrics.ymin as i32;
+            // Note: These are in the buffer's own pixel coordinates (the rect and x-position are in window coordinates)
+            let char_x = curr_x_pos.round() as i32 + metrics.xmin as i32 - origin_x;
+            let char_y = rect.y - origin_y + baseline - glyph_h as i32 - metrics.ymin as i32;
 
             // Step forward so we don't draw characters on top of one another
             curr_x_pos += metrics.advance_width;
@@ -565,7 +567,8 @@ impl TextBoxDrawer {
     }
 }
 
-/// Blends `color_bgr` into `dst_row` (BGRA pixels), weighted by one row of glyph coverage values
+/// Blends `color_bgr` into `dst_row` (premultiplied BGRA pixels), weighted by one row of glyph coverage values
+/// Note: The destination can be transparent (the text then ends up as the text color scaled by its coverage)
 fn blend_coverage_row(coverage_row: &[u8], dst_row: &mut [u8], color_bgr: [u8; 3]) {
     for (&alpha_u8, dst) in coverage_row.iter().zip(dst_row.chunks_exact_mut(BYTES_PER_PIXEL)) {
         // Skip drawing empty space
@@ -576,17 +579,21 @@ fn blend_coverage_row(coverage_row: &[u8], dst_row: &mut [u8], color_bgr: [u8; 3
         // Fully opaque pixels are just the text color (same result as the blend below)
         if alpha_u8 == 255 {
             dst[..3].copy_from_slice(&color_bgr);
+            dst[3] = 255;
             continue;
         }
 
         // Handle render with anti-aliasing
-        let alpha_u32 = alpha_u8 as u32;
-        let inv_a_u32 = (255 - alpha_u8) as u32;
+        let alpha_u16 = alpha_u8 as u16;
+        let inv_a_u16 = (255 - alpha_u8) as u16;
         for channel in 0..3 {
-            let bg = dst[channel] as u32;
-            let fg = color_bgr[channel] as u32;
-            dst[channel] = ((bg * inv_a_u32 + fg * alpha_u32) / 255) as u8;
+            let bg = dst[channel] as u16;
+            let fg = color_bgr[channel] as u16;
+            dst[channel] = ((bg * inv_a_u16 + fg * alpha_u16) / 255) as u8;
         }
+
+        // Note: The text is a fully opaque source (scaled by coverage), so alpha blends like a white channel would
+        dst[3] = ((255 * alpha_u16 + dst[3] as u16 * inv_a_u16) / 255) as u8;
     }
 }
 

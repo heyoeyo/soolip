@@ -1356,13 +1356,9 @@ mod tests {
         assert!(mode.get_selected_entry().is_none());
     }
 
-    /// A renderer over an in-memory buffer with the window background drawn
+    /// A renderer over in-memory buffers
     fn make_test_renderer() -> crate::imports::renderer::Renderer {
-        let layout = Layout::new();
-        let display_buffer = crate::imports::pixel_buffer::PixelBuffer::new_anon(layout.size);
-        let mut renderer = crate::imports::renderer::Renderer::new(display_buffer, layout);
-        renderer.display_buffer.fill(super::sconf::WINDOW_BG_BGRA);
-        renderer
+        crate::imports::renderer::Renderer::new_in_memory(Layout::new())
     }
 
     #[test]
@@ -1371,7 +1367,6 @@ mod tests {
             .into_iter()
             .flat_map(|tab| [(tab, false), (tab, true)])
             .collect();
-        let width = Layout::new().size.0 as usize;
 
         for &(old_tab, old_is_query_focused) in &states {
             for &(new_tab, new_is_query_focused) in &states {
@@ -1401,24 +1396,15 @@ mod tests {
                 );
 
                 // Every changed pixel has to be inside the damage
-                let damage_rects = renderer.get_damage_rects();
-                let new_pixels = &renderer.display_buffer.pixels[..];
-                for (pixel_idx, (old_px, new_px)) in
-                    old_pixels.chunks_exact(4).zip(new_pixels.chunks_exact(4)).enumerate()
-                {
-                    let (x, y) = ((pixel_idx % width) as i32, (pixel_idx / width) as i32);
-                    let is_damaged = damage_rects
-                        .iter()
-                        .any(|rect| x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom());
-                    assert!(
-                        old_px == new_px || is_damaged,
-                        "changed pixel ({x}, {y}) isn't damaged when updating {context_str}"
-                    );
-                }
+                assert_eq!(
+                    renderer.find_undamaged_change(&old_pixels),
+                    None,
+                    "a changed pixel isn't damaged when updating {context_str}"
+                );
 
                 // An unchanged state shouldn't damage anything
                 if (old_tab, old_is_query_focused) == (new_tab, new_is_query_focused) {
-                    assert!(damage_rects.is_empty(), "damage for an unchanged header");
+                    assert!(renderer.get_damage_rects().is_empty(), "damage for an unchanged header");
                 }
             }
         }

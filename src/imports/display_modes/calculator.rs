@@ -271,22 +271,18 @@ impl Mode for CalculatorMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{CalcPreviewState, CalculatorMode, Mode, sconf};
+    use super::{CalcPreviewState, CalculatorMode, Mode};
     use crate::imports::layout::Layout;
     use crate::imports::renderer::Renderer;
 
-    fn make_test_renderer(layout: &Layout) -> Renderer {
-        let display_buffer = crate::imports::pixel_buffer::PixelBuffer::new_anon(layout.size);
-        let mut renderer = Renderer::new(display_buffer, Layout::new());
-        renderer.display_buffer.fill(sconf::WINDOW_BG_BGRA);
-        renderer
+    fn make_test_renderer() -> Renderer {
+        Renderer::new_in_memory(Layout::new())
     }
 
     #[test]
     fn header_updates_match_a_full_draw_and_only_damage_the_text() {
         let layout = Layout::new();
-        let width = layout.size.0 as usize;
-        let mut renderer = make_test_renderer(&layout);
+        let mut renderer = make_test_renderer();
         let mut mode = CalculatorMode::new(&layout);
         mode.draw_header(&mut renderer);
 
@@ -312,7 +308,7 @@ mod tests {
             mode.update_header(&mut renderer);
 
             // The result should look the same as a full draw of the new state
-            let mut expected_renderer = make_test_renderer(&layout);
+            let mut expected_renderer = make_test_renderer();
             let mut expected_mode = CalculatorMode::new(&layout);
             expected_mode.preview_state = CalcPreviewState::for_expression(expr_str);
             expected_mode.draw_header(&mut expected_renderer);
@@ -327,18 +323,11 @@ mod tests {
             for rect in damage_rects.iter() {
                 assert!(rect.y >= preview_rect.y && rect.bottom() <= preview_rect.bottom());
             }
-            let new_pixels = &renderer.display_buffer.pixels[..];
-            for (pixel_idx, (old_px, new_px)) in old_pixels.chunks_exact(4).zip(new_pixels.chunks_exact(4)).enumerate()
-            {
-                let (x, y) = ((pixel_idx % width) as i32, (pixel_idx / width) as i32);
-                let is_damaged = damage_rects
-                    .iter()
-                    .any(|rect| x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom());
-                assert!(
-                    old_px == new_px || is_damaged,
-                    "pixel ({x}, {y}) changed but isn't damaged"
-                );
-            }
+            assert_eq!(
+                renderer.find_undamaged_change(&old_pixels),
+                None,
+                "a pixel changed but isn't damaged"
+            );
 
             // Unchanged text shouldn't damage anything. Short text should leave most of the box alone
             if old_text == mode.preview_state.get_preview_text() {

@@ -8,17 +8,28 @@ pub const BPP_I32: i32 = BYTES_PER_PIXEL as i32;
 
 /// A BGRA (Argb8888) pixel buffer that owns its mmap and remembers its
 /// dimensions, so drawing calls don't need them passed in.
+/// The buffer can cover just part of the window: `origin` is where its top-left pixel sits in window coordinates, and
+/// all drawing calls take window coordinates (so a layer that's inset from the window can share the same layout)
 pub struct PixelBuffer {
     pub pixels: MmapMut,
     width: i32,
     height: i32,
+    origin_xy: (i32, i32),
 }
 
-/// Maps an (already sized) shm fd for pixel writes, pre-faulting every page up front (so the first full draw doesn't
-/// take a page fault per 4KiB). Only use this for buffers we expect to fully draw
-pub fn map_shm_populated(shm_fd: &OwnedFd, buffer_wh: (i32, i32)) -> PixelBuffer {
+/// Maps a buffer-sized piece of an (already sized) shm fd for pixel writes, starting `byte_offset` bytes in
+/// If `populate` is set every page is pre-faulted up front (so the first full draw doesn't take a page fault per
+/// 4KiB). Only do that for buffers we expect to fully draw
+pub fn map_shm(shm_fd: &OwnedFd, byte_offset: usize, buffer_wh: (i32, i32), populate: bool) -> PixelBuffer {
+    let mut options = MmapOptions::new();
+    options
+        .offset(byte_offset as u64)
+        .len((buffer_wh.0 * buffer_wh.1) as usize * BYTES_PER_PIXEL);
+    if populate {
+        options.populate();
+    }
     // Safety: The fd is a private memfd, so nothing outside our process truncates it while mapped
-    let pixels = unsafe { MmapOptions::new().populate().map_mut(shm_fd) }.expect("Failed to mmap shm memfd");
+    let pixels = unsafe { options.map_mut(shm_fd) }.expect("Failed to mmap shm memfd");
     PixelBuffer::new(pixels, buffer_wh)
 }
 
@@ -45,7 +56,32 @@ fn mix_colors(a: [u8; BYTES_PER_PIXEL], b: [u8; BYTES_PER_PIXEL], weight_b: f32)
 
 impl PixelBuffer {
     pub fn new(pixels: MmapMut, buffer_wh: (i32, i32)) -> Self {
-        Self { pixels, width: buffer_wh.0, height: buffer_wh.1 }
+        Self {
+            pixels,
+            width: buffer_wh.0,
+            height: buffer_wh.1,
+            origin_xy: (0, 0),
+        }
+    }
+
+    /// Sets where this buffer's top-left pixel is in window coordinates (see the struct docs)
+    pub fn with_origin(mut self, origin_xy: (i32, i32)) -> Self {
+        self.origin_xy = origin_xy;
+        self
+    }
+
+    /// The part of the window this buffer covers, in window coordinates
+    pub fn get_rect(&self) -> Rect {
+        Rect::new(self.origin_xy, (self.width, self.height))
+    }
+
+    /// `rect` (in window coordinates) in this buffer's own pixel coordinates
+    fn to_local_rect(&self, rect: Rect) -> Rect {
+        Rect {
+            x: rect.x - self.origin_xy.0,
+            y: rect.y - self.origin_xy.1,
+            ..rect
+        }
     }
 
     /// A zeroed anonymous buffer, with pages faulted in lazily (good for buffers we might only partly touch)
@@ -68,6 +104,7 @@ impl PixelBuffer {
 
     /// Fills `rect` with a solid BGRA color, clipped to the buffer bounds.
     pub fn fill_rect(&mut self, rect: Rect, color_bgra: [u8; BYTES_PER_PIXEL]) {
+        let rect = self.to_local_rect(rect);
         let x1 = rect.x.max(0);
         let x2 = rect.right().min(self.width);
         let y1 = rect.y.max(0);
@@ -91,8 +128,32 @@ impl PixelBuffer {
         }
     }
 
+    /// Makes `rect` fully transparent, clipped to the buffer bounds
+    pub fn clear_rect(&mut self, rect: Rect) {
+        let rect = self.to_local_rect(rect);
+        let x1 = rect.x.max(0);
+        let x2 = rect.right().min(self.width);
+        let y1 = rect.y.max(0);
+        let y2 = rect.bottom().min(self.height);
+        if x1 >= x2 || y1 >= y2 {
+            return;
+        }
+
+        let row_bytes = (self.width * BPP_I32) as usize;
+        for row_idx in y1 as usize..y2 as usize {
+            let row_start = row_idx * row_bytes;
+            self.pixels[row_start + x1 as usize * BYTES_PER_PIXEL..row_start + x2 as usize * BYTES_PER_PIXEL].fill(0);
+        }
+    }
+
     /// Draws a `thickness`-wide frame along the buffer's outer edge.
+    /// Note: Only meant for a buffer that covers the whole window (its edge is the window's edge)
     pub fn draw_border(&mut self, thickness: i32, color_bgra: [u8; BYTES_PER_PIXEL]) {
+        debug_assert_eq!(
+            self.origin_xy,
+            (0, 0),
+            "draw_border needs a buffer covering the whole window"
+        );
         let (w, h) = (self.width, self.height);
         let side_h = h - 2 * thickness; // Side strips sit between the top and bottom ones
         for strip in [
@@ -110,7 +171,13 @@ impl PixelBuffer {
     /// `rings` (`(thickness, color_bgra)`, outermost first), with anti-aliased boundaries between rings. Pixels
     /// inside the innermost ring are left untouched (so its inner edge is not anti-aliased)
     /// Note: If the rings are thicker than `radius`, the innermost ones are cut short (the corner is all ring)
+    /// Note: Only meant for a buffer that covers the whole window (the corners are the window's corners)
     pub fn draw_rounded_corners(&mut self, radius: i32, rings: &[(i32, [u8; BYTES_PER_PIXEL])]) {
+        debug_assert_eq!(
+            self.origin_xy,
+            (0, 0),
+            "corners need a buffer covering the whole window"
+        );
         if radius <= 0 {
             return;
         }
@@ -189,6 +256,8 @@ impl PixelBuffer {
 
     /// Fills `rect` with diagonal ('/') lines, clipped to the buffer bounds
     pub fn fill_rect_hatched(&mut self, rect: Rect, spacing: i32, thickness: i32, color_bgra: [u8; BYTES_PER_PIXEL]) {
+        let rect = self.to_local_rect(rect);
+
         // Bail on bad settings
         let spacing = spacing.max(1);
         let thickness = thickness.clamp(0, spacing);
@@ -233,6 +302,7 @@ impl PixelBuffer {
     /// Draws a 1px-wide vertical line at column `x` from `y1` (inclusive) to
     /// `y2` (exclusive), clipped to the buffer bounds.
     pub fn draw_vline(&mut self, x: i32, (y1, y2): (i32, i32), color_bgra: [u8; BYTES_PER_PIXEL]) {
+        let (x, y1, y2) = (x - self.origin_xy.0, y1 - self.origin_xy.1, y2 - self.origin_xy.1);
         if x < 0 || x >= self.width {
             return;
         }
@@ -244,6 +314,7 @@ impl PixelBuffer {
 
     /// Draws a 1px-tall horizontal line at row `y` from `x1` (inclusive) to `x2` (exclusive)
     pub fn draw_hline(&mut self, y: i32, (x1, x2): (i32, i32), color_bgra: [u8; BYTES_PER_PIXEL]) {
+        let (y, x1, x2) = (y - self.origin_xy.1, x1 - self.origin_xy.0, x2 - self.origin_xy.0);
         if y < 0 || y >= self.height {
             return;
         }
@@ -264,6 +335,7 @@ impl PixelBuffer {
             "icon isn't size x size pixels"
         );
         let (icon_w, icon_h) = (size, size);
+        let (x, y) = (x - self.origin_xy.0, y - self.origin_xy.1);
         let x1 = x.max(0);
         let x2 = (x + icon_w).min(self.width);
         let y1 = y.max(0);
@@ -307,6 +379,7 @@ impl PixelBuffer {
             (size * size * BPP_I32) as usize,
             "icon isn't size x size pixels"
         );
+        let (x, y) = (x - self.origin_xy.0, y - self.origin_xy.1);
         let x1 = x.max(0);
         let x2 = (x + size).min(self.width);
         let y1 = y.max(0);
@@ -333,10 +406,11 @@ impl PixelBuffer {
                     continue;
                 }
                 // Rounded divide by 255 of the blend: dst = tint * alpha + dst * (1 - alpha)
+                // Note: The destination is premultiplied, so its alpha blends the same way (as a fully opaque source)
                 for (d, tint) in out.iter_mut().zip(color_bgr) {
                     *d = ((tint as u32 * alpha + *d as u32 * (255 - alpha) + 127) / 255) as u8;
                 }
-                out[3] = 255;
+                out[3] = ((255 * alpha + out[3] as u32 * (255 - alpha) + 127) / 255) as u8;
             }
         }
     }
@@ -346,6 +420,7 @@ impl PixelBuffer {
     pub fn copy_pixels_in(&mut self, src_bgra: &[u8], src_w: i32, (x, y): (i32, i32)) {
         assert!(src_w > 0, "source width must be positive");
         let src_h = src_bgra.len() as i32 / (src_w * BPP_I32);
+        let (x, y) = (x - self.origin_xy.0, y - self.origin_xy.1);
         let x1 = x.max(0);
         let x2 = (x + src_w).min(self.width);
         let y1 = y.max(0);
@@ -366,6 +441,8 @@ impl PixelBuffer {
     /// Copies a block of rows from one location to another in the same buffer. This has the effect of translating
     /// some part of the buffer image up or down. The start and end locations can overlap.
     pub fn copy_rows(&mut self, num_rows: i32, copy_from_y: i32, copy_to_y: i32) {
+        let (copy_from_y, copy_to_y) = (copy_from_y - self.origin_xy.1, copy_to_y - self.origin_xy.1);
+
         // Bail if we would copy out-of-bounds
         if num_rows <= 0
             || copy_from_y < 0
@@ -385,6 +462,10 @@ impl PixelBuffer {
 
     pub fn get_wh(&self) -> (i32, i32) {
         return (self.width, self.height);
+    }
+
+    pub fn get_origin(&self) -> (i32, i32) {
+        self.origin_xy
     }
 }
 
@@ -423,6 +504,29 @@ mod tests {
         // Fully off the buffer
         buffer.fill_rect(Rect::new((9, 9), (3, 3)), LINE_COLOR_BGRA);
         assert_eq!(get_rows(&buffer), [".....", "##...", "##..."]);
+    }
+
+    #[test]
+    fn drawing_uses_window_coordinates_when_the_buffer_has_an_origin() {
+        // A 4x3 buffer that sits at (10, 20) in the window
+        let mut buffer = new_buffer(4, 3).with_origin((10, 20));
+        assert_eq!(buffer.get_rect().right(), 14);
+        buffer.fill_rect(Rect::new((11, 21), (2, 1)), LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&buffer), ["....", ".##.", "...."]);
+
+        // Anything left of or above the buffer's part of the window is clipped
+        buffer.fill_rect(Rect::new((0, 0), (10, 30)), LINE_COLOR_BGRA);
+        buffer.fill_rect(Rect::new((0, 0), (30, 20)), LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&buffer), ["....", ".##.", "...."]);
+
+        // Lines, copies and clears follow the same coordinates
+        buffer.draw_vline(10, (20, 23), LINE_COLOR_BGRA);
+        buffer.draw_hline(22, (12, 14), LINE_COLOR_BGRA);
+        assert_eq!(get_rows(&buffer), ["#...", "###.", "#.##"]);
+        buffer.clear_rect(Rect::new((9, 21), (3, 5)));
+        assert_eq!(get_rows(&buffer), ["#...", "..#.", "..##"]);
+        buffer.copy_rows(1, 22, 20);
+        assert_eq!(get_rows(&buffer), ["..##", "..#.", "..##"]);
     }
 
     #[test]

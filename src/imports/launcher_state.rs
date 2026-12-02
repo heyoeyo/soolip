@@ -38,12 +38,13 @@ pub struct LauncherState {
 impl LauncherState {
     pub fn new(
         window: WaylandWindow,
+        bg_buffer: PixelBuffer,
         display_buffer: PixelBuffer,
         key_data: KeyData,
         layout: Layout,
         ui_kind: UiKind,
     ) -> Self {
-        let mut renderer = Renderer::new(display_buffer, layout);
+        let mut renderer = Renderer::new(bg_buffer, display_buffer, layout);
         let mode_data = DisplayModeData::new(ui_kind, &mut renderer);
 
         Self {
@@ -213,7 +214,8 @@ impl LauncherState {
             mode.get_total_rows(),
         );
         self.renderer.print_glyph_cache_stats();
-        self.window.present(self.renderer.get_damage_rects());
+        self.window
+            .present(self.renderer.get_bg_damage_rects(), self.renderer.get_damage_rects());
         self.renderer.clear_damage();
     }
 

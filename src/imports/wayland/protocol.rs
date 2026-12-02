@@ -55,6 +55,20 @@ pub mod wl_pointer {
 pub mod wl_compositor {
     pub const NAME: &str = "wl_compositor";
     pub const REQ_CREATE_SURFACE: u16 = 0; // (id: new_id)
+    pub const REQ_CREATE_REGION: u16 = 1; // (id: new_id)
+}
+
+pub mod wl_region {
+    pub const REQ_DESTROY: u16 = 0; // ()
+}
+
+pub mod wl_subcompositor {
+    pub const NAME: &str = "wl_subcompositor";
+    pub const REQ_GET_SUBSURFACE: u16 = 1; // (id: new_id, surface: object, parent: object). destroy is 0
+}
+
+pub mod wl_subsurface {
+    pub const REQ_SET_POSITION: u16 = 1; // (x: int, y: int). Relative to the parent, applied with the parent's commit
 }
 
 pub mod wl_shm {
@@ -71,6 +85,7 @@ pub mod wl_shm_pool {
 pub mod wl_surface {
     pub const REQ_ATTACH: u16 = 1; // (buffer: object or 0, x: int, y: int)
     pub const REQ_FRAME: u16 = 3; // (callback: new_id). The callback's `done` fires once this surface's next frame shows
+    pub const REQ_SET_INPUT_REGION: u16 = 5; // (region: object or 0). Where the surface takes pointer input (0 is all)
     pub const REQ_COMMIT: u16 = 6; // ()
     pub const REQ_DAMAGE_BUFFER: u16 = 9; // (x: int, y: int, width: int, height: int). Needs wl_compositor v4
 }
@@ -188,13 +203,13 @@ pub fn create_shm_pool(conn: &mut Connection, shm_id: u32, fd: OwnedFd, size_byt
     pool_id
 }
 
-/// Creates an ARGB8888 buffer of the given size at the start of the pool
-pub fn create_buffer(conn: &mut Connection, pool_id: u32, width: i32, height: i32, stride: i32) -> u32 {
+/// Creates an ARGB8888 buffer of the given size, starting `offset` bytes into the pool
+pub fn create_buffer(conn: &mut Connection, pool_id: u32, offset: i32, width: i32, height: i32, stride: i32) -> u32 {
     let buffer_id = conn.alloc_id();
     let request = conn.request(pool_id, wl_shm_pool::REQ_CREATE_BUFFER);
     request
         .object(buffer_id)
-        .int(0) // Offset into the pool
+        .int(offset)
         .int(width)
         .int(height)
         .int(stride)
@@ -228,6 +243,34 @@ pub fn request_frame_callback(conn: &mut Connection, surface_id: u32) -> u32 {
 
 pub fn commit(conn: &mut Connection, surface_id: u32) {
     conn.request(surface_id, wl_surface::REQ_COMMIT);
+}
+
+/// Makes `surface_id` a subsurface drawn on top of `parent_id` (in front of the subsurfaces made before it). It starts
+/// out in sync mode: its commits only take effect together with the parent's next commit
+pub fn get_subsurface(conn: &mut Connection, subcompositor_id: u32, surface_id: u32, parent_id: u32) -> u32 {
+    let subsurface_id = conn.alloc_id();
+    let request = conn.request(subcompositor_id, wl_subcompositor::REQ_GET_SUBSURFACE);
+    request.object(subsurface_id).object(surface_id).object(parent_id);
+    subsurface_id
+}
+
+/// Places a subsurface's top-left corner at (x, y) in its parent (applied with the parent's next commit)
+pub fn set_subsurface_position(conn: &mut Connection, subsurface_id: u32, x: i32, y: i32) {
+    conn.request(subsurface_id, wl_subsurface::REQ_SET_POSITION)
+        .int(x)
+        .int(y);
+}
+
+/// Makes the surface ignore the pointer entirely (applied with its next commit), so input goes to what's behind it
+pub fn set_empty_input_region(conn: &mut Connection, compositor_id: u32, surface_id: u32) {
+    // Note: A region with nothing added to it is empty. The surface keeps its own copy once it's set, so the region
+    // can be destroyed straight away
+    let region_id = conn.alloc_id();
+    conn.request(compositor_id, wl_compositor::REQ_CREATE_REGION)
+        .object(region_id);
+    conn.request(surface_id, wl_surface::REQ_SET_INPUT_REGION)
+        .object(region_id);
+    conn.request(region_id, wl_region::REQ_DESTROY);
 }
 
 pub fn get_pointer(conn: &mut Connection, seat_id: u32) -> u32 {
@@ -412,7 +455,7 @@ mod tests {
         let (_pipe_reader, pipe_writer) = io::pipe().unwrap(); // Any fd will do, standing in for the shm memfd
 
         let pool_id = create_shm_pool(&mut client, 10, OwnedFd::from(pipe_writer), 4096);
-        let buffer_id = create_buffer(&mut client, pool_id, 64, 32, 256);
+        let buffer_id = create_buffer(&mut client, pool_id, 512, 64, 32, 256);
         let layer_surface_id = get_overlay_layer_surface(&mut client, 11, 12, "launcher");
         client.flush().unwrap();
         server.fill().unwrap();
@@ -429,7 +472,7 @@ mod tests {
             (pool_id, wl_shm_pool::REQ_CREATE_BUFFER)
         );
         let args = [(); 6].map(|_| event.read_uint());
-        assert_eq!(args, [buffer_id, 0, 64, 32, 256, wl_shm::FORMAT_ARGB8888]);
+        assert_eq!(args, [buffer_id, 512, 64, 32, 256, wl_shm::FORMAT_ARGB8888]);
 
         // zwlr_layer_shell_v1.get_layer_surface(id, surface, output, layer, namespace)
         let mut event = server.next_event().unwrap().unwrap();
