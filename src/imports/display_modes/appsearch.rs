@@ -33,7 +33,7 @@ fn draw_app_row(
     // Draw app icon on far left
     if appconf::DRAW_ICONS {
         let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
-        renderer.display_buffer.draw_icon(
+        renderer.overlay_buffer.draw_icon(
             icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader),
             sconf::ICON_SIZE,
             (entry_draw_rect.x, icon_y_cen),
@@ -52,7 +52,7 @@ fn draw_app_row(
     if !imports::config::debug::HIDE_APPNAMES {
         let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
         renderer.list_text.draw_text(
-            &mut renderer.display_buffer,
+            &mut renderer.overlay_buffer,
             app.display_name,
             name_rect,
             txt_color,
@@ -64,7 +64,7 @@ fn draw_app_row(
     if appconf::INDICATE_APP_TYPES {
         if let Some(app_type) = app.runtime_type.get_indicator_label() {
             renderer.list_text.draw_text_right(
-                &mut renderer.display_buffer,
+                &mut renderer.overlay_buffer,
                 app_type,
                 name_rect,
                 sconf::DIM_TXT_BGR,

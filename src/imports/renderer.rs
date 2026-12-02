@@ -47,13 +47,13 @@ fn get_common_prefix_len(a: &str, b: &str) -> usize {
 
 /// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
 /// that are shared by every mode. The fields are public so a mode can draw its own list area with
-/// them, e.g. `renderer.list_text.draw_text(&mut renderer.display_buffer, ...)`.
+/// them, e.g. `renderer.list_text.draw_text(&mut renderer.overlay_buffer, ...)`.
 /// The window is drawn as two layers. `bg_buffer` is the whole window and holds what never changes (window and band
-/// fills, dividers, the border). `display_buffer` is the content layer drawn over it, covering just the inside of the
+/// fills, dividers, the border). `overlay_buffer` is the overlay layer drawn over it, covering just the inside of the
 /// border, and is transparent wherever nothing is drawn, so "erasing" there means clearing to transparent
 pub struct Renderer {
     bg_buffer: PixelBuffer,
-    pub display_buffer: PixelBuffer,
+    pub overlay_buffer: PixelBuffer,
     pub input_text: TextBoxDrawer,
     pub footer_text: TextBoxDrawer,
     pub list_text: TextBoxDrawer,
@@ -63,8 +63,8 @@ pub struct Renderer {
     scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
     list_div_pixels: Vec<u8>,    // Re-used pixels for list entry dividers
     pub is_footer_text_blank: bool, // True if no footer text was drawn since the last clear (so it can be skipped)
-    damage_rects: Vec<Rect>,     // Parts of the content layer changed since the last present
-    is_full_damage: bool,        // True once the whole content layer is damaged (so `damage_rects` is just that rect)
+    damage_rects: Vec<Rect>,     // Parts of the overlay layer changed since the last present
+    is_full_damage: bool,        // True once the whole overlay layer is damaged (so `damage_rects` is just that rect)
     bg_damage_rects: Vec<Rect>,  // Parts of the background layer changed since the last present
     is_bg_drawn: bool,           // True once the static background is drawn (it's only redrawn when it changes)
     drawn_query: Option<DrawnQuery>, // None until the input box is first drawn
@@ -113,8 +113,8 @@ fn build_divider_strip(gap_w: i32) -> Vec<u8> {
 }
 
 impl Renderer {
-    /// `bg_buffer` covers the whole window, `display_buffer` just the part inside the border (see `Layout::overlay`)
-    pub fn new(bg_buffer: PixelBuffer, display_buffer: PixelBuffer, layout: Layout) -> Self {
+    /// `bg_buffer` covers the whole window, `overlay_buffer` just the part inside the border (see `Layout::overlay`)
+    pub fn new(bg_buffer: PixelBuffer, overlay_buffer: PixelBuffer, layout: Layout) -> Self {
         // Text drawers (the glyph cache file is only written if the set of sizes changed)
         let fonts = TextFonts::new_embedded();
         let input_text = fonts.make_drawer(sconf::INPUT_FONT_SIZE);
@@ -127,7 +127,7 @@ impl Renderer {
 
         Self {
             bg_buffer,
-            display_buffer,
+            overlay_buffer,
             input_text,
             footer_text,
             list_text,
@@ -152,18 +152,18 @@ impl Renderer {
     pub fn new_in_memory(layout: Layout) -> Self {
         let overlay = layout.overlay;
         let bg_buffer = PixelBuffer::new_anon(layout.size);
-        let display_buffer = PixelBuffer::new_anon((overlay.w, overlay.h)).with_origin((overlay.x, overlay.y));
-        Self::new(bg_buffer, display_buffer, layout)
+        let overlay_buffer = PixelBuffer::new_anon((overlay.w, overlay.h)).with_origin((overlay.x, overlay.y));
+        Self::new(bg_buffer, overlay_buffer, layout)
     }
 
-    /// The first pixel (in window coordinates) of the content layer that differs from `old_pixels` (a copy of its
+    /// The first pixel (in window coordinates) of the overlay layer that differs from `old_pixels` (a copy of its
     /// pixels from earlier) without being inside the damage, if there is one
     /// Note: This is the dangerous failure mode of damage tracking (changed pixels that never reach the screen)
     #[cfg(test)]
     pub fn find_undamaged_change(&self, old_pixels: &[u8]) -> Option<(i32, i32)> {
-        let buffer_rect = self.display_buffer.get_rect();
+        let buffer_rect = self.overlay_buffer.get_rect();
         let row_len = buffer_rect.w as usize * BYTES_PER_PIXEL;
-        let new_rows = self.display_buffer.pixels.chunks_exact(row_len);
+        let new_rows = self.overlay_buffer.pixels.chunks_exact(row_len);
         for (row_idx, (old_row, new_row)) in old_pixels.chunks_exact(row_len).zip(new_rows).enumerate() {
             // Note: Whole unchanged rows are skipped with a fast compare, since nearly everything is unchanged
             if old_row == new_row {
@@ -182,7 +182,7 @@ impl Renderer {
         None
     }
 
-    /// Marks a part of the content layer as changed (in window coordinates), so the compositor knows to re-read it on
+    /// Marks a part of the overlay layer as changed (in window coordinates), so the compositor knows to re-read it on
     /// the next present
     /// Note: Pixels written without being damaged may not show up on screen. Over-damaging is always safe
     pub fn add_damage(&mut self, rect: Rect) {
@@ -191,10 +191,10 @@ impl Renderer {
         }
     }
 
-    /// Marks the whole content layer as changed (replacing any smaller rects, which it covers)
+    /// Marks the whole overlay layer as changed (replacing any smaller rects, which it covers)
     pub fn add_full_damage(&mut self) {
         self.damage_rects.clear();
-        self.damage_rects.push(self.display_buffer.get_rect());
+        self.damage_rects.push(self.overlay_buffer.get_rect());
         self.is_full_damage = true;
     }
 
@@ -203,7 +203,7 @@ impl Renderer {
         self.bg_damage_rects.push(rect);
     }
 
-    /// The parts of the content layer changed since the last `clear_damage`
+    /// The parts of the overlay layer changed since the last `clear_damage`
     pub fn get_damage_rects(&self) -> &[Rect] {
         &self.damage_rects
     }
@@ -220,13 +220,13 @@ impl Renderer {
         self.bg_damage_rects.clear();
     }
 
-    /// Clears the content layer for a full redraw. The background underneath is drawn too the first time (and
+    /// Clears the overlay layer for a full redraw. The background underneath is drawn too the first time (and
     /// is otherwise left alone, apart from the border's focus color if that changed)
     /// Note: The input box is left for `draw_query_area`, since it depends on the mode & user input
     pub fn draw_shared_background(&mut self, is_focused: bool) {
         // Note: The very first draw skips the clear, since the buffer starts out transparent
         if self.is_bg_drawn {
-            self.display_buffer.clear_rect(self.display_buffer.get_rect());
+            self.overlay_buffer.clear_rect(self.overlay_buffer.get_rect());
         }
         self.add_full_damage();
         self.is_footer_text_blank = true;
@@ -294,7 +294,7 @@ impl Renderer {
     ) {
         // Text box: a full-width band of rows near the top. Its background is part of the static background, so this
         // just clears whatever was drawn over it
-        self.display_buffer.clear_rect(self.layout.input);
+        self.overlay_buffer.clear_rect(self.layout.input);
         self.add_damage(self.layout.input);
 
         // Draw indicator icon for current mode (next to query input)
@@ -303,7 +303,7 @@ impl Renderer {
             ModeIndicator::Glyph(glyph_str) => {
                 let glyph_rect = Rect { w: sconf::ICON_SIZE, ..full_query_rect };
                 self.input_text.draw_text_center(
-                    &mut self.display_buffer,
+                    &mut self.overlay_buffer,
                     glyph_str,
                     glyph_rect,
                     sconf::MODE_INDICATOR_BGR,
@@ -312,7 +312,7 @@ impl Renderer {
             ModeIndicator::Icon { pixels, size_px, tint_bgr } => {
                 let icon_x = full_query_rect.x + (sconf::ICON_SIZE - size_px) / 2;
                 let icon_y = full_query_rect.y + (full_query_rect.h - size_px) / 2;
-                self.display_buffer
+                self.overlay_buffer
                     .draw_icon_tinted(pixels, size_px, (icon_x, icon_y), tint_bgr);
             }
         }
@@ -402,7 +402,7 @@ impl Renderer {
             w: (clear_right_x - clear_left_x).max(0),
             ..new_bounds
         };
-        self.display_buffer.clear_rect(clear_rect);
+        self.overlay_buffer.clear_rect(clear_rect);
         self.add_damage(clear_rect);
 
         self.draw_query_text(user_input, placeholder_str, input_badge, redraw_byte);
@@ -427,10 +427,10 @@ impl Renderer {
         let full_query_rect = self.get_input_content_rect();
         let query_txt_rect = full_query_rect.skip_left(sconf::ICON_SIZE + sconf::MODE_ICON_GAP);
         self.input_text
-            .draw_text_from(&mut self.display_buffer, text, from_byte, query_txt_rect, txt_color);
+            .draw_text_from(&mut self.overlay_buffer, text, from_byte, query_txt_rect, txt_color);
         let caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
         let caret_y = self.input_text.caret_y_range(query_txt_rect);
-        self.display_buffer.draw_vline(caret_x, caret_y, sconf::CARET_BGRA);
+        self.overlay_buffer.draw_vline(caret_x, caret_y, sconf::CARET_BGRA);
 
         // Badge box hugs its text, and is right-aligned & vertically centered in the input row
         // Note: This is drawn over the input text (which isn't clipped), so very long input will run underneath it
@@ -441,9 +441,9 @@ impl Renderer {
                 full_query_rect.y + (full_query_rect.h - sconf::INPUT_BADGE_HEIGHT) / 2,
             );
             let badge_rect = Rect::new(badge_xy, (badge_w, sconf::INPUT_BADGE_HEIGHT));
-            self.display_buffer.fill_rect(badge_rect, badge.bg_color_bgra);
+            self.overlay_buffer.fill_rect(badge_rect, badge.bg_color_bgra);
             self.footer_text.draw_text_center(
-                &mut self.display_buffer,
+                &mut self.overlay_buffer,
                 badge.text_str,
                 badge_rect,
                 badge.txt_color_bgr,
@@ -497,7 +497,7 @@ impl Renderer {
 
     /// Helper used to draw the highlight that indicates a selected row
     pub fn draw_selected_region(&mut self, region: Rect) {
-        self.display_buffer.fill_rect(region, sconf::LIST_SELECTED_BG_BGRA);
+        self.overlay_buffer.fill_rect(region, sconf::LIST_SELECTED_BG_BGRA);
     }
 
     /// Draws the background of a single list entry: a selection highlight, or nothing (clear to the plain background)
@@ -512,7 +512,7 @@ impl Renderer {
                 ..row_rect
             });
         } else {
-            self.display_buffer.clear_rect(row_rect);
+            self.overlay_buffer.clear_rect(row_rect);
         }
     }
 
@@ -532,7 +532,7 @@ impl Renderer {
         if (1..=num_rows).contains(&gap_idx) && self.has_list_divider(regions, gap_idx) {
             self.copy_list_divider(regions, gap_idx);
         } else {
-            self.display_buffer.clear_rect(regions.get_list_gap_rect(gap_idx));
+            self.overlay_buffer.clear_rect(regions.get_list_gap_rect(gap_idx));
         }
     }
 
@@ -550,14 +550,14 @@ impl Renderer {
         if self.list_div_pixels.len() != expected_len {
             self.list_div_pixels = build_divider_strip(gap_rect.w);
         }
-        self.display_buffer
+        self.overlay_buffer
             .copy_pixels_in(&self.list_div_pixels, gap_rect.w, (gap_rect.x, gap_rect.y));
     }
 
     /// Clears everything under the header (the list's rows, dividers and insets) back to the window background
     pub fn clear_list_area(&mut self, regions: &ContentRegions) {
         let list_area = self.get_list_area_rect(regions);
-        self.display_buffer.clear_rect(list_area);
+        self.overlay_buffer.clear_rect(list_area);
         self.add_damage(list_area);
     }
 
@@ -589,7 +589,7 @@ impl Renderer {
         if self.is_footer_text_blank {
             return;
         }
-        self.display_buffer.clear_rect(self.layout.footer_left);
+        self.overlay_buffer.clear_rect(self.layout.footer_left);
         self.add_damage(self.layout.footer_left);
         self.is_footer_text_blank = true;
     }
@@ -599,7 +599,7 @@ impl Renderer {
         self.is_footer_text_blank = false;
         self.add_damage(self.layout.footer_left);
         self.footer_text.draw_text(
-            &mut self.display_buffer,
+            &mut self.overlay_buffer,
             text,
             self.layout.footer_left,
             color_bgr,
@@ -632,7 +632,7 @@ impl Renderer {
     pub fn draw_footer_stat(&mut self, stat_start: Instant, selected_idx: Option<usize>, total_rows: usize) {
         use imports::config::debug::{FOOTER_STAT, FooterStat};
         if FOOTER_STAT != FooterStat::Off {
-            self.display_buffer.clear_rect(self.layout.footer_right);
+            self.overlay_buffer.clear_rect(self.layout.footer_right);
             self.add_damage(self.layout.footer_right);
             self.scratch_string.clear();
             if FOOTER_STAT == FooterStat::ItemCount {
@@ -643,7 +643,7 @@ impl Renderer {
                 let _ = write!(&mut self.scratch_string, "{}us", stat_start.elapsed().as_micros());
             }
             self.footer_text.draw_text_right(
-                &mut self.display_buffer,
+                &mut self.overlay_buffer,
                 &self.scratch_string,
                 self.layout.footer_right,
                 sconf::DIM_TXT_BGR,
@@ -724,7 +724,7 @@ mod tests {
         }
         assert_eq!(pixel_at(&renderer, w / 2, 0), sconf::BORDER_BG_BGRA);
 
-        // Drawing the input (fully or partly) happens on the content layer, so the corners (in the background layer)
+        // Drawing the input (fully or partly) happens on the overlay layer, so the corners (in the background layer)
         // must stay exactly as they were
         let corner_snapshot = |renderer: &Renderer| -> Vec<[u8; 4]> {
             let r = renderer.corner_radius;
@@ -810,20 +810,20 @@ mod tests {
         for (step_num, step) in steps.iter().enumerate() {
             step(&mut input);
             let badge = (step_num % 4 == 3).then_some(BADGE); // Comes and goes
-            let pixels_before = partial.display_buffer.pixels.to_vec();
+            let pixels_before = partial.overlay_buffer.pixels.to_vec();
             partial.clear_damage();
             partial.update_query_text(&input, "type here", badge);
 
             reference.draw_query_area(&input, mode_indicator, "type here", badge);
-            let pixels_after = &partial.display_buffer.pixels[..];
+            let pixels_after = &partial.overlay_buffer.pixels[..];
             assert!(
-                pixels_after == &reference.display_buffer.pixels[..],
+                pixels_after == &reference.overlay_buffer.pixels[..],
                 "step {step_num} ({:?}): partial redraw differs from a full one",
                 input.as_str()
             );
 
             // Every pixel that changed must be inside the reported damage
-            // Note: Text running past the box's right edge is clipped by the content layer's edge (it can't reach the
+            // Note: Text running past the box's right edge is clipped by the overlay layer's edge (it can't reach the
             // border, which is in the background layer)
             assert_eq!(
                 partial.find_undamaged_change(&pixels_before),

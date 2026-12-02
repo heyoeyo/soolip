@@ -65,7 +65,7 @@ impl CalculatorMode {
             self.preview_state.is_invalid(),
         );
         renderer.list_text.draw_text_center(
-            &mut renderer.display_buffer,
+            &mut renderer.overlay_buffer,
             self.preview_state.get_preview_text(),
             text_rect,
             txt_color,
@@ -113,12 +113,12 @@ fn draw_history_row(renderer: &mut Renderer, row_rect: Rect, expr_str: &str, res
     // Draw equals sign to indicate separation between expression & results
     renderer
         .list_text_small
-        .draw_text_center(&mut renderer.display_buffer, "=", equals_rect, sconf::DIM_TXT_BGR);
+        .draw_text_center(&mut renderer.overlay_buffer, "=", equals_rect, sconf::DIM_TXT_BGR);
 
     // Draw expression on the left (truncate if too long)
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     renderer.list_text_small.draw_text(
-        &mut renderer.display_buffer,
+        &mut renderer.overlay_buffer,
         expr_str,
         expr_rect,
         txt_color,
@@ -127,7 +127,7 @@ fn draw_history_row(renderer: &mut Renderer, row_rect: Rect, expr_str: &str, res
 
     // Draw calculation result on the right
     renderer.list_text_small.draw_text_right(
-        &mut renderer.display_buffer,
+        &mut renderer.overlay_buffer,
         result_str,
         result_rect,
         txt_color,
@@ -189,7 +189,7 @@ impl Mode for CalculatorMode {
     fn draw_header(&mut self, renderer: &mut Renderer) {
         // Fill in background, then the text
         renderer
-            .display_buffer
+            .overlay_buffer
             .fill_rect(self.layout.preview_rect, calcconf::PREVIEW_BG_BGRA);
         self.draw_preview_text(renderer);
 
@@ -217,7 +217,7 @@ impl Mode for CalculatorMode {
         // Clear everything the old and new text touch, then draw the new text
         let dirty_rect = last.dirty_rect.get_union(self.get_preview_dirty_rect(renderer));
         let clear_rect = dirty_rect.get_clipped(self.layout.preview_rect);
-        renderer.display_buffer.fill_rect(clear_rect, calcconf::PREVIEW_BG_BGRA);
+        renderer.overlay_buffer.fill_rect(clear_rect, calcconf::PREVIEW_BG_BGRA);
         self.draw_preview_text(renderer);
         renderer.add_damage(dirty_rect);
 
@@ -301,7 +301,7 @@ mod tests {
             "(1+2)",
         ];
         for expr_str in expressions {
-            let old_pixels = renderer.display_buffer.pixels.to_vec();
+            let old_pixels = renderer.overlay_buffer.pixels.to_vec();
             renderer.clear_damage();
             let old_text = mode.preview_state.get_preview_text().to_string();
             mode.preview_state = CalcPreviewState::for_expression(expr_str);
@@ -313,7 +313,7 @@ mod tests {
             expected_mode.preview_state = CalcPreviewState::for_expression(expr_str);
             expected_mode.draw_header(&mut expected_renderer);
             assert!(
-                renderer.display_buffer.pixels[..] == expected_renderer.display_buffer.pixels[..],
+                renderer.overlay_buffer.pixels[..] == expected_renderer.overlay_buffer.pixels[..],
                 "update to '{expr_str}' doesn't match a full draw"
             );
 

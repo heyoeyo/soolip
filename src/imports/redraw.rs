@@ -206,7 +206,7 @@ pub fn redraw_list_rows(
     for (slot, from_slot) in copies {
         let from_rect = regions.get_list_row_rect(from_slot);
         let to_rect = regions.get_list_row_rect(slot);
-        renderer.display_buffer.copy_rows(to_rect.h, from_rect.y, to_rect.y);
+        renderer.overlay_buffer.copy_rows(to_rect.h, from_rect.y, to_rect.y);
         renderer.add_list_row_damage(&regions, slot);
     }
 
@@ -302,7 +302,7 @@ mod tests {
             let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
             let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
             renderer.list_text.draw_text(
-                &mut renderer.display_buffer,
+                &mut renderer.overlay_buffer,
                 &format!("test row {}", self.row_ids[row_idx]),
                 text_rect,
                 txt_color,
@@ -321,7 +321,7 @@ mod tests {
         (renderer, TestMode { regions, selection, row_ids })
     }
 
-    /// Clears the content layer back to its blank state, like the start of a full redraw does
+    /// Clears the overlay layer back to its blank state, like the start of a full redraw does
     fn reset_background(renderer: &mut Renderer) {
         renderer.draw_shared_background(true);
     }
@@ -357,7 +357,7 @@ mod tests {
                 // Draw the old selection, then redraw just the change
                 let (mut renderer, mut mode) = make_renderer_and_mode(old_selection);
                 mode.draw_all(&mut renderer, &UserTextInput::new());
-                let old_pixels = renderer.display_buffer.pixels.to_vec();
+                let old_pixels = renderer.overlay_buffer.pixels.to_vec();
                 let mut old_row_keys = Vec::new();
                 mode.collect_row_keys(&mut old_row_keys);
                 renderer.clear_damage();
@@ -374,7 +374,7 @@ mod tests {
                 expected_mode.draw_all(&mut expected_renderer, &UserTextInput::new());
 
                 assert!(
-                    renderer.display_buffer.pixels[..] == expected_renderer.display_buffer.pixels[..],
+                    renderer.overlay_buffer.pixels[..] == expected_renderer.overlay_buffer.pixels[..],
                     "pixels differ after moving selection from {:?} to {new_row_idx}",
                     old_selection.get_selected()
                 );
@@ -402,17 +402,17 @@ mod tests {
                 .get_list_gap_rect(gap_idx)
                 .inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
             expected_renderer
-                .display_buffer
+                .overlay_buffer
                 .fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
         }
 
         // Note: Every gap should have a divider here, otherwise this wouldn't be testing much
         assert!(
-            renderer.display_buffer.pixels[..]
-                != make_renderer_and_mode(ListSelection::new()).0.display_buffer.pixels[..]
+            renderer.overlay_buffer.pixels[..]
+                != make_renderer_and_mode(ListSelection::new()).0.overlay_buffer.pixels[..]
         );
         assert!(
-            renderer.display_buffer.pixels[..] == expected_renderer.display_buffer.pixels[..],
+            renderer.overlay_buffer.pixels[..] == expected_renderer.overlay_buffer.pixels[..],
             "copied dividers differ from hatched ones"
         );
     }
@@ -438,14 +438,14 @@ mod tests {
                 mode.draw_all(&mut renderer, &UserTextInput::new());
                 let mut row_keys = Vec::new();
                 mode.collect_row_keys(&mut row_keys);
-                (selection, row_keys, renderer.display_buffer.pixels.to_vec())
+                (selection, row_keys, renderer.overlay_buffer.pixels.to_vec())
             })
             .collect();
 
         // Go from each frame to each other one with a partial redraw, and compare to the full draw
         for (old_idx, (old_selection, old_row_keys, old_pixels)) in frames.iter().enumerate() {
             for (new_idx, (new_selection, _, expected_pixels)) in frames.iter().enumerate() {
-                renderer.display_buffer.pixels.copy_from_slice(old_pixels);
+                renderer.overlay_buffer.pixels.copy_from_slice(old_pixels);
                 renderer.clear_damage();
                 mode.selection = *new_selection;
                 redraw_list_rows(&mut mode, &mut renderer, *old_selection, old_row_keys);
@@ -453,7 +453,7 @@ mod tests {
                 let (old_row_idx, new_row_idx) = (row_idxs[old_idx], row_idxs[new_idx]);
                 num_scrolled += (new_selection.get_scroll() != old_selection.get_scroll()) as usize;
                 assert!(
-                    renderer.display_buffer.pixels[..] == expected_pixels[..],
+                    renderer.overlay_buffer.pixels[..] == expected_pixels[..],
                     "pixels differ after moving selection from {old_row_idx} to {new_row_idx}"
                 );
                 assert_changes_are_damaged(&renderer, old_pixels, &format!("{old_row_idx} to {new_row_idx}"));
@@ -555,7 +555,7 @@ mod tests {
                     row_ids.clone(),
                     selection,
                     row_keys,
-                    renderer.display_buffer.pixels.to_vec(),
+                    renderer.overlay_buffer.pixels.to_vec(),
                 ));
             }
         }
@@ -563,7 +563,7 @@ mod tests {
         // Go from each frame to each other one with a partial redraw, and compare to the full draw
         for (old_ids, old_selection, old_row_keys, old_pixels) in &frames {
             for (new_ids, new_selection, _, expected_pixels) in &frames {
-                renderer.display_buffer.pixels.copy_from_slice(old_pixels);
+                renderer.overlay_buffer.pixels.copy_from_slice(old_pixels);
                 renderer.clear_damage();
                 mode.row_ids = new_ids.clone();
                 mode.selection = *new_selection;
@@ -572,7 +572,7 @@ mod tests {
                 let context_str = format!("changing {old_ids:?} to {new_ids:?}");
                 assert_changes_are_damaged(&renderer, old_pixels, &context_str);
                 assert!(
-                    renderer.display_buffer.pixels[..] == expected_pixels[..],
+                    renderer.overlay_buffer.pixels[..] == expected_pixels[..],
                     "pixels differ after {context_str}"
                 );
             }

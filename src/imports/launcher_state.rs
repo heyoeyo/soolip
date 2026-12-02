@@ -39,12 +39,12 @@ impl LauncherState {
     pub fn new(
         window: WaylandWindow,
         bg_buffer: PixelBuffer,
-        display_buffer: PixelBuffer,
+        overlay_buffer: PixelBuffer,
         key_data: KeyData,
         layout: Layout,
         ui_kind: UiKind,
     ) -> Self {
-        let mut renderer = Renderer::new(bg_buffer, display_buffer, layout);
+        let mut renderer = Renderer::new(bg_buffer, overlay_buffer, layout);
         let mode_data = DisplayModeData::new(ui_kind, &mut renderer);
 
         Self {

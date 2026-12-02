@@ -37,7 +37,7 @@ fn draw_clipboard_row(
     let icon_size_px = kind_icon.get_size_px();
     let icon_x = entry_draw_rect.x + (sconf::ICON_SIZE - icon_size_px) / 2;
     let icon_y = entry_draw_rect.y + (entry_draw_rect.h - icon_size_px) / 2;
-    renderer.display_buffer.draw_icon_tinted(
+    renderer.overlay_buffer.draw_icon_tinted(
         kind_icon.get_pixels(),
         icon_size_px,
         (icon_x, icon_y),
@@ -55,7 +55,7 @@ fn draw_clipboard_row(
     // Draw entry text in selected/unselected color
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     renderer.list_text_small.draw_text(
-        &mut renderer.display_buffer,
+        &mut renderer.overlay_buffer,
         preview_str,
         text_rect,
         txt_color,
@@ -527,13 +527,13 @@ impl ClipboardMode {
     fn draw_tab(&self, renderer: &mut Renderer, tab_idx: usize) {
         let tab = ClipboardTab::TABS[tab_idx];
         let tab_rect = self.get_tab_rect(tab_idx);
-        renderer.display_buffer.fill_rect(tab_rect, cbconf::TAB_BAR_BG_BGRA);
+        renderer.overlay_buffer.fill_rect(tab_rect, cbconf::TAB_BAR_BG_BGRA);
 
         // Draw the active tab's highlight
         let is_tab_selected = tab == self.active_tab;
         if is_tab_selected {
-            renderer.display_buffer.fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_BGRA);
-            renderer.display_buffer.draw_rect_outline(
+            renderer.overlay_buffer.fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_BGRA);
+            renderer.overlay_buffer.draw_rect_outline(
                 tab_rect,
                 cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
                 cbconf::TAB_FOCUSED_OUTLINE_BGRA,
@@ -551,13 +551,13 @@ impl ClipboardMode {
             let right_arrow_x = tab_rect.right() - cbconf::TAB_ARROW_INSET_X - arrow_size_px;
             let left_arrow = self.ui_icons.get_arrow_left_icon();
             let right_arrow = self.ui_icons.get_arrow_right_icon();
-            renderer.display_buffer.draw_icon_tinted(
+            renderer.overlay_buffer.draw_icon_tinted(
                 left_arrow.get_pixels(),
                 arrow_size_px,
                 (left_arrow_x, arrow_y),
                 txt_color,
             );
-            renderer.display_buffer.draw_icon_tinted(
+            renderer.overlay_buffer.draw_icon_tinted(
                 right_arrow.get_pixels(),
                 arrow_size_px,
                 (right_arrow_x, arrow_y),
@@ -573,13 +573,13 @@ impl ClipboardMode {
                     tab_rect.y + (tab_rect.h - icon_size_px) / 2,
                 );
                 renderer
-                    .display_buffer
+                    .overlay_buffer
                     .draw_icon_tinted(icon.get_pixels(), icon_size_px, icon_pos, txt_color);
             }
             None => {
                 renderer
                     .list_text
-                    .draw_text_center(&mut renderer.display_buffer, tab.get_label(), tab_rect, txt_color)
+                    .draw_text_center(&mut renderer.overlay_buffer, tab.get_label(), tab_rect, txt_color)
             }
         }
     }
@@ -773,8 +773,8 @@ impl Mode for ClipboardMode {
     fn draw_header(&mut self, renderer: &mut Renderer) {
         // Draw a background behind all the tabs (to set them apart from the entry list)
         let header_rect = self.content_region.header_rect;
-        renderer.display_buffer.fill_rect(header_rect, cbconf::TAB_BAR_BG_BGRA);
-        renderer.display_buffer.draw_hline(
+        renderer.overlay_buffer.fill_rect(header_rect, cbconf::TAB_BAR_BG_BGRA);
+        renderer.overlay_buffer.draw_hline(
             header_rect.bottom() - 1,
             (header_rect.x, header_rect.right()),
             cbconf::TAB_FOCUSED_OUTLINE_BGRA,
@@ -1376,7 +1376,7 @@ mod tests {
                 mode.active_tab = old_tab;
                 mode.is_query_focused = old_is_query_focused;
                 mode.draw_header(&mut renderer);
-                let old_pixels = renderer.display_buffer.pixels.to_vec();
+                let old_pixels = renderer.overlay_buffer.pixels.to_vec();
                 renderer.clear_damage();
                 mode.active_tab = new_tab;
                 mode.is_query_focused = new_is_query_focused;
@@ -1391,7 +1391,7 @@ mod tests {
 
                 let context_str = format!("{old_tab:?}/{old_is_query_focused} to {new_tab:?}/{new_is_query_focused}");
                 assert!(
-                    renderer.display_buffer.pixels[..] == expected_renderer.display_buffer.pixels[..],
+                    renderer.overlay_buffer.pixels[..] == expected_renderer.overlay_buffer.pixels[..],
                     "pixels differ after updating {context_str}"
                 );
 

@@ -23,7 +23,7 @@ fn draw_spellcheck_row(renderer: &mut Renderer, row_rect: Rect, text_str: &str, 
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     renderer
         .list_text
-        .draw_text_center(&mut renderer.display_buffer, text_str, text_rect, txt_color);
+        .draw_text_center(&mut renderer.overlay_buffer, text_str, text_rect, txt_color);
 }
 
 /// Spell-check mode: suggestions for the last word typed, where Enter copies the selected one.
