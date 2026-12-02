@@ -251,6 +251,11 @@ impl LauncherState {
                     .get_mut()
                     .change_selection(SelectionChangeRequest::JumpRowsNoWrap(*delta));
             }
+            KeyAction::ClickQuery(click_x) => {
+                let caret_idx = self.renderer.get_query_caret_idx_at(user_input.as_str(), *click_x);
+                is_caret_moved = user_input.set_cursor_idx(caret_idx);
+                mode_redraw_flags = self.mode_data.get_mut().on_query_clicked(user_input.as_str());
+            }
             KeyAction::ClickVisibleRow(slot) => {
                 // Note: Enter acts on the selected row, so select it first. If Enter doesn't exit, the selection
                 // change still needs drawing
@@ -370,6 +375,12 @@ impl LauncherState {
     /// press started doesn't matter), so the user can cancel a mistaken press by dragging off the list first
     pub fn on_pointer_released(&mut self, button: u32, pos: (i32, i32)) {
         if button != wl_pointer::BTN_LEFT {
+            return;
+        }
+
+        // Clicking anywhere in the query area moves the caret (only the x position matters)
+        if self.renderer.layout.input.contains_xy(pos) {
+            self.apply_action(&KeyAction::ClickQuery(pos.0));
             return;
         }
 

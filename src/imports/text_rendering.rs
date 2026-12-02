@@ -403,6 +403,21 @@ impl TextBoxDrawer {
         rect.x + self.text_width(before_caret).round() as i32
     }
 
+    /// The byte index in `text` of the character boundary closest to `x_offset_px` pixels from the text's left edge
+    /// (the inverse of `caret_x`). Positions left of the text give 0, and right of it give the text's length
+    pub fn get_char_boundary_at_x(&mut self, text: &str, x_offset_px: f32) -> usize {
+        let mut char_start_x = 0.0;
+        for (byte_idx, ch) in text.char_indices() {
+            let advance = self.font.rasterize(ch).0.advance_width;
+            // Note: Closer to this char's start than to its end (the next boundary) means this boundary
+            if x_offset_px < char_start_x + advance / 2.0 {
+                return byte_idx;
+            }
+            char_start_x += advance;
+        }
+        text.len()
+    }
+
     /// Screen y range (top inclusive, bottom exclusive) of the caret for text
     /// drawn into `rect`, spanning the font's ascent to descent.
     pub fn caret_y_range(&self, rect: Rect) -> (i32, i32) {

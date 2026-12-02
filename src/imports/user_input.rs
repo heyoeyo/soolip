@@ -153,6 +153,18 @@ impl UserTextInput {
         self.text.len() - rest.len()
     }
 
+    /// Moves the caret to byte index `idx`. Returns whether the caret actually moved. An index past the end goes to
+    /// the end, and one that isn't on a char boundary is ignored (so the caret always stays valid)
+    pub fn set_cursor_idx(&mut self, idx: usize) -> bool {
+        let idx = idx.min(self.text.len());
+        if !self.text.is_char_boundary(idx) {
+            return false;
+        }
+        let moved = idx != self.cursor_idx;
+        self.cursor_idx = idx;
+        moved
+    }
+
     pub fn home(&mut self) -> bool {
         let moved = self.cursor_idx != 0;
         self.cursor_idx = 0;
@@ -236,6 +248,21 @@ mod tests {
         assert!(t.delete_word_right());
         assert_eq!(t.as_str(), "");
         assert!(!t.delete_word_right());
+    }
+
+    #[test]
+    fn set_cursor_idx_stays_on_char_boundaries() {
+        let mut t = UserTextInput::new();
+        t.insert_str("héllo");
+        assert!(t.set_cursor_idx(1));
+        assert_eq!(t.before_cursor(), "h");
+        assert!(!t.set_cursor_idx(1));
+
+        // Byte 2 is the middle of 'é', so it's refused. Past the end clamps to the end
+        assert!(!t.set_cursor_idx(2));
+        assert_eq!(t.before_cursor(), "h");
+        assert!(t.set_cursor_idx(100));
+        assert_eq!(t.before_cursor(), "héllo");
     }
 
     #[test]

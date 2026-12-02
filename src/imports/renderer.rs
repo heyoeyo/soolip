@@ -252,6 +252,15 @@ impl Renderer {
         self.layout.input.inset_xy(sconf::INPUT_PADDING_X, 0)
     }
 
+    /// The byte index in the query `text` where the caret goes for a click at screen x-coord `click_x`
+    pub fn get_query_caret_idx_at(&mut self, text: &str, click_x: i32) -> usize {
+        let query_txt_rect = self
+            .get_input_content_rect()
+            .skip_left(sconf::ICON_SIZE + sconf::MODE_ICON_GAP);
+        self.input_text
+            .get_char_boundary_at_x(text, (click_x - query_txt_rect.x) as f32)
+    }
+
     /// Re-draws just what changed in the input box's text area since the last `draw_query_area` or
     /// `update_query_text`, which is usually the last character or two (or the caret's old and new spots).
     /// Everything left of the first change (and the whole mode indicator) is left as it is.

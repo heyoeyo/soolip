@@ -627,6 +627,14 @@ impl Mode for ClipboardMode {
         RedrawFlags::HEADER
     }
 
+    /// Clicking the query hands it focus (so left/right move the caret instead of the tabs), unless it's empty and
+    /// there's nothing to edit
+    fn on_query_clicked(&mut self, query_str: &str) -> RedrawFlags {
+        let is_focus_changed = !self.is_query_focused && !query_str.is_empty();
+        self.is_query_focused |= !query_str.is_empty();
+        RedrawFlags::HEADER.when(is_focus_changed)
+    }
+
     /// Left/right steps through the tabs while they have focus. On an empty query (where the caret has nowhere to go)
     /// it also takes focus for the tabs, and steps right away so the key press isn't wasted
     fn on_horizontal_arrow(&mut self, delta: isize, query_str: &str) -> Option<RedrawFlags> {
@@ -1213,6 +1221,17 @@ mod tests {
         // Text is the last tab
         mode.on_horizontal_arrow(1, "a");
         assert_eq!(mode.order, [2]);
+    }
+
+    #[test]
+    fn clicking_the_query_focuses_it_unless_empty() {
+        let mut mode = mode_with_entries(&["a", "b"]);
+        assert_eq!(mode.on_query_clicked(""), RedrawFlags::NONE);
+        assert!(!mode.is_query_focused);
+
+        assert_eq!(mode.on_query_clicked("a"), RedrawFlags::HEADER);
+        assert!(mode.is_query_focused);
+        assert_eq!(mode.on_query_clicked("a"), RedrawFlags::NONE); // Already focused
     }
 
     #[test]
