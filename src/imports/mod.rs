@@ -10,6 +10,7 @@ pub mod layout;
 pub mod list_selection;
 pub mod packed_string;
 pub mod pixel_buffer;
+pub mod pointer;
 pub mod redraw;
 pub mod renderer;
 pub mod system_access;

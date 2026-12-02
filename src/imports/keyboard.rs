@@ -190,7 +190,7 @@ impl KeyData {
 
         // Decide which action to take based on key (can be text input or control command).
         // Presses and repeats both are queued as pending actions, which the
-        // app takes (see `take_actions`) and gives to `LauncherState::apply_action`
+        // app takes (see `take_actions`) and gives to `LauncherState::apply_key_action`
         let Some(action) = action_from_keypress(sym, is_ctrl_held, is_alt_held) else {
             return;
         };
@@ -222,14 +222,6 @@ pub enum KeyAction {
     Enter,
     AltEnter,
     ScrollRows(isize),
-    ScrollRowsNoWrap(isize),
-    ClickQuery(i32),
-    ClickVisibleRow(usize),
-    ScrollViewport {
-        num_rows_to_scroll: isize,
-        select_slot: usize,
-    },
-    HoverVisibleRow(usize),
     ScrollToStart,
     ScrollToEnd,
     SnapToVisibleStart,

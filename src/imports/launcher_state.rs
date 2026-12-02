@@ -9,6 +9,7 @@ use imports::keyboard::{KeyAction, KeyData};
 use imports::layout::Layout;
 use imports::list_selection::ListSelection;
 use imports::pixel_buffer::PixelBuffer;
+use imports::pointer::{PointerAction, PointerData};
 use imports::redraw::{RedrawFlags, redraw_list_rows};
 use imports::renderer::Renderer;
 use imports::system_access::spawn_self;
@@ -25,7 +26,7 @@ pub struct LauncherState {
     ui_kind: UiKind,
     renderer: Renderer,
     redraw_flags: RedrawFlags,
-    last_hovered_slot: Option<usize>, // The list slot the pointer last moved onto (None after it leaves the window)
+    pointer_data: PointerData,
     last_drawn_selection: Option<ListSelection>,
     last_drawn_row_keys: Vec<Option<u32>>, // What each visible list slot showed at the last draw
     last_drawn_selected_row_key: Option<u32>, // The key of the selected row at the last draw (what the footer shows)
@@ -53,7 +54,7 @@ impl LauncherState {
             ui_kind,
             renderer,
             redraw_flags: RedrawFlags::NONE,
-            last_hovered_slot: None,
+            pointer_data: PointerData::new(),
             last_drawn_selection: None,
             last_drawn_row_keys: Vec::new(),
             last_drawn_selected_row_key: None,
@@ -217,7 +218,7 @@ impl LauncherState {
     }
 
     /// Carries out one action (from a key press or one repeat of it).
-    pub fn apply_action(&mut self, action: &KeyAction) {
+    pub fn apply_key_action(&mut self, action: &KeyAction) {
         if FOOTER_STAT == FooterStat::DebugUpdateTime {
             self.oldest_pending_input.get_or_insert_with(Instant::now);
         }
@@ -246,41 +247,6 @@ impl LauncherState {
                     .mode_data
                     .get_mut()
                     .change_selection(SelectionChangeRequest::JumpRows(*delta));
-            }
-            KeyAction::ScrollRowsNoWrap(delta) => {
-                mode_redraw_flags = self
-                    .mode_data
-                    .get_mut()
-                    .change_selection(SelectionChangeRequest::JumpRowsNoWrap(*delta));
-            }
-            KeyAction::ScrollViewport { num_rows_to_scroll: rows, select_slot } => {
-                mode_redraw_flags = self
-                    .mode_data
-                    .get_mut()
-                    .change_selection(SelectionChangeRequest::ScrollViewport {
-                        num_rows_to_scroll: *rows,
-                        select_slot: *select_slot,
-                    });
-            }
-            KeyAction::ClickQuery(click_x) => {
-                let caret_idx = self.renderer.get_query_caret_idx_at(user_input.as_str(), *click_x);
-                is_caret_moved = user_input.set_cursor_idx(caret_idx);
-                mode_redraw_flags = self.mode_data.get_mut().on_query_clicked(user_input.as_str());
-            }
-            KeyAction::ClickVisibleRow(slot) => {
-                // Note: Enter acts on the selected row, so select it first. If Enter doesn't exit, the selection
-                // change still needs drawing
-                mode_redraw_flags = self
-                    .mode_data
-                    .get_mut()
-                    .change_selection(SelectionChangeRequest::ToVisibleRow(*slot));
-                self.apply_action(&KeyAction::Enter);
-            }
-            KeyAction::HoverVisibleRow(slot) => {
-                mode_redraw_flags = self
-                    .mode_data
-                    .get_mut()
-                    .change_selection(SelectionChangeRequest::ToVisibleRow(*slot));
             }
             KeyAction::ScrollToStart => {
                 mode_redraw_flags = self
@@ -388,6 +354,53 @@ impl LauncherState {
         }
     }
 
+    /// Carries out one action from the mouse/pointer (see `PointerAction`)
+    fn apply_pointer_action(&mut self, action: PointerAction) {
+        if FOOTER_STAT == FooterStat::DebugUpdateTime {
+            self.oldest_pending_input.get_or_insert_with(Instant::now);
+        }
+        let mut is_caret_moved = false;
+
+        let mode_redraw_flags = match action {
+            PointerAction::ScrollSelection(delta) => self
+                .mode_data
+                .get_mut()
+                .change_selection(SelectionChangeRequest::JumpRowsNoWrap(delta)),
+            PointerAction::ScrollViewport { num_rows_to_scroll, select_slot } => self
+                .mode_data
+                .get_mut()
+                .change_selection(SelectionChangeRequest::ScrollViewport { num_rows_to_scroll, select_slot }),
+            PointerAction::ClickQuery(click_x) => {
+                let user_input = &mut self.user_input;
+                let caret_idx = self.renderer.get_query_caret_idx_at(user_input.as_str(), click_x);
+                is_caret_moved = user_input.set_cursor_idx(caret_idx);
+                self.mode_data.get_mut().on_query_clicked(user_input.as_str())
+            }
+            PointerAction::ClickVisibleRow(slot) => {
+                // Note: Enter acts on the selected row, so select it first. If Enter doesn't exit, the selection
+                // change still needs drawing
+                let flags = self
+                    .mode_data
+                    .get_mut()
+                    .change_selection(SelectionChangeRequest::ToVisibleRow(slot));
+                self.apply_key_action(&KeyAction::Enter);
+                flags
+            }
+            PointerAction::HoverVisibleRow(slot) => self
+                .mode_data
+                .get_mut()
+                .change_selection(SelectionChangeRequest::ToVisibleRow(slot)),
+        };
+
+        let mut redraw_flags = mode_redraw_flags | RedrawFlags::QUERY.when(is_caret_moved);
+        if ENABLE_ALWAYS_FULL_REDRAW {
+            redraw_flags |= RedrawFlags::FULL;
+        }
+        if !redraw_flags.is_empty() {
+            self.request_redraw(redraw_flags);
+        }
+    }
+
     /// The pointer moved to `pos`. Moving onto a different filled row selects it. Only a change of row counts, so
     /// jitter within a row can't take the selection back after the keyboard moved it
     pub fn on_pointer_moved(&mut self, pos: (i32, i32)) {
@@ -400,11 +413,9 @@ impl LauncherState {
         let Some(slot) = slot else {
             return;
         };
-        if self.last_hovered_slot == Some(slot) {
-            return;
+        if self.pointer_data.set_hovered_slot(slot) {
+            self.apply_pointer_action(PointerAction::HoverVisibleRow(slot));
         }
-        self.last_hovered_slot = Some(slot);
-        self.apply_action(&KeyAction::HoverVisibleRow(slot));
     }
 
     /// The wheel scrolled `rows` rows (negative is up) with the pointer at `pos`. Over the list, the view scrolls and
@@ -417,16 +428,16 @@ impl LauncherState {
             .get_content_regions()
             .get_list_row_index_at(pos)
         else {
-            self.apply_action(&KeyAction::ScrollRowsNoWrap(rows));
+            self.apply_pointer_action(PointerAction::ScrollSelection(rows));
             return;
         };
-        self.last_hovered_slot = Some(slot); // The row under the pointer is now selected, so it isn't a 'new' hover
-        self.apply_action(&KeyAction::ScrollViewport { num_rows_to_scroll: rows, select_slot: slot });
+        self.pointer_data.set_hovered_slot(slot); // The row under the pointer is now selected, so it isn't a 'new' hover
+        self.apply_pointer_action(PointerAction::ScrollViewport { num_rows_to_scroll: rows, select_slot: slot });
     }
 
     /// The pointer left the window, so the next row it moves onto counts as new
     pub fn on_pointer_leave(&mut self) {
-        self.last_hovered_slot = None;
+        self.pointer_data.on_leave();
     }
 
     /// A mouse button was released with the pointer at `pos` (in buffer pixels). Clicks act on release (where the
@@ -438,7 +449,7 @@ impl LauncherState {
 
         // Clicking anywhere in the query area moves the caret (only the x position matters)
         if self.renderer.layout.input.contains_xy(pos) {
-            self.apply_action(&KeyAction::ClickQuery(pos.0));
+            self.apply_pointer_action(PointerAction::ClickQuery(pos.0));
             return;
         }
 
@@ -449,7 +460,7 @@ impl LauncherState {
             return;
         };
         if slot < mode.get_num_visible_rows() {
-            self.apply_action(&KeyAction::ClickVisibleRow(slot));
+            self.apply_pointer_action(PointerAction::ClickVisibleRow(slot));
         }
     }
 

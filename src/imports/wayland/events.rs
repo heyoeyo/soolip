@@ -17,7 +17,7 @@ impl LauncherState {
     /// Applies the actions that key presses and repeats have queued
     fn apply_pending_actions(&mut self) {
         for action in self.key_data.take_actions() {
-            self.apply_action(&action);
+            self.apply_key_action(&action);
         }
     }
 
