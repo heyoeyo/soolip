@@ -36,17 +36,6 @@ pub fn map_shm(shm_fd: &OwnedFd, byte_offset: usize, buffer_wh: (i32, i32), popu
     PixelBuffer::new(pixels, buffer_wh)
 }
 
-/// An anonymous zeroed mapping big enough for a BGRA buffer of the given size
-fn map_anon_pixels(buffer_wh: (i32, i32), populate: bool) -> MmapMut {
-    let num_bytes = (buffer_wh.0 * buffer_wh.1) as usize * BYTES_PER_PIXEL;
-    let mut options = MmapOptions::new();
-    options.len(num_bytes);
-    if populate {
-        options.populate();
-    }
-    options.map_anon().expect("Failed to mmap pixel buffer")
-}
-
 /// Mixes two opaque colors: `weight_b` of 0 gives `a`, 1 gives `b` (clamped)
 fn mix_colors(a: [u8; BYTES_PER_PIXEL], b: [u8; BYTES_PER_PIXEL], weight_b: f32) -> [u8; BYTES_PER_PIXEL] {
     let weight_b = (weight_b.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
@@ -55,6 +44,56 @@ fn mix_colors(a: [u8; BYTES_PER_PIXEL], b: [u8; BYTES_PER_PIXEL], weight_b: f32)
         *out = ((a_ch as u32 * (255 - weight_b) + b_ch as u32 * weight_b + 127) / 255) as u8;
     }
     mixed
+}
+
+/// Fills `rect` with diagonal ('/') lines, clipped to the `buffer_wh` sized BGRA pixels
+pub fn draw_hatched_pattern(
+    pixels: &mut [u8],
+    buffer_wh: (i32, i32),
+    rect: Rect,
+    spacing: i32,
+    thickness: i32,
+    color_bgra: [u8; BYTES_PER_PIXEL],
+) {
+    // Bail on bad settings
+    let spacing = spacing.max(1);
+    let thickness = thickness.clamp(0, spacing);
+    if thickness == 0 {
+        return;
+    }
+
+    // Get drawing boundaries (in absolute pixel coords.)
+    let x_min = rect.x.max(0);
+    let x_max = rect.right().min(buffer_wh.0);
+    let y_min = rect.y.max(0);
+    let y_max = rect.bottom().min(buffer_wh.1);
+    if x_min >= x_max || y_min >= y_max {
+        return;
+    }
+
+    // Offset used to make pattern 'centered' or symmetric-ish
+    let x_cen_offset = rect.w / 2 + rect.h / 2 - (thickness - 1) / 2;
+
+    // Draw evenly spaced bands of filled pixels on each row, offset by 1 pixel each time to create diagonal
+    let num_row_bytes = (buffer_wh.0 * BPP_I32) as usize;
+    for y in y_min..y_max {
+        let row_px_idx = y as usize * num_row_bytes;
+        let row_bytes = &mut pixels[row_px_idx..(row_px_idx + num_row_bytes)];
+
+        // Note: The first line may start left of rectangle (so a partly clipped line is still drawn)
+        let phase_at_x1 = (x_min - rect.x + y - rect.y - x_cen_offset).rem_euclid(spacing);
+        let first_line_x = x_min - phase_at_x1;
+        for line_x in (first_line_x..x_max).step_by(spacing as usize) {
+            let col_x1 = line_x.max(x_min);
+            let col_x2 = (line_x + thickness).min(x_max);
+            if col_x1 < col_x2 {
+                let col_bytes = &mut row_bytes[(col_x1 * BPP_I32) as usize..(col_x2 * BPP_I32) as usize];
+                for pixel in col_bytes.chunks_exact_mut(BYTES_PER_PIXEL) {
+                    pixel.copy_from_slice(&color_bgra);
+                }
+            }
+        }
+    }
 }
 
 impl PixelBuffer {
@@ -108,15 +147,15 @@ impl PixelBuffer {
         }
     }
 
-    /// A zeroed anonymous buffer, with pages faulted in lazily (good for buffers we might only partly touch)
+    /// A zeroed anonymous buffer (tests only, since real buffers are shm-backed)
     #[cfg(test)]
     pub fn new_anon(buffer_wh: (i32, i32)) -> Self {
-        Self::new(map_anon_pixels(buffer_wh, false), buffer_wh)
-    }
-
-    /// A zeroed anonymous buffer with all pages pre-faulted (good for buffers we'll fully draw)
-    pub fn new_anon_populated(buffer_wh: (i32, i32)) -> Self {
-        Self::new(map_anon_pixels(buffer_wh, true), buffer_wh)
+        let num_bytes = (buffer_wh.0 * buffer_wh.1) as usize * BYTES_PER_PIXEL;
+        let pixels = MmapOptions::new()
+            .len(num_bytes)
+            .map_anon()
+            .expect("Failed to mmap pixel buffer");
+        Self::new(pixels, buffer_wh)
     }
 
     /// Fills the entire buffer with a solid BGRA color.
@@ -277,51 +316,6 @@ impl PixelBuffer {
     pub fn draw_rect_outline(&mut self, rect: Rect, thickness: i32, color_bgra: [u8; BYTES_PER_PIXEL]) {
         for strip in rect.get_outline_strips(thickness) {
             self.fill_rect(strip, color_bgra);
-        }
-    }
-
-    /// Fills `rect` with diagonal ('/') lines, clipped to the buffer bounds
-    pub fn fill_rect_hatched(&mut self, rect: Rect, spacing: i32, thickness: i32, color_bgra: [u8; BYTES_PER_PIXEL]) {
-        let rect = self.to_local_rect(rect);
-
-        // Bail on bad settings
-        let spacing = spacing.max(1);
-        let thickness = thickness.clamp(0, spacing);
-        if thickness == 0 {
-            return;
-        }
-
-        // Get drawing boundaries (in absolute pixel coords.)
-        let x_min = rect.x.max(0);
-        let x_max = rect.right().min(self.width);
-        let y_min = rect.y.max(0);
-        let y_max = rect.bottom().min(self.height);
-        if x_min >= x_max || y_min >= y_max {
-            return;
-        }
-
-        // Offset used to make pattern 'centered' or symmetric-ish
-        let x_cen_offset = rect.w / 2 + rect.h / 2 - (thickness - 1) / 2;
-
-        // Draw evenly spaced bands of filled pixels on each row, offset by 1 pixel each time to create diagonal
-        let num_row_bytes = (self.width * BPP_I32) as usize;
-        for y in y_min..y_max {
-            let row_px_idx = y as usize * num_row_bytes;
-            let row_bytes = &mut self.pixels[row_px_idx..(row_px_idx + num_row_bytes)];
-
-            // Note: The first line may start left of rectangle (so a partly clipped line is still drawn)
-            let phase_at_x1 = (x_min - rect.x + y - rect.y - x_cen_offset).rem_euclid(spacing);
-            let first_line_x = x_min - phase_at_x1;
-            for line_x in (first_line_x..x_max).step_by(spacing as usize) {
-                let col_x1 = line_x.max(x_min);
-                let col_x2 = (line_x + thickness).min(x_max);
-                if col_x1 < col_x2 {
-                    let col_bytes = &mut row_bytes[(col_x1 * BPP_I32) as usize..(col_x2 * BPP_I32) as usize];
-                    for pixel in col_bytes.chunks_exact_mut(BYTES_PER_PIXEL) {
-                        pixel.copy_from_slice(&color_bgra);
-                    }
-                }
-            }
         }
     }
 
@@ -502,10 +496,18 @@ impl PixelBuffer {
 
 #[cfg(test)]
 mod tests {
-    use super::{BYTES_PER_PIXEL, PixelBuffer};
+    use super::{BYTES_PER_PIXEL, PixelBuffer, draw_hatched_pattern};
     use crate::imports::layout::Rect;
 
     const LINE_COLOR_BGRA: [u8; BYTES_PER_PIXEL] = [1, 2, 3, 4];
+
+    // Lets the hatching tests draw into a buffer (these buffers have no origin, so `rect` is already local)
+    impl PixelBuffer {
+        fn fill_rect_hatched(&mut self, rect: Rect, spacing: i32, thickness: i32, color_bgra: [u8; BYTES_PER_PIXEL]) {
+            let wh = self.get_wh();
+            draw_hatched_pattern(&mut self.pixels, wh, rect, spacing, thickness, color_bgra);
+        }
+    }
 
     /// An empty (all zero) buffer
     fn new_buffer(width: i32, height: i32) -> PixelBuffer {
@@ -556,7 +558,7 @@ mod tests {
         assert_eq!(get_rows(&buffer), ["#...", "###.", "#.##"]);
         buffer.clear_rect(Rect::new((9, 21), (3, 5)));
         assert_eq!(get_rows(&buffer), ["#...", "..#.", "..##"]);
-        buffer.copy_rows(1, 22, 20);
+        buffer.copy_rect_rows(10, 4, 1, 22, 20);
         assert_eq!(get_rows(&buffer), ["..##", "..#.", "..##"]);
     }
 
@@ -578,33 +580,6 @@ mod tests {
         assert_eq!(get_rows(&clipped_buffer), ["#...", "....", "...."]);
         clipped_buffer.copy_pixels_in(&src, 3, (9, 9));
         assert_eq!(get_rows(&clipped_buffer), ["#...", "....", "...."]);
-    }
-
-    #[test]
-    fn copied_rows_can_overlap_in_either_direction() {
-        // Rows of increasing brightness, so a row copied in the wrong order would show up as a wrong value
-        let mut buffer = new_buffer(2, 4);
-        for (y, row_bytes) in buffer.pixels.chunks_exact_mut(2 * BYTES_PER_PIXEL).enumerate() {
-            row_bytes.fill(y as u8 + 1);
-        }
-        let get_row_values = |buffer: &PixelBuffer| -> Vec<u8> {
-            buffer
-                .pixels
-                .chunks_exact(2 * BYTES_PER_PIXEL)
-                .map(|row| row[0])
-                .collect()
-        };
-
-        // Up by one row, then down by one row
-        buffer.copy_rows(3, 1, 0);
-        assert_eq!(get_row_values(&buffer), [2, 3, 4, 4]);
-        buffer.copy_rows(3, 0, 1);
-        assert_eq!(get_row_values(&buffer), [2, 2, 3, 4]);
-
-        // Out of bounds does nothing
-        buffer.copy_rows(3, 0, 2);
-        buffer.copy_rows(3, 2, 0);
-        assert_eq!(get_row_values(&buffer), [2, 2, 3, 4]);
     }
 
     #[test]

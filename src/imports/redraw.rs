@@ -295,7 +295,8 @@ mod tests {
     use super::*;
     use imports::config::shared as sconf;
     use imports::display_modes::SelectionChangeRequest;
-    use imports::layout::{ContentRegions, Layout};
+    use imports::layout::{ContentRegions, Layout, Rect};
+    use imports::pixel_buffer::draw_hatched_pattern;
     use imports::renderer::{ModeIndicator, NUM_ROW_INK_PARTS};
     use imports::text_rendering::{InkSlot, Overflow, pick_text_color};
     use imports::user_input::UserTextInput;
@@ -462,9 +463,18 @@ mod tests {
             let div_rect = regions
                 .get_list_gap_rect(gap_idx)
                 .inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
-            expected_renderer
-                .overlay_buffer
-                .fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
+            let overlay = &mut expected_renderer.overlay_buffer;
+            let (origin_x, origin_y) = overlay.get_origin();
+            let local_rect = Rect::new((div_rect.x - origin_x, div_rect.y - origin_y), (div_rect.w, div_rect.h));
+            let overlay_wh = overlay.get_wh();
+            draw_hatched_pattern(
+                &mut overlay.pixels,
+                overlay_wh,
+                local_rect,
+                5,
+                3,
+                sconf::LIST_DIVIDER_BGRA,
+            );
         }
 
         // Note: Every gap should have a divider here, otherwise this wouldn't be testing much

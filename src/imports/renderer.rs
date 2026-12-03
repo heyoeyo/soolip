@@ -5,7 +5,7 @@ use crate::imports;
 use imports::config::shared as sconf;
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Layout, Rect, get_total_border_thickness};
-use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
+use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer, draw_hatched_pattern};
 use imports::text_rendering::{InkSlot, Overflow, TextDrawer, TextFonts};
 use imports::user_input::UserTextInput;
 
@@ -109,10 +109,10 @@ fn get_valid_corner_radius(window_wh: (i32, i32)) -> i32 {
 /// Note: Hatching is relative to the divider's own rectangle, so this looks the same wherever it's copied to
 fn build_divider_strip(gap_w: i32) -> Vec<u8> {
     let gap_wh = (gap_w, sconf::LIST_DIVIDER_THICKNESS);
-    let mut strip_buffer = PixelBuffer::new_anon_populated(gap_wh); // Starts out transparent
+    let mut strip_pixels = vec![0; (gap_wh.0 * gap_wh.1) as usize * BYTES_PER_PIXEL]; // Starts out transparent
     let div_rect = Rect::new((0, 0), gap_wh).inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
-    strip_buffer.fill_rect_hatched(div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
-    strip_buffer.pixels.to_vec()
+    draw_hatched_pattern(&mut strip_pixels, gap_wh, div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
+    strip_pixels
 }
 
 impl Renderer {
@@ -603,7 +603,7 @@ impl Renderer {
     }
 
     /// Moves the text remembered for the row in slot `from_slot` over to slot `to_slot`, for when the row's pixels
-    /// were copied there (see `PixelBuffer::copy_rows`)
+    /// were copied there
     pub fn move_row_ink(&mut self, regions: &ContentRegions, from_slot: usize, to_slot: usize) {
         let dy = regions.get_list_row_rect(to_slot).y - regions.get_list_row_rect(from_slot).y;
         self.row_ink_slots[to_slot] = self.row_ink_slots[from_slot].map(|text_slot| text_slot.get_shifted_y(dy));
