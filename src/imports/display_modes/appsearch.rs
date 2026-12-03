@@ -17,8 +17,8 @@ use imports::system_access::show_notification;
 use imports::text_rendering::{Overflow, pick_text_color};
 use launch::launch;
 
-const NAME_TEXT_PART: usize = 0; // The app name's index in a row's text slots (see `Renderer::row_text_slots`)
-const INDICATOR_TEXT_PART: usize = 1; // The type indicator's index in a row's text slots
+const NAME_INK_PART: usize = 0; // The app name's index in a row's text slots (see `Renderer::row_text_slots`)
+const INDICATOR_INK_PART: usize = 1; // The type indicator's index in a row's text slots
 const ICON_PART: usize = 2; // The app icon's index in a row's text slots (tracked like text, so it can be copied)
 
 /// Draws the app's icon, centered vertically in the row's icon cell
@@ -35,7 +35,7 @@ fn draw_app_icon(
     }
     let icon_y_cen = icon_cell.y + (icon_cell.h - sconf::ICON_SIZE) / 2;
     let icon_rect = Rect::new((icon_cell.x, icon_y_cen), (sconf::ICON_SIZE, sconf::ICON_SIZE));
-    let changed_rect = renderer.row_text_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+    let changed_rect = renderer.row_ink_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
         let icon_pixels = icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader);
         buffer.draw_icon(icon_pixels, sconf::ICON_SIZE, (icon_rect.x, icon_rect.y));
         Some(icon_rect)
@@ -49,12 +49,11 @@ fn draw_app_name(renderer: &mut Renderer, row_slot: usize, text_cell: Rect, app:
         return;
     }
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-    let changed_rect =
-        renderer.row_text_slots[row_slot][NAME_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
-            renderer
-                .list_text
-                .draw_text(buffer, app.display_name, text_cell, txt_color, Overflow::Clip)
-        });
+    let changed_rect = renderer.row_ink_slots[row_slot][NAME_INK_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        renderer
+            .list_text
+            .draw_text(buffer, app.display_name, text_cell, txt_color, Overflow::Clip)
+    });
     renderer.add_damage_opt(changed_rect);
 }
 
@@ -66,7 +65,7 @@ fn draw_app_indicator(renderer: &mut Renderer, row_slot: usize, indicator_cell: 
     }
     if let Some(app_type) = app.runtime_type.get_indicator_label() {
         let changed_rect =
-            renderer.row_text_slots[row_slot][INDICATOR_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+            renderer.row_ink_slots[row_slot][INDICATOR_INK_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
                 renderer
                     .list_text
                     .draw_text_right(buffer, app_type, indicator_cell, sconf::DIM_TXT_BGR, Overflow::Clip)

@@ -294,14 +294,6 @@ impl GlyphCache {
     pub fn get_chars_width(&mut self, chars: impl Iterator<Item = char>) -> f32 {
         chars.map(|ch| self.rasterize(ch).0.advance_width).sum()
     }
-
-    /// Where drawing continues after `text` was drawn starting at `start_x`
-    /// Note: Adds the advances one at a time in drawing order, so the result is exactly the position drawing has
-    /// reached (a different order of float additions could round to a different pixel)
-    pub fn get_advanced_x(&mut self, start_x: f32, text: &str) -> f32 {
-        text.chars()
-            .fold(start_x, |x, ch| x + self.rasterize(ch).0.advance_width)
-    }
 }
 
 /// What to do with text that is wider than its rectangle
@@ -492,13 +484,12 @@ impl TextDrawer {
     /// Get the rectangle that (roughly) surrounds a piece of text (e.g. like a text box)
     /// This is meant for use in clearing the background behind a piece of text, with a relatively tight fit.
     /// Note that the y-bounds are approximate, based on the font (e.g. it's not measured from the text directly)
-    /// A byte offset can be given, which will skip the left-most characters when finding the rectangle
-    pub fn get_bounding_rect(&mut self, text: &str, from_byte: usize, rect: Rect) -> Rect {
-        // Horizontal: advance once over the unchanged prefix, then scan the remaining characters
-        let mut x = self.font.get_advanced_x(rect.x as f32, &text[..from_byte]);
+    pub fn get_bounding_rect(&mut self, text: &str, rect: Rect) -> Rect {
+        // Horizontal: scan the characters from the left edge of the rect
+        let mut x = rect.x as f32;
         let mut left_x = x.round() as i32;
         let mut right_x = left_x;
-        for (idx, ch) in text[from_byte..].chars().enumerate() {
+        for (idx, ch) in text.chars().enumerate() {
             let metrics = self.font.rasterize(ch).0;
             // Note: Only the first glyph can set the left edge, and it can reach left of its start (negative xmin)
             if idx == 0 {
@@ -599,19 +590,19 @@ impl TextDrawer {
     }
 }
 
-/// Remembers where a piece of text was last drawn (its 'ink', as returned by the `TextDrawer::draw_*` methods), so it
-/// can be erased later by clearing just those pixels instead of the whole region it sits in
+/// Remembers where a piece of drawn content was last drawn.
+/// Can be erased later by clearing just those pixels instead of the whole region it sits in
 /// Note: Only for buffers that are transparent wherever nothing is drawn, and nothing else may draw into the ink
 #[derive(Default, Clone, Copy)]
-pub struct TextSlot {
+pub struct InkSlot {
     ink_rect: Option<Rect>, // None if nothing is drawn (so clearing is skipped)
 }
 
-impl TextSlot {
+impl InkSlot {
     /// A copy of this slot with its remembered ink moved down by `dy` pixels (up if negative), for when the pixels
     /// it describes were copied to another row
-    pub fn get_shifted_y(&self, dy: i32) -> TextSlot {
-        TextSlot {
+    pub fn get_shifted_y(&self, dy: i32) -> InkSlot {
+        InkSlot {
             ink_rect: self.ink_rect.map(|rect| Rect { y: rect.y + dy, ..rect }),
         }
     }
@@ -687,7 +678,7 @@ pub fn pick_text_color(color_a: [u8; 3], color_b: [u8; 3], use_color_a: bool) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{Overflow, Rect, TextFonts, TextSlot, load_font};
+    use super::{InkSlot, Overflow, Rect, TextFonts, load_font};
     use crate::imports::config::shared as sconf;
 
     #[test]
@@ -698,12 +689,11 @@ mod tests {
         let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
         let rect = Rect::new((20, 10), (300, 30));
         let text_str = "jgy|(Té) WAVy";
-        let from_byte = 0;
 
         // Draw the text, and find which pixels got touched
         let mut buffer = PixelBuffer::new_anon((400, 60));
         drawer.draw_text(&mut buffer, text_str, rect, [255, 255, 255], Overflow::Clip);
-        let bounds = drawer.get_bounding_rect(text_str, from_byte, rect);
+        let bounds = drawer.get_bounding_rect(text_str, rect);
         let (buf_w, _) = buffer.get_wh();
         let mut num_drawn = 0;
         for (idx, px) in buffer.pixels.chunks_exact(4).enumerate() {
@@ -783,7 +773,7 @@ mod tests {
 
         let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
         let rect = Rect::new((20, 10), (300, 30));
-        let mut slot = TextSlot::default();
+        let mut slot = InkSlot::default();
         let mut buffer = PixelBuffer::new_anon((400, 60));
 
         // Wide to narrow, to empty, to blank & back again

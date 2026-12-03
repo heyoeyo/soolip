@@ -454,30 +454,6 @@ impl PixelBuffer {
         }
     }
 
-    /// Copies a block of rows from one location to another in the same buffer. This has the effect of translating
-    /// some part of the buffer image up or down. The start and end locations can overlap.
-    pub fn copy_rows(&mut self, num_rows: i32, copy_from_y: i32, copy_to_y: i32) {
-        let (copy_from_y, copy_to_y) = (copy_from_y - self.origin_xy.1, copy_to_y - self.origin_xy.1);
-
-        // Bail if we would copy out-of-bounds
-        if num_rows <= 0
-            || copy_from_y < 0
-            || copy_to_y < 0
-            || (copy_from_y + num_rows) > self.height
-            || (copy_to_y + num_rows) > self.height
-        {
-            return;
-        }
-
-        self.record_debug_drawn_local((0, copy_to_y, self.width, copy_to_y + num_rows));
-
-        let row_bytes = (self.width * BPP_I32) as usize;
-        let src_start = copy_from_y as usize * row_bytes;
-        let num_bytes = num_rows as usize * row_bytes;
-        self.pixels
-            .copy_within(src_start..src_start + num_bytes, copy_to_y as usize * row_bytes);
-    }
-
     /// Like `copy_rows`, but only copies the `width` pixels starting at column `x` of each row (in window
     /// coordinates), leaving the rest of the destination rows as they are. The rows can overlap, as for `copy_rows`
     pub fn copy_rect_rows(&mut self, x: i32, width: i32, num_rows: i32, copy_from_y: i32, copy_to_y: i32) {

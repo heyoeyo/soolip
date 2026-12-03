@@ -6,7 +6,7 @@ use imports::config::shared as sconf;
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
-use imports::text_rendering::{Overflow, TextDrawer, TextFonts, TextSlot};
+use imports::text_rendering::{InkSlot, Overflow, TextDrawer, TextFonts};
 use imports::user_input::UserTextInput;
 
 /// What is drawn at the left of the input box to show which mode is active
@@ -31,7 +31,7 @@ pub struct InputBadge {
 
 /// How many separately tracked pieces of content (text, icons) a list row can have. Modes pick which index is which,
 /// e.g. the app name. Everything a row draws must be tracked, since only that is cleared, copied and damaged
-pub const NUM_ROW_TEXT_PARTS: usize = 3;
+pub const NUM_ROW_INK_PARTS: usize = 3;
 
 /// What the input box's text area currently shows (empty text means the placeholder is shown)
 #[derive(Default)]
@@ -58,19 +58,21 @@ pub struct Renderer {
     pub icon_loader: IconLoader, // Shared by the modes, which each keep their own loaded icons
     scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
     list_div_pixels: Vec<u8>,    // Re-used pixels for list entry dividers
-    query_slot: TextSlot,        // Where the query text (or placeholder) and caret are drawn
-    footer_l_slot: TextSlot,     // The main (left) area of the footer where text is drawn
-    footer_r_slot: TextSlot,     // The right side of the footer where stats are drawn
-    pub row_text_slots: Vec<[TextSlot; NUM_ROW_TEXT_PARTS]>, // Per visible list row, where each part of its text is
-    damage_rects: Vec<Rect>,     // Parts of the overlay layer changed since the last present
-    is_full_damage: bool,        // True once the whole overlay layer is damaged (so `damage_rects` is just that rect)
-    bg_damage_rects: Vec<Rect>,  // Parts of the background layer changed since the last present
-    is_bg_drawn: bool,           // True once the static background is drawn (it's only redrawn when it changes)
+    query_slot: InkSlot,         // Where the query text (or placeholder) and caret are drawn
+    footer_l_slot: InkSlot,      // The main (left) area of the footer where text is drawn
+    footer_r_slot: InkSlot,      // The right side of the footer where stats are drawn
+    pub row_ink_slots: Vec<[InkSlot; NUM_ROW_INK_PARTS]>, /* Per visible list row, where each part of its
+                                  * text is */
+    damage_rects: Vec<Rect>, // Parts of the overlay layer changed since the last present
+    is_full_damage: bool,    /* True once the whole overlay layer is damaged (so `damage_rects` is just
+                              * that rect) */
+    bg_damage_rects: Vec<Rect>, // Parts of the background layer changed since the last present
+    is_bg_drawn: bool,          // True once the static background is drawn (it's only redrawn when it changes)
     highlight_xy: Option<(i32, i32)>, // Where the highlight layer goes (it's drawn once, at startup, then only moved)
     caret_xy: Option<(i32, i32)>, // Where the caret layer goes (None when it's hidden). Also never redrawn
     drawn_query: Option<DrawnQuery>, // None until the input box is first drawn
-    is_focused: bool,            // Last focus state drawn in the border (needed to re-draw the corners)
-    corner_radius: i32,          // The configured radius if it's usable, otherwise 0 (no rounding)
+    is_focused: bool,           // Last focus state drawn in the border (needed to re-draw the corners)
+    corner_radius: i32,         // The configured radius if it's usable, otherwise 0 (no rounding)
 }
 
 /// The configured corner radius if it fits the window, otherwise 0 (with a warning)
@@ -148,10 +150,10 @@ impl Renderer {
             icon_loader: IconLoader::new(sconf::ICON_SIZE),
             scratch_string: String::with_capacity(64),
             list_div_pixels: Vec::new(),
-            query_slot: TextSlot::default(),
-            footer_l_slot: TextSlot::default(),
-            footer_r_slot: TextSlot::default(),
-            row_text_slots: vec![Default::default(); sconf::NUM_ROWS],
+            query_slot: InkSlot::default(),
+            footer_l_slot: InkSlot::default(),
+            footer_r_slot: InkSlot::default(),
+            row_ink_slots: vec![Default::default(); sconf::NUM_ROWS],
             damage_rects: Vec::with_capacity(8),
             is_full_damage: false,
             bg_damage_rects: Vec::with_capacity(8),
@@ -259,7 +261,7 @@ impl Renderer {
         self.query_slot.forget();
         self.footer_l_slot.forget();
         self.footer_r_slot.forget();
-        self.forget_all_row_text();
+        self.forget_all_row_ink();
 
         if !self.is_bg_drawn {
             self.draw_static_background(is_focused);
@@ -557,24 +559,24 @@ impl Renderer {
         self.overlay_buffer.clear_rect(list_area);
         self.add_damage(list_area);
         self.highlight_xy = None; // The rows that follow set it again if one is selected
-        self.forget_all_row_text();
+        self.forget_all_row_ink();
     }
 
     /// Marks the text remembered for the row in visible slot `slot` as changed (for when it's about to be cleared)
-    pub fn damage_row_text(&mut self, slot: usize) {
-        for part in 0..NUM_ROW_TEXT_PARTS {
-            self.add_damage_opt(self.row_text_slots[slot][part].get_ink_rect());
+    pub fn damage_row_ink(&mut self, slot: usize) {
+        for part in 0..NUM_ROW_INK_PARTS {
+            self.add_damage_opt(self.row_ink_slots[slot][part].get_ink_rect());
         }
     }
 
     /// Forgets the text remembered for the row in visible slot `slot`, for when its pixels were cleared some other way
-    pub fn forget_row_text(&mut self, slot: usize) {
-        self.row_text_slots[slot] = Default::default();
+    pub fn forget_row_ink(&mut self, slot: usize) {
+        self.row_ink_slots[slot] = Default::default();
     }
 
     /// Forgets the text remembered for every row (e.g. after the whole list area was cleared)
-    pub fn forget_all_row_text(&mut self) {
-        self.row_text_slots.fill(Default::default());
+    pub fn forget_all_row_ink(&mut self) {
+        self.row_ink_slots.fill(Default::default());
     }
 
     /// Makes the row in slot `to_slot` look like the one in `from_slot`, by copying only the ink of each tracked
@@ -584,27 +586,27 @@ impl Renderer {
         let dy = regions.get_list_row_rect(to_slot).y - regions.get_list_row_rect(from_slot).y;
 
         // Clear the destination's old content, then copy over the source's
-        for part in 0..NUM_ROW_TEXT_PARTS {
-            if let Some(old_ink) = self.row_text_slots[to_slot][part].get_ink_rect() {
+        for part in 0..NUM_ROW_INK_PARTS {
+            if let Some(old_ink) = self.row_ink_slots[to_slot][part].get_ink_rect() {
                 self.overlay_buffer.clear_rect(old_ink);
                 self.add_damage(old_ink);
             }
         }
-        for part in 0..NUM_ROW_TEXT_PARTS {
-            if let Some(ink) = self.row_text_slots[from_slot][part].get_ink_rect() {
+        for part in 0..NUM_ROW_INK_PARTS {
+            if let Some(ink) = self.row_ink_slots[from_slot][part].get_ink_rect() {
                 self.overlay_buffer
                     .copy_rect_rows(ink.x, ink.w, ink.h, ink.y, ink.y + dy);
                 self.add_damage(Rect { y: ink.y + dy, ..ink });
             }
         }
-        self.move_row_text(regions, from_slot, to_slot);
+        self.move_row_ink(regions, from_slot, to_slot);
     }
 
     /// Moves the text remembered for the row in slot `from_slot` over to slot `to_slot`, for when the row's pixels
     /// were copied there (see `PixelBuffer::copy_rows`)
-    pub fn move_row_text(&mut self, regions: &ContentRegions, from_slot: usize, to_slot: usize) {
+    pub fn move_row_ink(&mut self, regions: &ContentRegions, from_slot: usize, to_slot: usize) {
         let dy = regions.get_list_row_rect(to_slot).y - regions.get_list_row_rect(from_slot).y;
-        self.row_text_slots[to_slot] = self.row_text_slots[from_slot].map(|text_slot| text_slot.get_shifted_y(dy));
+        self.row_ink_slots[to_slot] = self.row_ink_slots[from_slot].map(|text_slot| text_slot.get_shifted_y(dy));
     }
 
     /// Marks just the gaps above & below the row in visible slot `slot` as changed (for when a selection highlight

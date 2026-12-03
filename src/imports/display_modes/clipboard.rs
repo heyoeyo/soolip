@@ -21,7 +21,7 @@ use imports::text_rendering::{Overflow, pick_text_color};
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 use ui_icons::{CBUiIcons, UiIconData};
 
-const PREVIEW_TEXT_PART: usize = 0; // The preview's index in a row's text slots (see `Renderer::row_text_slots`)
+const PREVIEW_INK_PART: usize = 0; // The preview's index in a row's text slots (see `Renderer::row_text_slots`)
 const ICON_PART: usize = 1; // The kind icon's index in a row's text slots (tracked like text, so it can be copied)
 
 /// Where each part of a clipboard row goes (it has no indicator cell)
@@ -44,7 +44,7 @@ fn draw_clipboard_icon(
     let icon_x = row_regions.icon.x + (row_regions.icon.w - icon_size_px) / 2;
     let icon_y = row_regions.icon.y + (row_regions.icon.h - icon_size_px) / 2;
     let icon_rect = Rect::new((icon_x, icon_y), (icon_size_px, icon_size_px));
-    let changed_rect = renderer.row_text_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+    let changed_rect = renderer.row_ink_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
         buffer.draw_icon_tinted(
             kind_icon.get_pixels(),
             icon_size_px,
@@ -76,7 +76,7 @@ fn draw_clipboard_text(
     // Draw entry text in selected/unselected color
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     let changed_rect =
-        renderer.row_text_slots[row_slot][PREVIEW_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        renderer.row_ink_slots[row_slot][PREVIEW_INK_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
             renderer
                 .list_text_small
                 .draw_text(buffer, preview_str, text_rect, txt_color, overflow)

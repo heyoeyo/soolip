@@ -16,7 +16,7 @@ use imports::renderer::{ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
 
-const SUGGESTION_TEXT_PART: usize = 0; // The suggestion's index in a row's text slots (see `Renderer::row_text_slots`)
+const SUGGESTION_INK_PART: usize = 0; // The suggestion's index in a row's text slots (see `Renderer::row_text_slots`)
 
 /// Draws one suggestion's centered text inside `row_rect`, through the row's slot (which clears the old suggestion)
 fn draw_spellcheck_row(renderer: &mut Renderer, row_slot: usize, row_rect: Rect, text_str: &str, is_selected: bool) {
@@ -24,7 +24,7 @@ fn draw_spellcheck_row(renderer: &mut Renderer, row_slot: usize, row_rect: Rect,
 
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     let changed_rect =
-        renderer.row_text_slots[row_slot][SUGGESTION_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        renderer.row_ink_slots[row_slot][SUGGESTION_INK_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
             renderer
                 .list_text
                 .draw_text_center(buffer, text_str, text_rect, txt_color)

@@ -198,14 +198,18 @@ pub fn redraw_list_rows(
     let is_highlighted_gap =
         |gap_idx: usize| kept_selected_slot.is_some_and(|slot| gap_idx == slot || gap_idx == slot + 1);
     // Note: Without a highlight, the old selected row's gaps are already as they should be
-    let mut gap_idxs = Vec::new();
-    if sconf::DRAW_SELECTION_HIGHLIGHT {
-        gap_idxs.extend(old_selected_slot.into_iter().flat_map(|slot| [slot, slot + 1]));
-    }
-    if num_old_rows != num_new_rows {
-        gap_idxs.extend(num_old_rows.min(num_new_rows)..=num_old_rows.max(num_new_rows));
-    }
-    for gap_idx in gap_idxs.into_iter().filter(|&gap_idx| !is_highlighted_gap(gap_idx)) {
+    let old_selected_gap_idxs = old_selected_slot
+        .filter(|_| sconf::DRAW_SELECTION_HIGHLIGHT)
+        .into_iter()
+        .flat_map(|slot| [slot, slot + 1]);
+    let resized_gap_idxs = (num_old_rows != num_new_rows)
+        .then(|| num_old_rows.min(num_new_rows)..=num_old_rows.max(num_new_rows))
+        .into_iter()
+        .flatten();
+    for gap_idx in old_selected_gap_idxs
+        .chain(resized_gap_idxs)
+        .filter(|&gap_idx| !is_highlighted_gap(gap_idx))
+    {
         renderer.redraw_list_gap(&regions, gap_idx, num_new_rows);
         renderer.add_damage(regions.get_list_gap_rect(gap_idx));
     }
@@ -213,21 +217,23 @@ pub fn redraw_list_rows(
     // Copy the rows that moved, before anything is drawn over the rows they come from
     // Note: Copies all move the same way. Going up, the top one goes first, and going down the bottom one does, so
     // no copy overwrites a row that's still waiting to be copied
-    let mut copies: Vec<(usize, usize)> = row_actions
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, &action)| match action {
-            RowAction::CopyFrom(from_slot) => Some((slot, from_slot)),
-            _ => None,
-        })
-        .collect();
-    if copies.first().is_some_and(|&(slot, from_slot)| from_slot < slot) {
-        copies.reverse();
-    }
+    let first_copy = row_actions.iter().enumerate().find_map(|(slot, &action)| match action {
+        RowAction::CopyFrom(from_slot) => Some((slot, from_slot)),
+        _ => None,
+    });
+    let is_moving_down = first_copy.is_some_and(|(slot, from_slot)| from_slot < slot);
     let copy_start = imports::config::debug::PRINT_ROW_TIMES.then(std::time::Instant::now);
-    let num_copies = copies.len();
-    for (slot, from_slot) in copies {
-        renderer.copy_row_content(&regions, from_slot, slot);
+    let mut num_copies = 0;
+    for idx in 0..row_actions.len() {
+        let slot = if is_moving_down {
+            row_actions.len() - 1 - idx
+        } else {
+            idx
+        };
+        if let RowAction::CopyFrom(from_slot) = row_actions[slot] {
+            renderer.copy_row_content(&regions, from_slot, slot);
+            num_copies += 1;
+        }
     }
     if let Some(copy_start) = copy_start.filter(|_| num_copies > 0) {
         eprintln!(
@@ -243,7 +249,7 @@ pub fn redraw_list_rows(
             RowAction::Keep | RowAction::CopyFrom(_) => {}
             RowAction::Clear => {
                 renderer.draw_list_row_background(regions.get_list_row_rect(slot), false);
-                renderer.forget_row_text(slot);
+                renderer.forget_row_ink(slot);
                 renderer.add_list_row_damage(&regions, slot);
             }
             RowAction::Draw | RowAction::Restyle if Some(slot) == new_selected_slot => {}
@@ -290,12 +296,12 @@ mod tests {
     use imports::config::shared as sconf;
     use imports::display_modes::SelectionChangeRequest;
     use imports::layout::{ContentRegions, Layout};
-    use imports::renderer::{ModeIndicator, NUM_ROW_TEXT_PARTS};
-    use imports::text_rendering::{Overflow, TextSlot, pick_text_color};
+    use imports::renderer::{ModeIndicator, NUM_ROW_INK_PARTS};
+    use imports::text_rendering::{InkSlot, Overflow, pick_text_color};
     use imports::user_input::UserTextInput;
 
     const NUM_TEST_ROWS: usize = 30; // More than fit, so there is room to scroll
-    type RowTextSlots = Vec<[TextSlot; NUM_ROW_TEXT_PARTS]>;
+    type RowTextSlots = Vec<[InkSlot; NUM_ROW_INK_PARTS]>;
 
     /// A minimal mode with a list of numbered text rows and nothing else
     struct TestMode {
@@ -353,7 +359,7 @@ mod tests {
             let row_rect = self.regions.get_list_row_rect(slot);
             let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
             let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-            let changed_rect = renderer.row_text_slots[slot][0].redraw(&mut renderer.overlay_buffer, |buffer| {
+            let changed_rect = renderer.row_ink_slots[slot][0].redraw(&mut renderer.overlay_buffer, |buffer| {
                 renderer.list_text.draw_text(
                     buffer,
                     &format!("test row {}", self.row_ids[row_idx]),
@@ -498,7 +504,7 @@ mod tests {
                     selection,
                     row_keys,
                     renderer.overlay_buffer.pixels.to_vec(),
-                    renderer.row_text_slots.clone(),
+                    renderer.row_ink_slots.clone(),
                 )
             })
             .collect();
@@ -507,7 +513,7 @@ mod tests {
         for (old_idx, (old_selection, old_row_keys, old_pixels, old_slots)) in frames.iter().enumerate() {
             for (new_idx, (new_selection, _, expected_pixels, _)) in frames.iter().enumerate() {
                 renderer.overlay_buffer.pixels.copy_from_slice(old_pixels);
-                renderer.row_text_slots.clone_from(old_slots);
+                renderer.row_ink_slots.clone_from(old_slots);
                 renderer.clear_damage();
                 mode.selection = *new_selection;
                 redraw_list_rows(&mut mode, &mut renderer, *old_selection, old_row_keys);
@@ -622,7 +628,7 @@ mod tests {
                     selection,
                     row_keys,
                     renderer.overlay_buffer.pixels.to_vec(),
-                    renderer.row_text_slots.clone(), // Part of a frame's state, like its pixels
+                    renderer.row_ink_slots.clone(), // Part of a frame's state, like its pixels
                 ));
             }
         }
@@ -631,7 +637,7 @@ mod tests {
         for (old_ids, old_selection, old_row_keys, old_pixels, old_slots) in &frames {
             for (new_ids, new_selection, _, expected_pixels, _) in &frames {
                 renderer.overlay_buffer.pixels.copy_from_slice(old_pixels);
-                renderer.row_text_slots.clone_from(old_slots);
+                renderer.row_ink_slots.clone_from(old_slots);
                 renderer.clear_damage();
                 mode.row_ids = new_ids.clone();
                 mode.selection = *new_selection;

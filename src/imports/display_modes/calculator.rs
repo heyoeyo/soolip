@@ -15,6 +15,10 @@ use imports::text_rendering::{Overflow, pick_text_color};
 use parser::evaluate;
 use preview::CalcPreviewState;
 
+const EXPR_INK_PART: usize = 0; // The expression's index in a row's text slots (see `Renderer::row_text_slots`)
+const RESULT_INK_PART: usize = 1; // The result's index in a row's text slots
+const EQUALS_PART: usize = 2; // The equals sign's index in a row's text slots (tracked so it's cleared & copied)
+
 /// Where the calculator's own parts go within the content area of the shared `Layout`.
 /// Built once, so drawing doesn't repeat this arithmetic on every frame.
 struct CalcLayout {
@@ -83,7 +87,7 @@ impl CalculatorMode {
             w: text_w,
             ..text_rect
         };
-        let text_bounds = renderer.list_text.get_bounding_rect(text_str, 0, placed_rect);
+        let text_bounds = renderer.list_text.get_bounding_rect(text_str, placed_rect);
 
         // Note: A pixel of slack either side. Text too wide for the box overflows it, so stay within the header only
         text_bounds.get_clipped(self.layout.content_region.header_rect)
@@ -94,10 +98,6 @@ impl CalculatorMode {
         evaluate(query_str.trim()).is_ok()
     }
 }
-
-const EXPR_TEXT_PART: usize = 0; // The expression's index in a row's text slots (see `Renderer::row_text_slots`)
-const RESULT_TEXT_PART: usize = 1; // The result's index in a row's text slots
-const EQUALS_PART: usize = 2; // The equals sign's index in a row's text slots (tracked so it's cleared & copied)
 
 /// Draws the given `parts` of one history entry's content (expression, equals sign and result) inside `row_rect`.
 /// The equals sign is the static part, and the expression & result (drawn through the row's slots) are the text
@@ -126,7 +126,7 @@ fn draw_history_row(
     // Draw equals sign to indicate separation between expression & results
     if parts.contains(RowParts::STATIC) {
         let changed_rect =
-            renderer.row_text_slots[row_slot][EQUALS_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+            renderer.row_ink_slots[row_slot][EQUALS_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
                 renderer
                     .list_text_small
                     .draw_text_center(buffer, "=", equals_rect, sconf::DIM_TXT_BGR)
@@ -140,7 +140,7 @@ fn draw_history_row(
     // Draw expression on the left (truncate if too long)
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     let expr_changed_rect =
-        renderer.row_text_slots[row_slot][EXPR_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        renderer.row_ink_slots[row_slot][EXPR_INK_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
             renderer
                 .list_text_small
                 .draw_text(buffer, expr_str, expr_rect, txt_color, Overflow::EllipsisRight)
@@ -149,7 +149,7 @@ fn draw_history_row(
 
     // Draw calculation result on the right
     let result_changed_rect =
-        renderer.row_text_slots[row_slot][RESULT_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        renderer.row_ink_slots[row_slot][RESULT_INK_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
             renderer.list_text_small.draw_text_right(
                 buffer,
                 result_str,

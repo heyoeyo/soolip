@@ -172,9 +172,9 @@ pub trait Mode {
         let selection = self.get_list_selection();
         let is_selected = selection.is_selected(selection.get_scroll() + slot);
         let row_rect = self.get_content_regions().get_list_row_rect(slot);
-        renderer.damage_row_text(slot);
+        renderer.damage_row_ink(slot);
         renderer.draw_list_row_background(row_rect, is_selected);
-        renderer.forget_row_text(slot);
+        renderer.forget_row_ink(slot);
         self.draw_row_parts(renderer, slot, RowParts::ALL);
     }
 
