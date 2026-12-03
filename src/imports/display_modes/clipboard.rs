@@ -11,7 +11,7 @@ use imports::config::{clipboard as cbconf, shared as sconf};
 use imports::daemon::ipc::{DaemonRequest, send_request};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::instance_lock::check_is_daemon_running;
-use imports::layout::{ContentRegions, Rect};
+use imports::layout::{ContentRegions, ListRowRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::packed_string::PackedString;
 use imports::redraw::RedrawFlags;
@@ -30,13 +30,13 @@ fn draw_clipboard_row(
     preview_str: &str,
     is_selected: bool,
 ) {
-    // Draw the entry kind icon on far left
-    let entry_draw_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
+    // Draw the entry kind icon on far left (clipboard rows have no indicator cell)
+    let row_regions = ListRowRegions::new(row_rect, true, 0);
     // Note: The icon is centered in the same slot the app icons use, so the text lines up
     let kind_icon = ui_icons.get_kind_icon(entry.kind);
     let icon_size_px = kind_icon.get_size_px();
-    let icon_x = entry_draw_rect.x + (sconf::ICON_SIZE - icon_size_px) / 2;
-    let icon_y = entry_draw_rect.y + (entry_draw_rect.h - icon_size_px) / 2;
+    let icon_x = row_regions.icon.x + (row_regions.icon.w - icon_size_px) / 2;
+    let icon_y = row_regions.icon.y + (row_regions.icon.h - icon_size_px) / 2;
     renderer.overlay_buffer.draw_icon_tinted(
         kind_icon.get_pixels(),
         icon_size_px,
@@ -46,7 +46,7 @@ fn draw_clipboard_row(
 
     // The preview is a single line, so it only needs fitting to the row's width
     // Note: Paths lose their start instead of their end, so the file name stays visible
-    let text_rect = entry_draw_rect.skip_left(sconf::ICON_SIZE + sconf::ICON_TEXT_GAP);
+    let text_rect = row_regions.text;
     let overflow = match entry.kind {
         EntryKind::Path => Overflow::EllipsisLeft,
         _ => Overflow::EllipsisRight,

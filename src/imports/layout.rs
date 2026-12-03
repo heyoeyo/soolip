@@ -150,6 +150,24 @@ impl ContentRegions {
     }
 }
 
+/// How a list row divides up (inside its side padding): icon | gap | text | indicator
+#[derive(Clone, Copy, Debug)]
+pub struct ListRowRegions {
+    pub icon: Rect,
+    pub text: Rect,
+    pub indicator: Rect,
+}
+
+impl ListRowRegions {
+    pub fn new(row_rect: Rect, has_icon: bool, indicator_w: i32) -> Self {
+        let icon_w = if has_icon { sconf::ICON_SIZE } else { 0 };
+        let icon_gap = if has_icon { sconf::ICON_TEXT_GAP } else { 0 };
+        let (icon, rest) = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0).split_horizontal(icon_w);
+        let (text_gapped, indicator) = rest.split_horizontal(rest.w - indicator_w);
+        Self { icon, text: text_gapped.skip_left(icon_gap), indicator }
+    }
+}
+
 /// How the input band divides up (inside its side padding): mode icon | gap | user text | gap | badge
 #[derive(Clone, Copy, Debug)]
 pub struct InputRegions {

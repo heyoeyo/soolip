@@ -9,13 +9,57 @@ use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::atlas::{IconAtlas, build_icon_key};
 use imports::icons::loader::IconLoader;
-use imports::layout::{ContentRegions, Rect};
+use imports::layout::{ContentRegions, ListRowRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::redraw::RedrawFlags;
 use imports::renderer::{ModeIndicator, Renderer};
 use imports::system_access::show_notification;
 use imports::text_rendering::{Overflow, pick_text_color};
 use launch::launch;
+
+/// Draws the app's icon, centered vertically in the row's icon cell
+fn draw_app_icon(renderer: &mut Renderer, icons: &mut IconAtlas, icon_cell: Rect, app_index: usize, app: AppRow) {
+    if !appconf::DRAW_ICONS {
+        return;
+    }
+    let icon_y_cen = icon_cell.y + (icon_cell.h - sconf::ICON_SIZE) / 2;
+    renderer.overlay_buffer.draw_icon(
+        icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader),
+        sconf::ICON_SIZE,
+        (icon_cell.x, icon_y_cen),
+    );
+}
+
+/// Draws the app's name, in the selected/unselected color
+fn draw_app_text(renderer: &mut Renderer, text_cell: Rect, app: AppRow, is_selected: bool) {
+    if imports::config::debug::HIDE_APPNAMES {
+        return;
+    }
+    let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
+    renderer.list_text.draw_text(
+        &mut renderer.overlay_buffer,
+        app.display_name,
+        text_cell,
+        txt_color,
+        Overflow::Clip,
+    );
+}
+
+/// Draws the app type indicator (e.g. flatpak/terminal) at the right of its cell, if the app has one
+fn draw_app_indicator(renderer: &mut Renderer, indicator_cell: Rect, app: AppRow) {
+    if !appconf::INDICATE_APP_TYPES {
+        return;
+    }
+    if let Some(app_type) = app.runtime_type.get_indicator_label() {
+        renderer.list_text.draw_text_right(
+            &mut renderer.overlay_buffer,
+            app_type,
+            indicator_cell,
+            sconf::DIM_TXT_BGR,
+            Overflow::Clip,
+        );
+    }
+}
 
 /// Draws one app entry's content (icon, name and type indicator) inside `list_row_rect`.
 /// Note: Everything stays inside the row's rect, so a row can be re-drawn alone
@@ -27,51 +71,10 @@ fn draw_app_row(
     app: AppRow,
     is_selected: bool,
 ) {
-    // Get inset region for drawing icon & text (+ divider line)
-    let entry_draw_rect = list_row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-
-    // Draw app icon on far left
-    if appconf::DRAW_ICONS {
-        let icon_y_cen = entry_draw_rect.y + (entry_draw_rect.h - sconf::ICON_SIZE) / 2;
-        renderer.overlay_buffer.draw_icon(
-            icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader),
-            sconf::ICON_SIZE,
-            (entry_draw_rect.x, icon_y_cen),
-        );
-    }
-
-    // Decide where to place app name text
-    let icon_spacing = if appconf::DRAW_ICONS {
-        sconf::ICON_SIZE + sconf::ICON_TEXT_GAP
-    } else {
-        0
-    };
-
-    // Draw app name (to the right of the icon)
-    let name_rect = entry_draw_rect.skip_left(icon_spacing);
-    if !imports::config::debug::HIDE_APPNAMES {
-        let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-        renderer.list_text.draw_text(
-            &mut renderer.overlay_buffer,
-            app.display_name,
-            name_rect,
-            txt_color,
-            Overflow::Clip,
-        );
-    }
-
-    // Draw app type indicator (e.g. flatpak/terminal) if needed on far right
-    if appconf::INDICATE_APP_TYPES {
-        if let Some(app_type) = app.runtime_type.get_indicator_label() {
-            renderer.list_text.draw_text_right(
-                &mut renderer.overlay_buffer,
-                app_type,
-                name_rect,
-                sconf::DIM_TXT_BGR,
-                Overflow::Clip,
-            );
-        }
-    }
+    let row_regions = ListRowRegions::new(list_row_rect, appconf::DRAW_ICONS, appconf::INDICATOR_SLOT_W);
+    draw_app_icon(renderer, icons, row_regions.icon, app_index, app);
+    draw_app_text(renderer, row_regions.text, app, is_selected);
+    draw_app_indicator(renderer, row_regions.indicator, app);
 }
 
 /// The default mode: the list of installed apps, filtered by the query, where Enter launches the selected one.
