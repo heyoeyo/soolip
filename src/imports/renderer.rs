@@ -37,14 +37,6 @@ struct DrawnQuery {
     badge_str: Option<&'static str>,
 }
 
-/// Length in bytes of the start that `a` and `b` have in common (always on a char boundary of both)
-fn get_common_prefix_len(a: &str, b: &str) -> usize {
-    a.char_indices()
-        .zip(b.chars())
-        .find(|((_, a_ch), b_ch)| a_ch != b_ch)
-        .map_or(a.len().min(b.len()), |((byte_idx, _), _)| byte_idx)
-}
-
 /// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
 /// that are shared by every mode. The fields are public so a mode can draw its own list area with
 /// them, e.g. `renderer.list_text.draw_text(&mut renderer.overlay_buffer, ...)`.
@@ -63,6 +55,7 @@ pub struct Renderer {
     pub icon_loader: IconLoader, // Shared by the modes, which each keep their own loaded icons
     scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
     list_div_pixels: Vec<u8>,    // Re-used pixels for list entry dividers
+    query_slot: TextSlot,        // Where the query text (or placeholder) and caret are drawn
     footer_l_slot: TextSlot,     // The main (left) area of the footer where text is drawn
     footer_r_slot: TextSlot,     // The right side of the footer where stats are drawn
     damage_rects: Vec<Rect>,     // Parts of the overlay layer changed since the last present
@@ -147,6 +140,7 @@ impl Renderer {
             icon_loader: IconLoader::new(sconf::ICON_SIZE),
             scratch_string: String::with_capacity(64),
             list_div_pixels: Vec::new(),
+            query_slot: TextSlot::default(),
             footer_l_slot: TextSlot::default(),
             footer_r_slot: TextSlot::default(),
             damage_rects: Vec::with_capacity(8),
@@ -250,6 +244,7 @@ impl Renderer {
             self.overlay_buffer.clear_rect(self.overlay_buffer.get_rect());
         }
         self.add_full_damage();
+        self.query_slot.forget();
         self.footer_l_slot.forget();
         self.footer_r_slot.forget();
 
@@ -318,6 +313,7 @@ impl Renderer {
         // just clears whatever was drawn over it
         self.overlay_buffer.clear_rect(self.layout.input);
         self.add_damage(self.layout.input);
+        self.query_slot.forget(); // The band's clear covered whatever it drew
 
         // Draw indicator icon for current mode (next to query input)
         let icon_rect = self.layout.input_regions.icon;
@@ -339,7 +335,7 @@ impl Renderer {
         }
 
         // Draw the text & caret, then the badge
-        self.draw_query_text(user_input, placeholder_str, 0);
+        self.draw_query_text(user_input, placeholder_str);
         self.draw_query_badge(input_badge);
     }
 
@@ -350,9 +346,8 @@ impl Renderer {
             .get_char_boundary_at_x(text, (click_x - query_txt_rect.x) as f32)
     }
 
-    /// Re-draws just what changed in the input box's text area since the last `draw_query_area` or
-    /// `update_query_text`, which is usually the last character or two (or the caret's old and new spots).
-    /// Everything left of the first change (and the whole mode indicator) is left as it is.
+    /// Re-draws the query text (or placeholder) and caret if they changed since the last `draw_query_area` or
+    /// `update_query_text`, and the badge if that changed. The mode indicator is left as it is.
     /// Note: Needs the mode indicator to be unchanged since the last `draw_query_area`
     pub fn update_query_text(
         &mut self,
@@ -360,93 +355,52 @@ impl Renderer {
         placeholder_str: &str,
         input_badge: Option<InputBadge>,
     ) {
-        let text = user_input.as_str();
-        let caret_idx = user_input.before_cursor().len();
-        let badge_str = input_badge.map(|badge| badge.text_str);
-
         // The badge has its own slot, so it's re-drawn on its own
+        let badge_str = input_badge.map(|badge| badge.text_str);
         let last = self.drawn_query.as_ref();
         if last.is_none_or(|last| last.badge_str != badge_str) {
             self.draw_query_badge(input_badge);
         }
 
-        // Find the first byte that may look different (everything from there on is cleared & drawn again)
-        // Note: Going from/to the placeholder or nothing drawn yet means everything is redone
+        let caret_idx = user_input.before_cursor().len();
         let last = self.drawn_query.as_ref();
-        if last.is_some_and(|last| last.text == text && last.caret_idx == caret_idx) {
+        if last.is_some_and(|last| last.text == user_input.as_str() && last.caret_idx == caret_idx) {
             return;
         }
-        let incremental_last = last.filter(|last| !text.is_empty() && !last.text.is_empty());
-        let first_changed_byte = incremental_last.map_or(0, |last| {
-            get_common_prefix_len(&last.text, text)
-                .min(last.caret_idx)
-                .min(caret_idx)
-        });
-
-        // Note: Starts one character early, since a glyph can reach over into its neighbor's space
-        let redraw_byte = text[..first_changed_byte]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(char_idx, _)| char_idx);
-
-        // Clear from there to the end of whichever text (old or new) reaches further right, including the carets
-        // (but never outside the text region). Without a comparable old text, clear to the region's right edge
-        let query_txt_rect = self.layout.input_regions.text;
-        let shown_text = if text.is_empty() { placeholder_str } else { text };
-        let new_bounds = self
-            .input_text
-            .get_bounding_rect(shown_text, redraw_byte, query_txt_rect);
-        let clear_right_x = match incremental_last {
-            Some(last) => {
-                let old_bounds = self
-                    .input_text
-                    .get_bounding_rect(&last.text, redraw_byte, query_txt_rect);
-                let old_caret_x = self.input_text.caret_x(query_txt_rect, &last.text[..last.caret_idx]);
-                let new_caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
-                // Note: The carets are one pixel wide, so the region has to reach one past them
-                old_bounds
-                    .right()
-                    .max(new_bounds.right())
-                    .max(old_caret_x + 1)
-                    .max(new_caret_x + 1)
-                    .min(query_txt_rect.right())
-            }
-            None => query_txt_rect.right(),
-        };
-        let clear_left_x = new_bounds.x.max(query_txt_rect.x);
-        let clear_rect = Rect {
-            x: clear_left_x,
-            w: (clear_right_x - clear_left_x).max(0),
-            ..new_bounds
-        };
-        self.overlay_buffer.clear_rect(clear_rect);
-        self.add_damage(clear_rect);
-
-        self.draw_query_text(user_input, placeholder_str, redraw_byte);
+        self.draw_query_text(user_input, placeholder_str);
     }
 
-    /// Draws the query text (or placeholder) from byte `from_byte` on, plus the caret, clipped to the text region, and
-    /// remembers what is now shown. Expects the pixels from `from_byte`'s character on to be cleared already
-    fn draw_query_text(&mut self, user_input: &UserTextInput, placeholder_str: &str, from_byte: usize) {
+    /// Replaces the drawn query text (or placeholder) and caret, clipped to the text region, and remembers what is
+    /// now shown so `update_query_text` can tell if it changed
+    fn draw_query_text(&mut self, user_input: &UserTextInput, placeholder_str: &str) {
         let (text, txt_color) = if user_input.is_empty() {
             (placeholder_str, sconf::PLACEHOLDER_TXT_BGR)
         } else {
             (user_input.as_str(), sconf::QUERY_TXT_BGR)
         };
 
-        // Draw input query text
-        let query_txt_rect = self.layout.input_regions.text;
-        self.input_text
-            .draw_text_from(&mut self.overlay_buffer, text, from_byte, query_txt_rect, txt_color);
-
+        // The caret is a 1px line over the text, so it counts as part of the slot's ink
         // Note: A caret past the region's right edge (very long input) just isn't shown
+        let query_txt_rect = self.layout.input_regions.text;
         let caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
-        if caret_x < query_txt_rect.right() {
-            let caret_y = self.input_text.caret_y_range(query_txt_rect);
-            self.overlay_buffer.draw_vline(caret_x, caret_y, sconf::CARET_BGRA);
-        }
+        let caret_y_range = self.input_text.caret_y_range(query_txt_rect);
+        let caret_rect = (caret_x < query_txt_rect.right())
+            .then(|| Rect::new((caret_x, caret_y_range.0), (1, caret_y_range.1 - caret_y_range.0)));
 
-        // Remember what's shown, so `update_query_text` can work out what changed
+        let changed_rect = self.query_slot.redraw(&mut self.overlay_buffer, |buffer| {
+            let text_ink = self
+                .input_text
+                .draw_text(buffer, text, query_txt_rect, txt_color, Overflow::ClipToRect);
+            if caret_rect.is_some() {
+                buffer.draw_vline(caret_x, caret_y_range, sconf::CARET_BGRA);
+            }
+            match (text_ink, caret_rect) {
+                (Some(text_ink), Some(caret_rect)) => Some(text_ink.get_union(caret_rect)),
+                (text_ink, caret_rect) => text_ink.or(caret_rect),
+            }
+        });
+        self.add_damage_opt(changed_rect);
+
         let drawn = self.drawn_query.get_or_insert_with(Default::default);
         drawn.text.clear();
         drawn.text.push_str(user_input.as_str());
@@ -709,7 +663,7 @@ impl DebugRowRenderTimer {
 
 #[cfg(test)]
 mod tests {
-    use super::{InputBadge, ModeIndicator, Renderer, get_common_prefix_len};
+    use super::{InputBadge, ModeIndicator, Renderer};
     use crate::imports::config::shared as sconf;
     use crate::imports::layout::Layout;
     use crate::imports::pixel_buffer::BYTES_PER_PIXEL;
@@ -786,17 +740,6 @@ mod tests {
                 |px: &[u8; 4]| px[3] == 255 && ![sconf::BORDER_BG_BGRA, sconf::BORDER_FG_FOCUSED_BGRA].contains(px);
             assert!(before.iter().any(is_blend));
         }
-    }
-
-    #[test]
-    fn common_prefix_is_found_by_chars() {
-        assert_eq!(get_common_prefix_len("hello", "help"), 3);
-        assert_eq!(get_common_prefix_len("abc", "abcdef"), 3);
-        assert_eq!(get_common_prefix_len("abcdef", "abc"), 3);
-        assert_eq!(get_common_prefix_len("", "abc"), 0);
-        assert_eq!(get_common_prefix_len("abc", "xbc"), 0);
-        // A shared first byte of a multi-byte char isn't a shared char ('é' and 'è' are both 0xC3 first)
-        assert_eq!(get_common_prefix_len("aé", "aè"), 1);
     }
 
     /// Edits the input step by step. After each one, redrawing only what changed has to give exactly the pixels of
