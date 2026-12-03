@@ -108,13 +108,14 @@ fn main() {
     };
 
     let layout = Layout::new();
-    let (window, bg_buffer, overlay_buffer, highlight_buffer) =
-        WaylandWindow::new(layout.size, layout.overlay, layout.highlight_size);
+    let (window, bg_buffer, overlay_buffer, highlight_buffer, caret_buffer) =
+        WaylandWindow::new(layout.size, layout.overlay, layout.highlight_size, layout.caret_size);
     let mut state = LauncherState::new(
         window,
         bg_buffer,
         overlay_buffer,
         highlight_buffer,
+        caret_buffer,
         KeyData::new(),
         layout,
         ui_kind,

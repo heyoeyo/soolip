@@ -41,11 +41,12 @@ impl LauncherState {
         bg_buffer: PixelBuffer,
         overlay_buffer: PixelBuffer,
         highlight_buffer: PixelBuffer,
+        caret_buffer: PixelBuffer,
         key_data: KeyData,
         layout: Layout,
         ui_kind: UiKind,
     ) -> Self {
-        let mut renderer = Renderer::new(bg_buffer, overlay_buffer, highlight_buffer, layout);
+        let mut renderer = Renderer::new(bg_buffer, overlay_buffer, highlight_buffer, caret_buffer, layout);
         let mode_data = DisplayModeData::new(ui_kind, &mut renderer);
 
         Self {
@@ -219,6 +220,7 @@ impl LauncherState {
             self.renderer.get_bg_damage_rects(),
             self.renderer.get_damage_rects(),
             self.renderer.get_highlight_xy(),
+            self.renderer.get_caret_xy(),
         );
         self.renderer.clear_damage();
     }

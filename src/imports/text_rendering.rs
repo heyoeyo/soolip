@@ -489,21 +489,6 @@ impl TextDrawer {
         )
     }
 
-    /// Draws only the part of `text` from byte `from_byte` on, exactly where `draw_text` (with `Overflow::ClipToRect`)
-    /// would put those characters. Draws nothing for the characters before it, so those can be left as they are
-    pub fn draw_text_from(
-        &mut self,
-        buffer: &mut PixelBuffer,
-        text: &str,
-        from_byte: usize,
-        rect: Rect,
-        color_bgr: [u8; 3],
-    ) -> Option<Rect> {
-        let start_x = self.font.get_advanced_x(rect.x as f32, &text[..from_byte]);
-        let fitted = FittedText { before: "", kept: &text[from_byte..], after: "" };
-        self.draw_fitted(buffer, &fitted, start_x, rect, color_bgr, true)
-    }
-
     /// Get the rectangle that (roughly) surrounds a piece of text (e.g. like a text box)
     /// This is meant for use in clearing the background behind a piece of text, with a relatively tight fit.
     /// Note that the y-bounds are approximate, based on the font (e.g. it's not measured from the text directly)
@@ -697,11 +682,11 @@ mod tests {
         let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
         let rect = Rect::new((20, 10), (300, 30));
         let text_str = "jgy|(Té) WAVy";
-        let from_byte = 3;
+        let from_byte = 0;
 
-        // Draw only from `from_byte` on, and find which pixels got touched
+        // Draw the text, and find which pixels got touched
         let mut buffer = PixelBuffer::new_anon((400, 60));
-        drawer.draw_text_from(&mut buffer, text_str, from_byte, rect, [255, 255, 255]);
+        drawer.draw_text(&mut buffer, text_str, rect, [255, 255, 255], Overflow::Clip);
         let bounds = drawer.get_bounding_rect(text_str, from_byte, rect);
         let (buf_w, _) = buffer.get_wh();
         let mut num_drawn = 0;
@@ -770,10 +755,6 @@ mod tests {
 
             let mut buffer = new_buffer();
             let ink = drawer.draw_text_center(&mut buffer, text_str, rect, white);
-            assert_pixels_are_inside_ink(&buffer, ink);
-
-            let mut buffer = new_buffer();
-            let ink = drawer.draw_text_from(&mut buffer, text_str, text_str.len().min(2), rect, white);
             assert_pixels_are_inside_ink(&buffer, ink);
         }
     }

@@ -299,19 +299,6 @@ impl PixelBuffer {
         }
     }
 
-    /// Draws a 1px-wide vertical line at column `x` from `y1` (inclusive) to
-    /// `y2` (exclusive), clipped to the buffer bounds.
-    pub fn draw_vline(&mut self, x: i32, (y1, y2): (i32, i32), color_bgra: [u8; BYTES_PER_PIXEL]) {
-        let (x, y1, y2) = (x - self.origin_xy.0, y1 - self.origin_xy.1, y2 - self.origin_xy.1);
-        if x < 0 || x >= self.width {
-            return;
-        }
-        for y in y1.max(0)..y2.min(self.height) {
-            let offset = ((y * self.width + x) * BPP_I32) as usize;
-            self.pixels[offset..offset + BYTES_PER_PIXEL].copy_from_slice(&color_bgra);
-        }
-    }
-
     /// Draws a 1px-tall horizontal line at row `y` from `x1` (inclusive) to `x2` (exclusive)
     pub fn draw_hline(&mut self, y: i32, (x1, x2): (i32, i32), color_bgra: [u8; BYTES_PER_PIXEL]) {
         let (y, x1, x2) = (y - self.origin_xy.1, x1 - self.origin_xy.0, x2 - self.origin_xy.0);
@@ -520,7 +507,7 @@ mod tests {
         assert_eq!(get_rows(&buffer), ["....", ".##.", "...."]);
 
         // Lines, copies and clears follow the same coordinates
-        buffer.draw_vline(10, (20, 23), LINE_COLOR_BGRA);
+        buffer.fill_rect(Rect::new((10, 20), (1, 3)), LINE_COLOR_BGRA);
         buffer.draw_hline(22, (12, 14), LINE_COLOR_BGRA);
         assert_eq!(get_rows(&buffer), ["#...", "###.", "#.##"]);
         buffer.clear_rect(Rect::new((9, 21), (3, 5)));

@@ -33,7 +33,6 @@ pub struct InputBadge {
 #[derive(Default)]
 struct DrawnQuery {
     text: String,
-    caret_idx: usize, // Byte index into `text`
     badge_str: Option<&'static str>,
 }
 
@@ -63,6 +62,7 @@ pub struct Renderer {
     bg_damage_rects: Vec<Rect>,  // Parts of the background layer changed since the last present
     is_bg_drawn: bool,           // True once the static background is drawn (it's only redrawn when it changes)
     highlight_xy: Option<(i32, i32)>, // Where the highlight layer goes (it's drawn once, at startup, then only moved)
+    caret_xy: Option<(i32, i32)>, // Where the caret layer goes (None when it's hidden). Also never redrawn
     drawn_query: Option<DrawnQuery>, // None until the input box is first drawn
     is_focused: bool,            // Last focus state drawn in the border (needed to re-draw the corners)
     corner_radius: i32,          // The configured radius if it's usable, otherwise 0 (no rounding)
@@ -110,14 +110,17 @@ fn build_divider_strip(gap_w: i32) -> Vec<u8> {
 
 impl Renderer {
     /// `bg_buffer` covers the whole window, `overlay_buffer` just the part inside the border (see `Layout::overlay`)
-    /// and `highlight_buffer` is one selected row (see `Layout::highlight_size`), which is filled in here
+    /// and `highlight_buffer` is one selected row (see `Layout::highlight_size`), which is filled in here. So is
+    /// `caret_buffer` (see `Layout::caret_size`)
     pub fn new(
         bg_buffer: PixelBuffer,
         overlay_buffer: PixelBuffer,
         mut highlight_buffer: PixelBuffer,
+        mut caret_buffer: PixelBuffer,
         layout: Layout,
     ) -> Self {
         highlight_buffer.fill_rect(highlight_buffer.get_rect(), sconf::LIST_SELECTED_BG_BGRA);
+        caret_buffer.fill_rect(caret_buffer.get_rect(), sconf::CARET_BGRA);
 
         // Text drawers (the glyph cache file is only written if the set of sizes changed)
         let fonts = TextFonts::new_embedded();
@@ -148,6 +151,7 @@ impl Renderer {
             bg_damage_rects: Vec::with_capacity(8),
             is_bg_drawn: false,
             highlight_xy: None,
+            caret_xy: None,
             drawn_query: None,
             is_focused: false,
             corner_radius,
@@ -161,7 +165,8 @@ impl Renderer {
         let bg_buffer = PixelBuffer::new_anon(layout.size);
         let overlay_buffer = PixelBuffer::new_anon((overlay.w, overlay.h)).with_origin((overlay.x, overlay.y));
         let highlight_buffer = PixelBuffer::new_anon(layout.highlight_size);
-        Self::new(bg_buffer, overlay_buffer, highlight_buffer, layout)
+        let caret_buffer = PixelBuffer::new_anon(layout.caret_size);
+        Self::new(bg_buffer, overlay_buffer, highlight_buffer, caret_buffer, layout)
     }
 
     /// The first pixel (in window coordinates) of the overlay layer that differs from `old_pixels` (a copy of its
@@ -334,8 +339,9 @@ impl Renderer {
             }
         }
 
-        // Draw the text & caret, then the badge
+        // Draw the text & place the caret, then the badge
         self.draw_query_text(user_input, placeholder_str);
+        self.update_query_caret(user_input);
         self.draw_query_badge(input_badge);
     }
 
@@ -362,12 +368,21 @@ impl Renderer {
             self.draw_query_badge(input_badge);
         }
 
-        let caret_idx = user_input.before_cursor().len();
+        // The caret is its own layer, so moving it never needs the text to be re-drawn
+        self.update_query_caret(user_input);
         let last = self.drawn_query.as_ref();
-        if last.is_some_and(|last| last.text == user_input.as_str() && last.caret_idx == caret_idx) {
+        if last.is_some_and(|last| last.text == user_input.as_str()) {
             return;
         }
         self.draw_query_text(user_input, placeholder_str);
+    }
+
+    /// Moves the caret layer to where `user_input`'s cursor is (hiding it if that's past the text region's right edge)
+    fn update_query_caret(&mut self, user_input: &UserTextInput) {
+        let text_rect = self.layout.input_regions.text;
+        let caret_x = self.input_text.caret_x(text_rect, user_input.before_cursor());
+        let caret_y = self.layout.input.y + (self.layout.input.h - self.layout.caret_size.1) / 2;
+        self.caret_xy = (caret_x < text_rect.right()).then_some((caret_x, caret_y));
     }
 
     /// Replaces the drawn query text (or placeholder) and caret, clipped to the text region, and remembers what is
@@ -379,32 +394,16 @@ impl Renderer {
             (user_input.as_str(), sconf::QUERY_TXT_BGR)
         };
 
-        // The caret is a 1px line over the text, so it counts as part of the slot's ink
-        // Note: A caret past the region's right edge (very long input) just isn't shown
         let query_txt_rect = self.layout.input_regions.text;
-        let caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
-        let caret_y_range = self.input_text.caret_y_range(query_txt_rect);
-        let caret_rect = (caret_x < query_txt_rect.right())
-            .then(|| Rect::new((caret_x, caret_y_range.0), (1, caret_y_range.1 - caret_y_range.0)));
-
         let changed_rect = self.query_slot.redraw(&mut self.overlay_buffer, |buffer| {
-            let text_ink = self
-                .input_text
-                .draw_text(buffer, text, query_txt_rect, txt_color, Overflow::ClipToRect);
-            if caret_rect.is_some() {
-                buffer.draw_vline(caret_x, caret_y_range, sconf::CARET_BGRA);
-            }
-            match (text_ink, caret_rect) {
-                (Some(text_ink), Some(caret_rect)) => Some(text_ink.get_union(caret_rect)),
-                (text_ink, caret_rect) => text_ink.or(caret_rect),
-            }
+            self.input_text
+                .draw_text(buffer, text, query_txt_rect, txt_color, Overflow::ClipToRect)
         });
         self.add_damage_opt(changed_rect);
 
         let drawn = self.drawn_query.get_or_insert_with(Default::default);
         drawn.text.clear();
         drawn.text.push_str(user_input.as_str());
-        drawn.caret_idx = user_input.before_cursor().len();
     }
 
     /// Clears the badge slot and draws `input_badge` in it (if any): a box filling the slot's width, vertically
@@ -471,6 +470,11 @@ impl Renderer {
     }
 
     /// Where the selection highlight's top-left should be in the window, or None if there's no selected row
+    /// Where the text caret's top-left should be in the window, or None if it's not shown
+    pub fn get_caret_xy(&self) -> Option<(i32, i32)> {
+        self.caret_xy
+    }
+
     pub fn get_highlight_xy(&self) -> Option<(i32, i32)> {
         self.highlight_xy
     }
@@ -787,6 +791,12 @@ mod tests {
                 pixels_after == &reference.overlay_buffer.pixels[..],
                 "step {step_num} ({:?}): partial redraw differs from a full one",
                 input.as_str()
+            );
+
+            assert_eq!(
+                partial.get_caret_xy(),
+                reference.get_caret_xy(),
+                "step {step_num}: caret differs"
             );
 
             // Every pixel that changed must be inside the reported damage

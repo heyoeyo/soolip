@@ -203,11 +203,19 @@ pub fn redraw_list_rows(
     if copies.first().is_some_and(|&(slot, from_slot)| from_slot < slot) {
         copies.reverse();
     }
+    let copy_start = imports::config::debug::PRINT_ROW_TIMES.then(std::time::Instant::now);
+    let num_copies = copies.len();
     for (slot, from_slot) in copies {
         let from_rect = regions.get_list_row_rect(from_slot);
         let to_rect = regions.get_list_row_rect(slot);
         renderer.overlay_buffer.copy_rows(to_rect.h, from_rect.y, to_rect.y);
         renderer.add_list_row_damage(&regions, slot);
+    }
+    if let Some(copy_start) = copy_start.filter(|_| num_copies > 0) {
+        eprintln!(
+            "rowcopy (us): {} for {num_copies} rows",
+            copy_start.elapsed().as_micros()
+        );
     }
 
     // Draw the other rows, with the selected one last since its highlight reaches into the gaps around it

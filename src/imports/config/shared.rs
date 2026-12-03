@@ -19,6 +19,8 @@ pub const UNSELECTED_TXT_BGR: [u8; 3] = QUERY_TXT_BGR;
 pub const PLACEHOLDER_TXT_BGR: [u8; 3] = DIM_TXT_BGR;
 pub const MODE_INDICATOR_BGR: [u8; 3] = DIM_TXT_BGR;
 pub const CARET_BGRA: [u8; 4] = [QUERY_TXT_BGR[0], QUERY_TXT_BGR[1], QUERY_TXT_BGR[2], 255];
+pub const CARET_WIDTH: i32 = 1;
+pub const CARET_HEIGHT: i32 = 32; // Centered vertically in the input band
 
 // Cli args
 pub const OPEN_AS_LAUNCHER_ARG: &str = "--launcher";

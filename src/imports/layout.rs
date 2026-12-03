@@ -166,6 +166,7 @@ pub struct Layout {
     pub size: (i32, i32),
     pub overlay: Rect, // Everything inside the border: the part of the window covered by the changing overlay layer
     pub highlight_size: (i32, i32), // A selected row plus the divider gaps on each side (same for every mode)
+    pub caret_size: (i32, i32), // The text caret's layer (it's drawn once, then only moved)
     pub input: Rect,   // The whole input band (see `input_regions` for what's inside it)
     pub input_regions: InputRegions,
     pub top_divider: Rect,
@@ -218,6 +219,7 @@ impl Layout {
                 shared_w - 2 * sconf::LIST_INSET_X,
                 sconf::LIST_ROW_HEIGHT + 2 * sconf::LIST_DIVIDER_THICKNESS,
             ),
+            caret_size: (sconf::CARET_WIDTH, sconf::CARET_HEIGHT),
             input,
             input_regions,
             top_divider,
