@@ -206,6 +206,13 @@ impl WaylandWindow {
         protocol::set_layer_surface_size(&mut conn, layer_surface_id, size.0 as u32, size.1 as u32);
         protocol::set_keyboard_on_demand(&mut conn, layer_surface_id);
 
+        // Opaque regions: the background is opaque everywhere except the (possibly rounded) top/bottom corner rows, and
+        // the highlight and caret are solid rectangles
+        // Note: The renderer can only shrink the corner radius from the configured one, so this band is always opaque
+        let corner_rows = sconf::WINDOW_CORNER_RADIUS.clamp(0, size.1 / 2);
+        let bg_opaque_rect = Rect::new((0, corner_rows), (size.0, size.1 - 2 * corner_rows));
+        protocol::set_opaque_region(&mut conn, compositor_id, surface_id, bg_opaque_rect);
+
         // Note: The highlight is made before the overlay, since a new subsurface goes on top of the earlier ones
         let highlight = RenderSubLayer::new(
             &mut conn,
@@ -213,6 +220,12 @@ impl WaylandWindow {
             subcompositor_id,
             surface_id,
             highlight_buffer_id,
+        );
+        protocol::set_opaque_region(
+            &mut conn,
+            compositor_id,
+            highlight.layer.surface_id,
+            Rect::new((0, 0), highlight_wh),
         );
         let overlay_sublayer = RenderSubLayer::new(
             &mut conn,
@@ -223,6 +236,12 @@ impl WaylandWindow {
         );
         overlay_sublayer.set_position(&mut conn, overlay.x, overlay.y); // The overlay covers the inside of the window
         let caret = RenderSubLayer::new(&mut conn, compositor_id, subcompositor_id, surface_id, caret_buffer_id);
+        protocol::set_opaque_region(
+            &mut conn,
+            compositor_id,
+            caret.layer.surface_id,
+            Rect::new((0, 0), caret_wh),
+        );
 
         // Debug view of drawn regions: a window-sized layer on top of everything
         let debug_draw_layer = debug::SHOW_DRAWN_REGIONS.then(|| {

@@ -13,6 +13,7 @@ use std::os::fd::OwnedFd;
 use std::time::Instant;
 
 use crate::imports;
+use imports::layout::Rect;
 use imports::wayland::connection::{Connection, DISPLAY_ID, Event, wait_readable};
 
 // Core protocol (wayland.xml)
@@ -60,6 +61,7 @@ pub mod wl_compositor {
 
 pub mod wl_region {
     pub const REQ_DESTROY: u16 = 0; // ()
+    pub const REQ_ADD: u16 = 1; // (x: int, y: int, width: int, height: int)
 }
 
 pub mod wl_subcompositor {
@@ -85,6 +87,7 @@ pub mod wl_shm_pool {
 pub mod wl_surface {
     pub const REQ_ATTACH: u16 = 1; // (buffer: object or 0, x: int, y: int)
     pub const REQ_FRAME: u16 = 3; // (callback: new_id). The callback's `done` fires once this surface's next frame shows
+    pub const REQ_SET_OPAQUE_REGION: u16 = 4; // (region: object or 0). Where the buffer is promised to be fully opaque
     pub const REQ_SET_INPUT_REGION: u16 = 5; // (region: object or 0). Where the surface takes pointer input (0 is all)
     pub const REQ_COMMIT: u16 = 6; // ()
     pub const REQ_DAMAGE_BUFFER: u16 = 9; // (x: int, y: int, width: int, height: int). Needs wl_compositor v4
@@ -269,6 +272,23 @@ pub fn set_empty_input_region(conn: &mut Connection, compositor_id: u32, surface
     conn.request(compositor_id, wl_compositor::REQ_CREATE_REGION)
         .object(region_id);
     conn.request(surface_id, wl_surface::REQ_SET_INPUT_REGION)
+        .object(region_id);
+    conn.request(region_id, wl_region::REQ_DESTROY);
+}
+
+/// Promises the compositor that the surface's pixels inside `opaque_rect` are always fully opaque (applied with its
+/// next commit), so it can skip blending there and skip drawing whatever is hidden underneath
+/// Note: This is only a promise, it isn't checked. Translucent pixels inside the rect would show up as artifacts
+pub fn set_opaque_region(conn: &mut Connection, compositor_id: u32, surface_id: u32, opaque_rect: Rect) {
+    let region_id = conn.alloc_id();
+    conn.request(compositor_id, wl_compositor::REQ_CREATE_REGION)
+        .object(region_id);
+    conn.request(region_id, wl_region::REQ_ADD)
+        .int(opaque_rect.x)
+        .int(opaque_rect.y)
+        .int(opaque_rect.w)
+        .int(opaque_rect.h);
+    conn.request(surface_id, wl_surface::REQ_SET_OPAQUE_REGION)
         .object(region_id);
     conn.request(region_id, wl_region::REQ_DESTROY);
 }
