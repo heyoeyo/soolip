@@ -124,9 +124,13 @@ fn draw_history_row(
 
     // Draw equals sign to indicate separation between expression & results
     if parts.contains(RowParts::STATIC) {
-        renderer
-            .list_text_small
-            .draw_text_center(&mut renderer.overlay_buffer, "=", equals_rect, sconf::DIM_TXT_BGR);
+        let equals_ink = renderer.list_text_small.draw_text_center(
+            &mut renderer.overlay_buffer,
+            "=",
+            equals_rect,
+            sconf::DIM_TXT_BGR,
+        );
+        renderer.add_damage_opt(equals_ink);
     }
     if !parts.contains(RowParts::TEXT) {
         return;

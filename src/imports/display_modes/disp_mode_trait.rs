@@ -165,11 +165,14 @@ pub trait Mode {
 
     /// Draws the list row in visible slot `slot`: clears it (to transparent, and for the selected row this also
     /// positions the separate highlight layer), then draws its content
+    /// Damages the old text and what is drawn (static parts damage their own area), not the whole row. The gaps
+    /// around a selected row are left to the caller (see `Renderer::add_list_gaps_damage`)
     /// Note: The highlight also covers the dividers around the row, so de-selecting a row means re-drawing those too
     fn draw_row(&mut self, renderer: &mut Renderer, slot: usize) {
         let selection = self.get_list_selection();
         let is_selected = selection.is_selected(selection.get_scroll() + slot);
         let row_rect = self.get_content_regions().get_list_row_rect(slot);
+        renderer.damage_row_text(slot);
         renderer.draw_list_row_background(row_rect, is_selected);
         renderer.forget_row_text(slot);
         self.draw_row_parts(renderer, slot, RowParts::ALL);

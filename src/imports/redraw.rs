@@ -1,4 +1,5 @@
 use crate::imports;
+use imports::config::shared as sconf;
 use imports::display_modes::Mode;
 use imports::layout::ContentRegions;
 use imports::list_selection::ListSelection;
@@ -196,13 +197,17 @@ pub fn redraw_list_rows(
     let kept_selected_slot = new_selected_slot.filter(|&slot| row_actions[slot] == RowAction::Keep);
     let is_highlighted_gap =
         |gap_idx: usize| kept_selected_slot.is_some_and(|slot| gap_idx == slot || gap_idx == slot + 1);
+    // Note: Without a highlight, the old selected row's gaps are already as they should be
     let mut gap_idxs = Vec::new();
-    gap_idxs.extend(old_selected_slot.into_iter().flat_map(|slot| [slot, slot + 1]));
+    if sconf::DRAW_SELECTION_HIGHLIGHT {
+        gap_idxs.extend(old_selected_slot.into_iter().flat_map(|slot| [slot, slot + 1]));
+    }
     if num_old_rows != num_new_rows {
         gap_idxs.extend(num_old_rows.min(num_new_rows)..=num_old_rows.max(num_new_rows));
     }
     for gap_idx in gap_idxs.into_iter().filter(|&gap_idx| !is_highlighted_gap(gap_idx)) {
         renderer.redraw_list_gap(&regions, gap_idx, num_new_rows);
+        renderer.add_damage(regions.get_list_gap_rect(gap_idx));
     }
 
     // Copy the rows that moved, before anything is drawn over the rows they come from
@@ -247,35 +252,38 @@ pub fn redraw_list_rows(
             }
             RowAction::Draw | RowAction::Restyle if Some(slot) == new_selected_slot => {}
             RowAction::Draw | RowAction::Restyle => {
-                update_changed_row(mode, renderer, &regions, slot, action, &mut row_timer);
+                update_changed_row(mode, renderer, &regions, slot, action, false, &mut row_timer);
             }
         }
     }
     if let Some(slot) =
         new_selected_slot.filter(|&slot| matches!(row_actions[slot], RowAction::Draw | RowAction::Restyle))
     {
-        update_changed_row(mode, renderer, &regions, slot, row_actions[slot], &mut row_timer);
+        update_changed_row(mode, renderer, &regions, slot, row_actions[slot], true, &mut row_timer);
     }
     row_timer.print();
 }
 
 /// Re-draws the row in `slot` for a `Draw` (everything) or `Restyle` (just its text) action, and damages what changed
-/// Note: A restyle damages the text (done by the mode, as the text is drawn) and the gaps its highlight reaches into
+/// Note: The mode damages the row's content as it draws it. The gaps around the row are only damaged here if it's
+/// selected, since then its highlight clears them (the gaps of a de-selected row are re-drawn & damaged by the caller)
 fn update_changed_row(
     mode: &mut dyn Mode,
     renderer: &mut Renderer,
     regions: &ContentRegions,
     slot: usize,
     action: RowAction,
+    is_selected: bool,
     row_timer: &mut DebugRowRenderTimer,
 ) {
     row_timer.start_row();
     if action == RowAction::Restyle {
         mode.restyle_row(renderer, slot);
-        renderer.add_list_gaps_damage(regions, slot);
     } else {
         mode.draw_row(renderer, slot);
-        renderer.add_list_row_damage(regions, slot);
+    }
+    if is_selected {
+        renderer.add_list_gaps_damage(regions, slot);
     }
     row_timer.finish_row();
 }

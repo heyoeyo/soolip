@@ -42,6 +42,8 @@ fn draw_clipboard_icon(renderer: &mut Renderer, ui_icons: &CBUiIcons, row_rect: 
         (icon_x, icon_y),
         cbconf::KIND_ICON_TINT_BGR,
     );
+    // Note: The whole icon cell is damaged, as the old row's icon may have been a different size
+    renderer.add_damage(row_regions.icon);
 }
 
 /// Draws the single-line preview of a clipboard entry through the row's preview slot, which clears the old preview

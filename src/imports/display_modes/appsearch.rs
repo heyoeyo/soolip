@@ -18,6 +18,7 @@ use imports::text_rendering::{Overflow, pick_text_color};
 use launch::launch;
 
 const NAME_TEXT_PART: usize = 0; // The app name's index in a row's text slots (see `Renderer::row_text_slots`)
+const INDICATOR_TEXT_PART: usize = 1; // The type indicator's index in a row's text slots
 
 /// Draws the app's icon, centered vertically in the row's icon cell
 fn draw_app_icon(renderer: &mut Renderer, icons: &mut IconAtlas, icon_cell: Rect, app_index: usize, app: AppRow) {
@@ -30,6 +31,7 @@ fn draw_app_icon(renderer: &mut Renderer, icons: &mut IconAtlas, icon_cell: Rect
         sconf::ICON_SIZE,
         (icon_cell.x, icon_y_cen),
     );
+    renderer.add_damage(icon_cell);
 }
 
 /// Draws the app's name (in the selected/unselected color) through the row's name slot, which clears the old name
@@ -48,18 +50,19 @@ fn draw_app_name(renderer: &mut Renderer, row_slot: usize, text_cell: Rect, app:
 }
 
 /// Draws the app type indicator (e.g. flatpak/terminal) at the right of its cell, if the app has one
-fn draw_app_indicator(renderer: &mut Renderer, indicator_cell: Rect, app: AppRow) {
+/// Note: It's tracked in a slot like the name is, so the damage covers just the indicator's ink
+fn draw_app_indicator(renderer: &mut Renderer, row_slot: usize, indicator_cell: Rect, app: AppRow) {
     if !appconf::INDICATE_APP_TYPES {
         return;
     }
     if let Some(app_type) = app.runtime_type.get_indicator_label() {
-        renderer.list_text.draw_text_right(
-            &mut renderer.overlay_buffer,
-            app_type,
-            indicator_cell,
-            sconf::DIM_TXT_BGR,
-            Overflow::Clip,
-        );
+        let changed_rect =
+            renderer.row_text_slots[row_slot][INDICATOR_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+                renderer
+                    .list_text
+                    .draw_text_right(buffer, app_type, indicator_cell, sconf::DIM_TXT_BGR, Overflow::Clip)
+            });
+        renderer.add_damage_opt(changed_rect);
     }
 }
 
@@ -204,7 +207,7 @@ impl Mode for AppSearchMode {
         let row_regions = get_app_row_regions(self.content_region.get_list_row_rect(slot));
         if parts.contains(RowParts::STATIC) {
             draw_app_icon(renderer, &mut self.icons, row_regions.icon, app_index, app);
-            draw_app_indicator(renderer, row_regions.indicator, app);
+            draw_app_indicator(renderer, slot, row_regions.indicator, app);
         }
         if parts.contains(RowParts::TEXT) {
             draw_app_name(renderer, slot, row_regions.text, app, is_selected);

@@ -203,8 +203,9 @@ impl Renderer {
     /// Marks a part of the overlay layer as changed (in window coordinates), so the compositor knows to re-read it on
     /// the next present
     /// Note: Pixels written without being damaged may not show up on screen. Over-damaging is always safe
+    /// Rects that lie inside one that's already damaged are skipped (e.g. a row's text after its whole list area)
     pub fn add_damage(&mut self, rect: Rect) {
-        if !self.is_full_damage {
+        if !self.is_full_damage && !self.damage_rects.iter().any(|damaged| damaged.contains_rect(rect)) {
             self.damage_rects.push(rect);
         }
     }
@@ -556,6 +557,13 @@ impl Renderer {
         self.add_damage(list_area);
         self.highlight_xy = None; // The rows that follow set it again if one is selected
         self.forget_all_row_text();
+    }
+
+    /// Marks the text remembered for the row in visible slot `slot` as changed (for when it's about to be cleared)
+    pub fn damage_row_text(&mut self, slot: usize) {
+        for part in 0..NUM_ROW_TEXT_PARTS {
+            self.add_damage_opt(self.row_text_slots[slot][part].get_ink_rect());
+        }
     }
 
     /// Forgets the text remembered for the row in visible slot `slot`, for when its pixels were cleared some other way

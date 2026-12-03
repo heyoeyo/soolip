@@ -23,6 +23,11 @@ impl Rect {
         point_xy.0 >= self.x && point_xy.0 < self.right() && point_xy.1 >= self.y && point_xy.1 < self.bottom()
     }
 
+    /// True if `other` lies entirely inside this rectangle (touching the edges is fine)
+    pub fn contains_rect(&self, other: Rect) -> bool {
+        other.x >= self.x && other.y >= self.y && other.right() <= self.right() && other.bottom() <= self.bottom()
+    }
+
     /// Get x-coord of the right edge of the rectangle
     pub fn right(&self) -> i32 {
         self.x + self.w

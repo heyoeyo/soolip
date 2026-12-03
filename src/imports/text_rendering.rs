@@ -616,6 +616,11 @@ impl TextSlot {
         }
     }
 
+    /// The area the text was last drawn in (None if nothing is drawn)
+    pub fn get_ink_rect(&self) -> Option<Rect> {
+        self.ink_rect
+    }
+
     /// Forgets the remembered ink without touching any pixels (for when the buffer was cleared some other way)
     pub fn forget(&mut self) {
         self.ink_rect = None;
