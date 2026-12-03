@@ -310,39 +310,32 @@ impl Renderer {
         self.add_damage(self.layout.input);
 
         // Draw indicator icon for current mode (next to query input)
-        let full_query_rect = self.get_input_content_rect();
+        let icon_rect = self.layout.input_regions.icon;
         match mode_indicator {
             ModeIndicator::Glyph(glyph_str) => {
-                let glyph_rect = Rect { w: sconf::ICON_SIZE, ..full_query_rect };
                 self.input_text.draw_text_center(
                     &mut self.overlay_buffer,
                     glyph_str,
-                    glyph_rect,
+                    icon_rect,
                     sconf::MODE_INDICATOR_BGR,
                 );
             }
             ModeIndicator::Icon { pixels, size_px, tint_bgr } => {
-                let icon_x = full_query_rect.x + (sconf::ICON_SIZE - size_px) / 2;
-                let icon_y = full_query_rect.y + (full_query_rect.h - size_px) / 2;
+                let icon_x = icon_rect.x + (icon_rect.w - size_px) / 2;
+                let icon_y = icon_rect.y + (icon_rect.h - size_px) / 2;
                 self.overlay_buffer
                     .draw_icon_tinted(pixels, size_px, (icon_x, icon_y), tint_bgr);
             }
         }
 
-        // Draw the text, caret and badge
-        self.draw_query_text(user_input, placeholder_str, input_badge, 0);
-    }
-
-    /// The input box inside its side padding
-    fn get_input_content_rect(&self) -> Rect {
-        self.layout.input.inset_xy(sconf::INPUT_PADDING_X, 0)
+        // Draw the text & caret, then the badge
+        self.draw_query_text(user_input, placeholder_str, 0);
+        self.draw_query_badge(input_badge);
     }
 
     /// The byte index in the query `text` where the caret goes for a click at screen x-coord `click_x`
     pub fn get_query_caret_idx_at(&mut self, text: &str, click_x: i32) -> usize {
-        let query_txt_rect = self
-            .get_input_content_rect()
-            .skip_left(sconf::ICON_SIZE + sconf::MODE_ICON_GAP);
+        let query_txt_rect = self.layout.input_regions.text;
         self.input_text
             .get_char_boundary_at_x(text, (click_x - query_txt_rect.x) as f32)
     }
@@ -361,14 +354,19 @@ impl Renderer {
         let caret_idx = user_input.before_cursor().len();
         let badge_str = input_badge.map(|badge| badge.text_str);
 
-        // Find the first byte that may look different (everything from there on is cleared & drawn again)
-        // Note: Going from/to the placeholder, a different badge or nothing drawn yet means everything is redone
+        // The badge has its own slot, so it's re-drawn on its own
         let last = self.drawn_query.as_ref();
-        if last.is_some_and(|last| last.text == text && last.caret_idx == caret_idx && last.badge_str == badge_str) {
+        if last.is_none_or(|last| last.badge_str != badge_str) {
+            self.draw_query_badge(input_badge);
+        }
+
+        // Find the first byte that may look different (everything from there on is cleared & drawn again)
+        // Note: Going from/to the placeholder or nothing drawn yet means everything is redone
+        let last = self.drawn_query.as_ref();
+        if last.is_some_and(|last| last.text == text && last.caret_idx == caret_idx) {
             return;
         }
-        let incremental_last =
-            last.filter(|last| !text.is_empty() && !last.text.is_empty() && last.badge_str == badge_str);
+        let incremental_last = last.filter(|last| !text.is_empty() && !last.text.is_empty());
         let first_changed_byte = incremental_last.map_or(0, |last| {
             get_common_prefix_len(&last.text, text)
                 .min(last.caret_idx)
@@ -382,15 +380,12 @@ impl Renderer {
             .map_or(0, |(char_idx, _)| char_idx);
 
         // Clear from there to the end of whichever text (old or new) reaches further right, including the carets
-        // (but never into the mode indicator's slot). Without a comparable old text, clear to the box's right edge
-        let query_txt_rect = self
-            .get_input_content_rect()
-            .skip_left(sconf::ICON_SIZE + sconf::MODE_ICON_GAP);
+        // (but never outside the text region). Without a comparable old text, clear to the region's right edge
+        let query_txt_rect = self.layout.input_regions.text;
         let shown_text = if text.is_empty() { placeholder_str } else { text };
         let new_bounds = self
             .input_text
             .get_bounding_rect(shown_text, redraw_byte, query_txt_rect);
-        let input_rect = self.layout.input;
         let clear_right_x = match incremental_last {
             Some(last) => {
                 let old_bounds = self
@@ -404,11 +399,11 @@ impl Renderer {
                     .max(new_bounds.right())
                     .max(old_caret_x + 1)
                     .max(new_caret_x + 1)
-                    .min(input_rect.right())
+                    .min(query_txt_rect.right())
             }
-            None => input_rect.right(),
+            None => query_txt_rect.right(),
         };
-        let clear_left_x = new_bounds.x.max(query_txt_rect.x - sconf::MODE_ICON_GAP);
+        let clear_left_x = new_bounds.x.max(query_txt_rect.x);
         let clear_rect = Rect {
             x: clear_left_x,
             w: (clear_right_x - clear_left_x).max(0),
@@ -417,18 +412,12 @@ impl Renderer {
         self.overlay_buffer.clear_rect(clear_rect);
         self.add_damage(clear_rect);
 
-        self.draw_query_text(user_input, placeholder_str, input_badge, redraw_byte);
+        self.draw_query_text(user_input, placeholder_str, redraw_byte);
     }
 
-    /// Draws the query text (or placeholder) from byte `from_byte` on, plus the caret and badge, and remembers what
-    /// is now shown. Expects the pixels from `from_byte`'s character on to be cleared already
-    fn draw_query_text(
-        &mut self,
-        user_input: &UserTextInput,
-        placeholder_str: &str,
-        input_badge: Option<InputBadge>,
-        from_byte: usize,
-    ) {
+    /// Draws the query text (or placeholder) from byte `from_byte` on, plus the caret, clipped to the text region, and
+    /// remembers what is now shown. Expects the pixels from `from_byte`'s character on to be cleared already
+    fn draw_query_text(&mut self, user_input: &UserTextInput, placeholder_str: &str, from_byte: usize) {
         let (text, txt_color) = if user_input.is_empty() {
             (placeholder_str, sconf::PLACEHOLDER_TXT_BGR)
         } else {
@@ -436,23 +425,37 @@ impl Renderer {
         };
 
         // Draw input query text
-        let full_query_rect = self.get_input_content_rect();
-        let query_txt_rect = full_query_rect.skip_left(sconf::ICON_SIZE + sconf::MODE_ICON_GAP);
+        let query_txt_rect = self.layout.input_regions.text;
         self.input_text
             .draw_text_from(&mut self.overlay_buffer, text, from_byte, query_txt_rect, txt_color);
-        let caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
-        let caret_y = self.input_text.caret_y_range(query_txt_rect);
-        self.overlay_buffer.draw_vline(caret_x, caret_y, sconf::CARET_BGRA);
 
-        // Badge box hugs its text, and is right-aligned & vertically centered in the input row
-        // Note: This is drawn over the input text (which isn't clipped), so very long input will run underneath it
+        // Note: A caret past the region's right edge (very long input) just isn't shown
+        let caret_x = self.input_text.caret_x(query_txt_rect, user_input.before_cursor());
+        if caret_x < query_txt_rect.right() {
+            let caret_y = self.input_text.caret_y_range(query_txt_rect);
+            self.overlay_buffer.draw_vline(caret_x, caret_y, sconf::CARET_BGRA);
+        }
+
+        // Remember what's shown, so `update_query_text` can work out what changed
+        let drawn = self.drawn_query.get_or_insert_with(Default::default);
+        drawn.text.clear();
+        drawn.text.push_str(user_input.as_str());
+        drawn.caret_idx = user_input.before_cursor().len();
+    }
+
+    /// Clears the badge slot and draws `input_badge` in it (if any): a box filling the slot's width, vertically
+    /// centered in the input row, with its text centered. Remembers what is now shown
+    fn draw_query_badge(&mut self, input_badge: Option<InputBadge>) {
+        let slot_rect = self.layout.input_regions.badge;
+        self.overlay_buffer.clear_rect(slot_rect);
+        self.add_damage(slot_rect);
+
         if let Some(badge) = input_badge {
-            let badge_w = self.footer_text.text_width(badge.text_str).round() as i32 + 2 * sconf::INPUT_BADGE_PADDING_X;
-            let badge_xy = (
-                full_query_rect.right() - badge_w,
-                full_query_rect.y + (full_query_rect.h - sconf::INPUT_BADGE_HEIGHT) / 2,
-            );
-            let badge_rect = Rect::new(badge_xy, (badge_w, sconf::INPUT_BADGE_HEIGHT));
+            let badge_rect = Rect {
+                y: slot_rect.y + (slot_rect.h - sconf::INPUT_BADGE_HEIGHT) / 2,
+                h: sconf::INPUT_BADGE_HEIGHT,
+                ..slot_rect
+            };
             self.overlay_buffer.fill_rect(badge_rect, badge.bg_color_bgra);
             self.footer_text.draw_text_center(
                 &mut self.overlay_buffer,
@@ -462,11 +465,7 @@ impl Renderer {
             );
         }
 
-        // Remember what's shown, so `update_query_text` can work out what changed
         let drawn = self.drawn_query.get_or_insert_with(Default::default);
-        drawn.text.clear();
-        drawn.text.push_str(user_input.as_str());
-        drawn.caret_idx = user_input.before_cursor().len();
         drawn.badge_str = input_badge.map(|badge| badge.text_str);
     }
 

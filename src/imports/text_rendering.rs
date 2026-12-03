@@ -308,6 +308,7 @@ impl GlyphCache {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Overflow {
     Clip,          // Draw everything (only the buffer's edges clip it)
+    ClipToRect,    // Draw everything, but cut off whatever is outside the rectangle's left & right edges
     EllipsisRight, // Drop the end of the text, e.g. "some very lo..."
     EllipsisLeft,  // Drop the start of the text, e.g. "...ery long text"
 }
@@ -353,7 +354,7 @@ impl TextDrawer {
     fn get_fitted_text<'a>(&mut self, text: &'a str, max_w_px: i32, overflow: Overflow) -> FittedText<'a> {
         let whole = FittedText { before: "", kept: text, after: "" };
         let max_w_px = max_w_px as f32;
-        if overflow == Overflow::Clip || self.text_width(text) <= max_w_px {
+        if matches!(overflow, Overflow::Clip | Overflow::ClipToRect) || self.text_width(text) <= max_w_px {
             return whole;
         }
         let budget = max_w_px - self.text_width(ELLIPSIS_STR);
@@ -439,7 +440,14 @@ impl TextDrawer {
         let fitted = self.get_fitted_text(text, rect.w, overflow);
         let text_w = self.get_fitted_width(&fitted);
         let start_x = rect.right() as f32 - text_w;
-        self.draw_fitted(buffer, &fitted, start_x, rect, color_bgr);
+        self.draw_fitted(
+            buffer,
+            &fitted,
+            start_x,
+            rect,
+            color_bgr,
+            overflow == Overflow::ClipToRect,
+        );
     }
 
     /// Like `draw_text`, but the text is centered horizontally in `rect`. Text wider
@@ -464,11 +472,18 @@ impl TextDrawer {
         overflow: Overflow,
     ) {
         let fitted = self.get_fitted_text(text, rect.w, overflow);
-        self.draw_fitted(buffer, &fitted, rect.x as f32, rect, color_bgr);
+        self.draw_fitted(
+            buffer,
+            &fitted,
+            rect.x as f32,
+            rect,
+            color_bgr,
+            overflow == Overflow::ClipToRect,
+        );
     }
 
-    /// Draws only the part of `text` from byte `from_byte` on, exactly where `draw_text` (with `Overflow::Clip`) would
-    /// put those characters. Draws nothing for the characters before it, so those can be left as they are
+    /// Draws only the part of `text` from byte `from_byte` on, exactly where `draw_text` (with `Overflow::ClipToRect`)
+    /// would put those characters. Draws nothing for the characters before it, so those can be left as they are
     pub fn draw_text_from(
         &mut self,
         buffer: &mut PixelBuffer,
@@ -479,7 +494,7 @@ impl TextDrawer {
     ) {
         let start_x = self.font.get_advanced_x(rect.x as f32, &text[..from_byte]);
         let fitted = FittedText { before: "", kept: &text[from_byte..], after: "" };
-        self.draw_fitted(buffer, &fitted, start_x, rect, color_bgr);
+        self.draw_fitted(buffer, &fitted, start_x, rect, color_bgr, true);
     }
 
     /// Get the rectangle that (roughly) surrounds a piece of text (e.g. like a text box)
@@ -516,6 +531,7 @@ impl TextDrawer {
     }
 
     /// Draws `fitted` with its first character starting at `start_x` (and `rect` giving the vertical placement)
+    /// If `is_clipped_to_rect`, pixels left or right of `rect` are cut off (otherwise only the buffer's edges clip)
     fn draw_fitted(
         &mut self,
         buffer: &mut PixelBuffer,
@@ -523,9 +539,16 @@ impl TextDrawer {
         start_x: f32,
         rect: Rect,
         color_bgr: [u8; 3],
+        is_clipped_to_rect: bool,
     ) {
         let (buf_w, buf_h) = buffer.get_wh();
         let (origin_x, origin_y) = buffer.get_origin();
+
+        // The columns (in buffer coordinates) that can be drawn to
+        let (clip_left_x, clip_right_x) = match is_clipped_to_rect {
+            true => ((rect.x - origin_x).max(0), (rect.right() - origin_x).min(buf_w)),
+            false => (0, buf_w),
+        };
         let baseline = self.font.get_baseline(rect.h);
 
         let mut curr_x_pos: f32 = start_x;
@@ -546,8 +569,8 @@ impl TextDrawer {
             // Note: a fully off-screen glyph gives an empty range (start >= end), so nothing is drawn
             let row_start = (-char_y).max(0) as usize;
             let row_end = ((buf_h - char_y).max(0) as usize).min(glyph_h);
-            let col_start = (-char_x).max(0) as usize;
-            let col_end = ((buf_w - char_x).max(0) as usize).min(glyph_w);
+            let col_start = (clip_left_x - char_x).max(0) as usize;
+            let col_end = ((clip_right_x - char_x).max(0) as usize).min(glyph_w);
             if col_start >= col_end {
                 // Happens on every 'space' character
                 continue;

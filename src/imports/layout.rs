@@ -150,6 +150,14 @@ impl ContentRegions {
     }
 }
 
+/// How the input band divides up (inside its side padding): mode icon | gap | user text | gap | badge
+#[derive(Clone, Copy, Debug)]
+pub struct InputRegions {
+    pub icon: Rect,  // Mode icon slot
+    pub text: Rect,  // Where the user's text goes, between the icon & badge slots (with a gap on each side)
+    pub badge: Rect, // Badge slot, always reserved (so the text's width doesn't change with the badge)
+}
+
 /// Where each part of the window goes. Built once from the config constants:
 /// the window's width is set directly and its height follows from the regions
 /// stacked top to bottom, so drawing code never has to do position arithmetic.
@@ -158,7 +166,8 @@ pub struct Layout {
     pub size: (i32, i32),
     pub overlay: Rect, // Everything inside the border: the part of the window covered by the changing overlay layer
     pub highlight_size: (i32, i32), // A selected row plus the divider gaps on each side (same for every mode)
-    pub input: Rect,
+    pub input: Rect,   // The whole input band (see `input_regions` for what's inside it)
+    pub input_regions: InputRegions,
     pub top_divider: Rect,
     pub content: Rect,
     pub bot_divider: Rect,
@@ -190,6 +199,14 @@ impl Layout {
             .inset_xy(sconf::DIVIDER_INSET_X, 0);
         let footer = Rect::new((shared_x, bot_divider.bottom()), (shared_w, sconf::FOOTER_HEIGHT));
 
+        // Split the input (inside its padding) into its slots
+        let (icon, input_rest) = input
+            .inset_xy(sconf::INPUT_PADDING_X, 0)
+            .split_horizontal(sconf::ICON_SIZE);
+        let (text_gapped, badge) = input_rest.split_horizontal(input_rest.w - sconf::INPUT_BADGE_SLOT_W);
+        let text = text_gapped.inset_tblr(0, 0, sconf::MODE_ICON_GAP, sconf::MODE_ICON_GAP);
+        let input_regions = InputRegions { icon, text, badge };
+
         // Split the footer (inside its padding) into the text area and the diagnostic area
         let footer_inner = footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
         let (footer_left, footer_right) = footer_inner.split_horizontal(footer_inner.w - sconf::FOOTER_DIAG_WIDTH);
@@ -202,6 +219,7 @@ impl Layout {
                 sconf::LIST_ROW_HEIGHT + 2 * sconf::LIST_DIVIDER_THICKNESS,
             ),
             input,
+            input_regions,
             top_divider,
             content,
             bot_divider,
