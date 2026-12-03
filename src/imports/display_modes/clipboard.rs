@@ -21,19 +21,18 @@ use imports::text_rendering::{Overflow, pick_text_color};
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 use ui_icons::{CBUiIcons, UiIconData};
 
-/// Draws one clipboard entry's content (kind icon and single-line preview) inside `row_rect`
-fn draw_clipboard_row(
-    renderer: &mut Renderer,
-    ui_icons: &CBUiIcons,
-    row_rect: Rect,
-    entry: &ClipboardEntry,
-    preview_str: &str,
-    is_selected: bool,
-) {
-    // Draw the entry kind icon on far left (clipboard rows have no indicator cell)
-    let row_regions = ListRowRegions::new(row_rect, true, 0);
+const PREVIEW_TEXT_PART: usize = 0; // The preview's index in a row's text slots (see `Renderer::row_text_slots`)
+
+/// Where each part of a clipboard row goes (it has no indicator cell)
+fn get_clipboard_row_regions(row_rect: Rect) -> ListRowRegions {
+    ListRowRegions::new(row_rect, true, 0)
+}
+
+/// Draws the kind icon for a clipboard entry on the far left of `row_rect`
+fn draw_clipboard_icon(renderer: &mut Renderer, ui_icons: &CBUiIcons, row_rect: Rect, kind: EntryKind) {
+    let row_regions = get_clipboard_row_regions(row_rect);
     // Note: The icon is centered in the same slot the app icons use, so the text lines up
-    let kind_icon = ui_icons.get_kind_icon(entry.kind);
+    let kind_icon = ui_icons.get_kind_icon(kind);
     let icon_size_px = kind_icon.get_size_px();
     let icon_x = row_regions.icon.x + (row_regions.icon.w - icon_size_px) / 2;
     let icon_y = row_regions.icon.y + (row_regions.icon.h - icon_size_px) / 2;
@@ -43,24 +42,32 @@ fn draw_clipboard_row(
         (icon_x, icon_y),
         cbconf::KIND_ICON_TINT_BGR,
     );
+}
 
+/// Draws the single-line preview of a clipboard entry through the row's preview slot, which clears the old preview
+fn draw_clipboard_text(
+    renderer: &mut Renderer,
+    row_slot: usize,
+    row_rect: Rect,
+    kind: EntryKind,
+    preview_str: &str,
+    is_selected: bool,
+) {
     // The preview is a single line, so it only needs fitting to the row's width
     // Note: Paths lose their start instead of their end, so the file name stays visible
-    let text_rect = row_regions.text;
-    let overflow = match entry.kind {
+    let text_rect = get_clipboard_row_regions(row_rect).text;
+    let overflow = match kind {
         EntryKind::Path => Overflow::EllipsisLeft,
         _ => Overflow::EllipsisRight,
     };
 
     // Draw entry text in selected/unselected color
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-    renderer.list_text_small.draw_text(
-        &mut renderer.overlay_buffer,
-        preview_str,
-        text_rect,
-        txt_color,
-        overflow,
-    );
+    renderer.row_text_slots[row_slot][PREVIEW_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        renderer
+            .list_text_small
+            .draw_text(buffer, preview_str, text_rect, txt_color, overflow)
+    });
 }
 
 const EMPTY_FAVORITES_HINT_STR: &str = "Use Ctrl+S to save entries to favorites";
@@ -826,7 +833,16 @@ impl Mode for ClipboardMode {
         num_rows_below_scroll.min(self.content_region.num_list_rows)
     }
 
-    fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_static(&mut self, renderer: &mut Renderer, slot: usize) {
+        let Some(&entry_idx_u32) = self.order.get(self.selection.get_scroll() + slot) else {
+            return;
+        };
+        let kind = self.get_active_list().store.get_entries()[entry_idx_u32 as usize].kind;
+        let row_rect = self.content_region.get_list_row_rect(slot);
+        draw_clipboard_icon(renderer, &self.ui_icons, row_rect, kind);
+    }
+
+    fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize) {
         // Get the clipboard entry shown in this slot (based on tab and scrolling)
         let row_idx = self.selection.get_scroll() + slot;
         let Some(&entry_idx_u32) = self.order.get(row_idx) else {
@@ -835,11 +851,11 @@ impl Mode for ClipboardMode {
         let entry_idx = entry_idx_u32 as usize;
         let active_list = self.get_active_list();
         let row_rect = self.content_region.get_list_row_rect(slot);
-        draw_clipboard_row(
+        draw_clipboard_text(
             renderer,
-            &self.ui_icons,
+            slot,
             row_rect,
-            &active_list.store.get_entries()[entry_idx],
+            active_list.store.get_entries()[entry_idx].kind,
             active_list.preview_strs.get(entry_idx),
             self.selection.is_selected(row_idx),
         );

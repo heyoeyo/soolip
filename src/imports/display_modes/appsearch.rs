@@ -17,6 +17,8 @@ use imports::system_access::show_notification;
 use imports::text_rendering::{Overflow, pick_text_color};
 use launch::launch;
 
+const NAME_TEXT_PART: usize = 0; // The app name's index in a row's text slots (see `Renderer::row_text_slots`)
+
 /// Draws the app's icon, centered vertically in the row's icon cell
 fn draw_app_icon(renderer: &mut Renderer, icons: &mut IconAtlas, icon_cell: Rect, app_index: usize, app: AppRow) {
     if !appconf::DRAW_ICONS {
@@ -30,19 +32,17 @@ fn draw_app_icon(renderer: &mut Renderer, icons: &mut IconAtlas, icon_cell: Rect
     );
 }
 
-/// Draws the app's name, in the selected/unselected color
-fn draw_app_text(renderer: &mut Renderer, text_cell: Rect, app: AppRow, is_selected: bool) {
+/// Draws the app's name (in the selected/unselected color) through the row's name slot, which clears the old name
+fn draw_app_name(renderer: &mut Renderer, row_slot: usize, text_cell: Rect, app: AppRow, is_selected: bool) {
     if imports::config::debug::HIDE_APPNAMES {
         return;
     }
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-    renderer.list_text.draw_text(
-        &mut renderer.overlay_buffer,
-        app.display_name,
-        text_cell,
-        txt_color,
-        Overflow::Clip,
-    );
+    renderer.row_text_slots[row_slot][NAME_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        renderer
+            .list_text
+            .draw_text(buffer, app.display_name, text_cell, txt_color, Overflow::Clip)
+    });
 }
 
 /// Draws the app type indicator (e.g. flatpak/terminal) at the right of its cell, if the app has one
@@ -61,20 +61,9 @@ fn draw_app_indicator(renderer: &mut Renderer, indicator_cell: Rect, app: AppRow
     }
 }
 
-/// Draws one app entry's content (icon, name and type indicator) inside `list_row_rect`.
-/// Note: Everything stays inside the row's rect, so a row can be re-drawn alone
-fn draw_app_row(
-    renderer: &mut Renderer,
-    icons: &mut IconAtlas,
-    list_row_rect: Rect,
-    app_index: usize,
-    app: AppRow,
-    is_selected: bool,
-) {
-    let row_regions = ListRowRegions::new(list_row_rect, appconf::DRAW_ICONS, appconf::INDICATOR_SLOT_W);
-    draw_app_icon(renderer, icons, row_regions.icon, app_index, app);
-    draw_app_text(renderer, row_regions.text, app, is_selected);
-    draw_app_indicator(renderer, row_regions.indicator, app);
+/// Where each part of an app row goes. Note: Everything stays inside the row's rect, so a row can be re-drawn alone
+fn get_app_row_regions(list_row_rect: Rect) -> ListRowRegions {
+    ListRowRegions::new(list_row_rect, appconf::DRAW_ICONS, appconf::INDICATOR_SLOT_W)
 }
 
 /// The default mode: the list of installed apps, filtered by the query, where Enter launches the selected one.
@@ -205,13 +194,23 @@ impl Mode for AppSearchMode {
         self.apps_list.get_num_visible(self.content_region.num_list_rows)
     }
 
-    fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_static(&mut self, renderer: &mut Renderer, slot: usize) {
         let num_rows = self.content_region.num_list_rows;
-        let Some((app_index, app, is_selected)) = self.apps_list.get_visible_row(slot, num_rows) else {
+        let Some((app_index, app, _)) = self.apps_list.get_visible_row(slot, num_rows) else {
             return;
         };
-        let list_row_rect = self.content_region.get_list_row_rect(slot);
-        draw_app_row(renderer, &mut self.icons, list_row_rect, app_index, app, is_selected);
+        let row_regions = get_app_row_regions(self.content_region.get_list_row_rect(slot));
+        draw_app_icon(renderer, &mut self.icons, row_regions.icon, app_index, app);
+        draw_app_indicator(renderer, row_regions.indicator, app);
+    }
+
+    fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize) {
+        let num_rows = self.content_region.num_list_rows;
+        let Some((_, app, is_selected)) = self.apps_list.get_visible_row(slot, num_rows) else {
+            return;
+        };
+        let row_regions = get_app_row_regions(self.content_region.get_list_row_rect(slot));
+        draw_app_name(renderer, slot, row_regions.text, app, is_selected);
     }
 
     fn draw_footer(&mut self, renderer: &mut Renderer) {

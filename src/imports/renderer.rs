@@ -29,6 +29,9 @@ pub struct InputBadge {
     pub txt_color_bgr: [u8; 3],
 }
 
+/// How many separately tracked pieces of text a list row can have (modes pick which index is which, e.g. the app name)
+pub const NUM_ROW_TEXT_PARTS: usize = 2;
+
 /// What the input box's text area currently shows (empty text means the placeholder is shown)
 #[derive(Default)]
 struct DrawnQuery {
@@ -57,6 +60,7 @@ pub struct Renderer {
     query_slot: TextSlot,        // Where the query text (or placeholder) and caret are drawn
     footer_l_slot: TextSlot,     // The main (left) area of the footer where text is drawn
     footer_r_slot: TextSlot,     // The right side of the footer where stats are drawn
+    pub row_text_slots: Vec<[TextSlot; NUM_ROW_TEXT_PARTS]>, // Per visible list row, where each part of its text is
     damage_rects: Vec<Rect>,     // Parts of the overlay layer changed since the last present
     is_full_damage: bool,        // True once the whole overlay layer is damaged (so `damage_rects` is just that rect)
     bg_damage_rects: Vec<Rect>,  // Parts of the background layer changed since the last present
@@ -146,6 +150,7 @@ impl Renderer {
             query_slot: TextSlot::default(),
             footer_l_slot: TextSlot::default(),
             footer_r_slot: TextSlot::default(),
+            row_text_slots: vec![Default::default(); sconf::NUM_ROWS],
             damage_rects: Vec::with_capacity(8),
             is_full_damage: false,
             bg_damage_rects: Vec::with_capacity(8),
@@ -252,6 +257,7 @@ impl Renderer {
         self.query_slot.forget();
         self.footer_l_slot.forget();
         self.footer_r_slot.forget();
+        self.forget_all_row_text();
 
         if !self.is_bg_drawn {
             self.draw_static_background(is_focused);
@@ -545,6 +551,24 @@ impl Renderer {
         self.overlay_buffer.clear_rect(list_area);
         self.add_damage(list_area);
         self.highlight_xy = None; // The rows that follow set it again if one is selected
+        self.forget_all_row_text();
+    }
+
+    /// Forgets the text remembered for the row in visible slot `slot`, for when its pixels were cleared some other way
+    pub fn forget_row_text(&mut self, slot: usize) {
+        self.row_text_slots[slot] = Default::default();
+    }
+
+    /// Forgets the text remembered for every row (e.g. after the whole list area was cleared)
+    pub fn forget_all_row_text(&mut self) {
+        self.row_text_slots.fill(Default::default());
+    }
+
+    /// Moves the text remembered for the row in slot `from_slot` over to slot `to_slot`, for when the row's pixels
+    /// were copied there (see `PixelBuffer::copy_rows`)
+    pub fn move_row_text(&mut self, regions: &ContentRegions, from_slot: usize, to_slot: usize) {
+        let dy = regions.get_list_row_rect(to_slot).y - regions.get_list_row_rect(from_slot).y;
+        self.row_text_slots[to_slot] = self.row_text_slots[from_slot].map(|text_slot| text_slot.get_shifted_y(dy));
     }
 
     /// Marks the row in visible slot `slot` as changed, along with the gaps above & below it (which a selection

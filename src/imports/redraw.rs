@@ -209,6 +209,7 @@ pub fn redraw_list_rows(
         let from_rect = regions.get_list_row_rect(from_slot);
         let to_rect = regions.get_list_row_rect(slot);
         renderer.overlay_buffer.copy_rows(to_rect.h, from_rect.y, to_rect.y);
+        renderer.move_row_text(&regions, from_slot, slot);
         renderer.add_list_row_damage(&regions, slot);
     }
     if let Some(copy_start) = copy_start.filter(|_| num_copies > 0) {
@@ -225,6 +226,7 @@ pub fn redraw_list_rows(
             RowAction::Keep | RowAction::CopyFrom(_) => {}
             RowAction::Clear => {
                 renderer.draw_list_row_background(regions.get_list_row_rect(slot), false);
+                renderer.forget_row_text(slot);
                 renderer.add_list_row_damage(&regions, slot);
             }
             RowAction::Draw if Some(slot) == new_selected_slot => {}
@@ -303,7 +305,7 @@ mod tests {
             self.row_ids.get(self.selection.get_scroll() + slot).copied()
         }
 
-        fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {
+        fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize) {
             let row_idx = self.selection.get_scroll() + slot;
             let is_selected = self.selection.is_selected(row_idx);
             let row_rect = self.regions.get_list_row_rect(slot);

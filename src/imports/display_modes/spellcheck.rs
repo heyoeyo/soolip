@@ -169,7 +169,7 @@ impl Mode for SpellcheckMode {
         (slot < self.get_num_visible_rows()).then(|| (self.results_generation as u32) << 16 | position)
     }
 
-    fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize) {
         let mut visible_rows = self.results.get_visible_row_data(self.content_region.num_list_rows);
         if let Some((text_str, is_selected)) = visible_rows.nth(slot) {
             let row_rect = self.content_region.get_list_row_rect(slot);

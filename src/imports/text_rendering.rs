@@ -602,12 +602,20 @@ impl TextDrawer {
 /// Remembers where a piece of text was last drawn (its 'ink', as returned by the `TextDrawer::draw_*` methods), so it
 /// can be erased later by clearing just those pixels instead of the whole region it sits in
 /// Note: Only for buffers that are transparent wherever nothing is drawn, and nothing else may draw into the ink
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub struct TextSlot {
     ink_rect: Option<Rect>, // None if nothing is drawn (so clearing is skipped)
 }
 
 impl TextSlot {
+    /// A copy of this slot with its remembered ink moved down by `dy` pixels (up if negative), for when the pixels
+    /// it describes were copied to another row
+    pub fn get_shifted_y(&self, dy: i32) -> TextSlot {
+        TextSlot {
+            ink_rect: self.ink_rect.map(|rect| Rect { y: rect.y + dy, ..rect }),
+        }
+    }
+
     /// Forgets the remembered ink without touching any pixels (for when the buffer was cleared some other way)
     pub fn forget(&mut self) {
         self.ink_rect = None;

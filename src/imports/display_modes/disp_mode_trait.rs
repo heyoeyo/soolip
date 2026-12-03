@@ -156,9 +156,14 @@ pub trait Mode {
         row_keys.extend((0..self.get_num_visible_rows()).map(|slot| self.get_row_key(slot)));
     }
 
-    /// Draws just the icon & text of the list row in visible slot `slot` (0 is the first visible row), based on the
-    /// mode's current state. Assumes the row background is already drawn
-    fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize);
+    /// Draws the parts of the list row in visible slot `slot` (0 is the first visible row) that don't depend on
+    /// whether it's selected (e.g. its icon). By default there aren't any. Assumes the row background is already drawn
+    fn draw_row_static(&mut self, _renderer: &mut Renderer, _slot: usize) {}
+
+    /// Draws the text of the list row in visible slot `slot`, based on the mode's current state (including whether
+    /// it's selected). Text goes through the row's slots in `Renderer::row_text_slots`, so its ink is remembered
+    /// Assumes the row background is already drawn
+    fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize);
 
     /// Draws the list row in visible slot `slot`: clears it (to transparent, and for the selected row this also
     /// positions the separate highlight layer), then draws its content
@@ -168,7 +173,9 @@ pub trait Mode {
         let is_selected = selection.is_selected(selection.get_scroll() + slot);
         let row_rect = self.get_content_regions().get_list_row_rect(slot);
         renderer.draw_list_row_background(row_rect, is_selected);
-        self.draw_row_foreground(renderer, slot);
+        renderer.forget_row_text(slot);
+        self.draw_row_static(renderer, slot);
+        self.draw_row_text(renderer, slot);
     }
 
     /// Draws any text for the footer. By default there isn't any

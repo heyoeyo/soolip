@@ -260,7 +260,7 @@ impl Mode for CalculatorMode {
         (slot < self.get_num_visible_rows()).then(|| (scroll + slot) as u32)
     }
 
-    fn draw_row_foreground(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize) {
         let mut visible_rows = self.history.get_visible_rows(self.layout.content_region.num_list_rows);
         if let Some((expr_str, result_str, is_selected)) = visible_rows.nth(slot) {
             let row_rect = self.layout.content_region.get_list_row_rect(slot);
