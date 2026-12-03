@@ -6,7 +6,7 @@ use imports::config::shared as sconf;
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
-use imports::text_rendering::{Overflow, TextDrawer, TextFonts};
+use imports::text_rendering::{Overflow, TextDrawer, TextFonts, TextSlot};
 use imports::user_input::UserTextInput;
 
 /// What is drawn at the left of the input box to show which mode is active
@@ -63,7 +63,8 @@ pub struct Renderer {
     pub icon_loader: IconLoader, // Shared by the modes, which each keep their own loaded icons
     scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
     list_div_pixels: Vec<u8>,    // Re-used pixels for list entry dividers
-    pub is_footer_text_blank: bool, // True if no footer text was drawn since the last clear (so it can be skipped)
+    footer_l_slot: TextSlot,     // The main (left) area of the footer where text is drawn
+    footer_r_slot: TextSlot,     // The right side of the footer where stats are drawn
     damage_rects: Vec<Rect>,     // Parts of the overlay layer changed since the last present
     is_full_damage: bool,        // True once the whole overlay layer is damaged (so `damage_rects` is just that rect)
     bg_damage_rects: Vec<Rect>,  // Parts of the background layer changed since the last present
@@ -146,7 +147,8 @@ impl Renderer {
             icon_loader: IconLoader::new(sconf::ICON_SIZE),
             scratch_string: String::with_capacity(64),
             list_div_pixels: Vec::new(),
-            is_footer_text_blank: false,
+            footer_l_slot: TextSlot::default(),
+            footer_r_slot: TextSlot::default(),
             damage_rects: Vec::with_capacity(8),
             is_full_damage: false,
             bg_damage_rects: Vec::with_capacity(8),
@@ -203,6 +205,13 @@ impl Renderer {
         }
     }
 
+    /// Like `add_damage`, but does nothing for None (e.g. the area a text slot reports when it drew & cleared nothing)
+    pub fn add_damage_opt(&mut self, rect: Option<Rect>) {
+        if let Some(rect) = rect {
+            self.add_damage(rect);
+        }
+    }
+
     /// Marks the whole overlay layer as changed (replacing any smaller rects, which it covers)
     pub fn add_full_damage(&mut self) {
         self.damage_rects.clear();
@@ -241,7 +250,8 @@ impl Renderer {
             self.overlay_buffer.clear_rect(self.overlay_buffer.get_rect());
         }
         self.add_full_damage();
-        self.is_footer_text_blank = true;
+        self.footer_l_slot.forget();
+        self.footer_r_slot.forget();
 
         if !self.is_bg_drawn {
             self.draw_static_background(is_focused);
@@ -600,29 +610,22 @@ impl Renderer {
         }
     }
 
-    /// Clears the footer's text area back to its plain background (ready for new footer text)
-    /// Note: Does nothing if no footer text was drawn since the last clear. The diagnostic area isn't covered by
-    /// this, since the render time draws over its own background
+    /// Clears the footer's text (just the pixels it drew) back to the plain background, ready for new footer text
+    /// Note: Does nothing if no footer text is drawn. The diagnostic area isn't covered by this (see
+    /// `draw_footer_stat`)
     pub fn clear_footer(&mut self) {
-        if self.is_footer_text_blank {
-            return;
-        }
-        self.overlay_buffer.clear_rect(self.layout.footer_left);
-        self.add_damage(self.layout.footer_left);
-        self.is_footer_text_blank = true;
+        let cleared_rect = self.footer_l_slot.clear(&mut self.overlay_buffer);
+        self.add_damage_opt(cleared_rect);
     }
 
-    /// Helper used to draw text into the footer
+    /// Helper used to draw text into the footer (replacing any footer text drawn before)
     pub fn draw_footer_text(&mut self, text: &str, color_bgr: [u8; 3], overflow: Overflow) {
-        self.is_footer_text_blank = false;
-        self.add_damage(self.layout.footer_left);
-        self.footer_text.draw_text(
-            &mut self.overlay_buffer,
-            text,
-            self.layout.footer_left,
-            color_bgr,
-            overflow,
-        );
+        let footer_rect = self.layout.footer_left;
+        let changed_rect = self.footer_l_slot.redraw(&mut self.overlay_buffer, |buffer| {
+            self.footer_text
+                .draw_text(buffer, text, footer_rect, color_bgr, overflow)
+        });
+        self.add_damage_opt(changed_rect);
     }
 
     /// Prints how many glyphs each font size has cached, and their bitmap bytes, if enabled in the config.
@@ -646,12 +649,10 @@ impl Renderer {
 
     /// Draws the configured stat in the footer's diagnostic area: the time since `stat_start`, or the selected row
     /// number out of `total_rows` (`selected_idx` is 0-based; no selection shows 0).
-    /// Note: The area is cleared first, so this can be re-drawn alone over an older value
+    /// Note: The previous value is cleared first, so this can be re-drawn alone over an older value
     pub fn draw_footer_stat(&mut self, stat_start: Instant, selected_idx: Option<usize>, total_rows: usize) {
         use imports::config::debug::{FOOTER_STAT, FooterStat};
         if FOOTER_STAT != FooterStat::Off {
-            self.overlay_buffer.clear_rect(self.layout.footer_right);
-            self.add_damage(self.layout.footer_right);
             self.scratch_string.clear();
             if FOOTER_STAT == FooterStat::ItemCount {
                 // Note: Some modes leave row 0 "selected" on an empty list, so an index past the end isn't a row
@@ -660,13 +661,17 @@ impl Renderer {
             } else {
                 let _ = write!(&mut self.scratch_string, "{}us", stat_start.elapsed().as_micros());
             }
-            self.footer_text.draw_text_right(
-                &mut self.overlay_buffer,
-                &self.scratch_string,
-                self.layout.footer_right,
-                sconf::DIM_TXT_BGR,
-                Overflow::Clip,
-            );
+            let stat_rect = self.layout.footer_right;
+            let changed_rect = self.footer_r_slot.redraw(&mut self.overlay_buffer, |buffer| {
+                self.footer_text.draw_text_right(
+                    buffer,
+                    &self.scratch_string,
+                    stat_rect,
+                    sconf::DIM_TXT_BGR,
+                    Overflow::Clip,
+                )
+            });
+            self.add_damage_opt(changed_rect);
         }
     }
 }

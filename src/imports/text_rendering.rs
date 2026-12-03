@@ -620,6 +620,11 @@ pub struct TextSlot {
 }
 
 impl TextSlot {
+    /// Forgets the remembered ink without touching any pixels (for when the buffer was cleared some other way)
+    pub fn forget(&mut self) {
+        self.ink_rect = None;
+    }
+
     /// Clears the remembered ink from `buffer` and forgets it. Returns the cleared area (None if there was nothing)
     pub fn clear(&mut self, buffer: &mut PixelBuffer) -> Option<Rect> {
         let cleared_rect = self.ink_rect.take()?;
