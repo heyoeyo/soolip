@@ -478,6 +478,43 @@ impl PixelBuffer {
             .copy_within(src_start..src_start + num_bytes, copy_to_y as usize * row_bytes);
     }
 
+    /// Like `copy_rows`, but only copies the `width` pixels starting at column `x` of each row (in window
+    /// coordinates), leaving the rest of the destination rows as they are. The rows can overlap, as for `copy_rows`
+    pub fn copy_rect_rows(&mut self, x: i32, width: i32, num_rows: i32, copy_from_y: i32, copy_to_y: i32) {
+        let (origin_x, origin_y) = self.origin_xy;
+        let (x, copy_from_y, copy_to_y) = (x - origin_x, copy_from_y - origin_y, copy_to_y - origin_y);
+
+        // Bail if we would copy out-of-bounds
+        if width <= 0
+            || num_rows <= 0
+            || x < 0
+            || x + width > self.width
+            || copy_from_y < 0
+            || copy_to_y < 0
+            || (copy_from_y + num_rows) > self.height
+            || (copy_to_y + num_rows) > self.height
+        {
+            return;
+        }
+
+        self.record_debug_drawn_local((x, copy_to_y, x + width, copy_to_y + num_rows));
+
+        // Note: Copying down goes bottom-up (and up goes top-down), so rows that overlap aren't overwritten early
+        let (row_bytes, num_pixel_bytes) = ((self.width * BPP_I32) as usize, (width * BPP_I32) as usize);
+        let x_offset = x as usize * BYTES_PER_PIXEL;
+        let mut copy_row = |row_offset: i32| {
+            let src_start = (copy_from_y + row_offset) as usize * row_bytes + x_offset;
+            let dst_start = (copy_to_y + row_offset) as usize * row_bytes + x_offset;
+            self.pixels
+                .copy_within(src_start..src_start + num_pixel_bytes, dst_start);
+        };
+        if copy_to_y > copy_from_y {
+            (0..num_rows).rev().for_each(&mut copy_row);
+        } else {
+            (0..num_rows).for_each(&mut copy_row);
+        }
+    }
+
     pub fn get_wh(&self) -> (i32, i32) {
         return (self.width, self.height);
     }
@@ -592,6 +629,40 @@ mod tests {
         buffer.copy_rows(3, 0, 2);
         buffer.copy_rows(3, 2, 0);
         assert_eq!(get_row_values(&buffer), [2, 2, 3, 4]);
+    }
+
+    #[test]
+    fn copied_rects_only_change_their_columns() {
+        // A 6x4 buffer where every pixel's first byte is its own number, so each copy can be checked exactly
+        let mut buffer = new_buffer(6, 4);
+        for (idx, pixel) in buffer.pixels.chunks_exact_mut(BYTES_PER_PIXEL).enumerate() {
+            pixel[0] = idx as u8;
+        }
+        let get_values =
+            |buffer: &PixelBuffer| -> Vec<u8> { buffer.pixels.chunks_exact(BYTES_PER_PIXEL).map(|px| px[0]).collect() };
+
+        // Copy columns 1-2 of rows 2-3 up to rows 0-1: nothing else changes
+        buffer.copy_rect_rows(1, 2, 2, 2, 0);
+        let mut expected: Vec<u8> = (0..24).collect();
+        expected[1..3].copy_from_slice(&[13, 14]);
+        expected[7..9].copy_from_slice(&[19, 20]);
+        assert_eq!(get_values(&buffer), expected);
+
+        // Overlapping rows going down: row 0 -> 1 and 1 -> 2 must use the old values (here, of columns 0-1)
+        let mut overlap_buffer = new_buffer(6, 4);
+        for (idx, pixel) in overlap_buffer.pixels.chunks_exact_mut(BYTES_PER_PIXEL).enumerate() {
+            pixel[0] = idx as u8;
+        }
+        overlap_buffer.copy_rect_rows(0, 2, 2, 0, 1);
+        let values = get_values(&overlap_buffer);
+        assert_eq!(values[6..8], [0, 1]);
+        assert_eq!(values[12..14], [6, 7]);
+
+        // Out of bounds does nothing
+        let before = get_values(&overlap_buffer);
+        overlap_buffer.copy_rect_rows(5, 2, 1, 0, 1);
+        overlap_buffer.copy_rect_rows(0, 2, 3, 0, 2);
+        assert_eq!(get_values(&overlap_buffer), before);
     }
 
     #[test]

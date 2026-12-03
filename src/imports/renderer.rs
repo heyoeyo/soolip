@@ -29,8 +29,9 @@ pub struct InputBadge {
     pub txt_color_bgr: [u8; 3],
 }
 
-/// How many separately tracked pieces of text a list row can have (modes pick which index is which, e.g. the app name)
-pub const NUM_ROW_TEXT_PARTS: usize = 2;
+/// How many separately tracked pieces of content (text, icons) a list row can have. Modes pick which index is which,
+/// e.g. the app name. Everything a row draws must be tracked, since only that is cleared, copied and damaged
+pub const NUM_ROW_TEXT_PARTS: usize = 3;
 
 /// What the input box's text area currently shows (empty text means the placeholder is shown)
 #[derive(Default)]
@@ -574,6 +575,29 @@ impl Renderer {
     /// Forgets the text remembered for every row (e.g. after the whole list area was cleared)
     pub fn forget_all_row_text(&mut self) {
         self.row_text_slots.fill(Default::default());
+    }
+
+    /// Makes the row in slot `to_slot` look like the one in `from_slot`, by copying only the ink of each tracked
+    /// part of it (and clearing the ink the old row had), then moving the tracked parts over. Damages just those rects
+    /// Note: Everything a row draws must be in its slots, or it's left behind (see `NUM_ROW_TEXT_PARTS`)
+    pub fn copy_row_content(&mut self, regions: &ContentRegions, from_slot: usize, to_slot: usize) {
+        let dy = regions.get_list_row_rect(to_slot).y - regions.get_list_row_rect(from_slot).y;
+
+        // Clear the destination's old content, then copy over the source's
+        for part in 0..NUM_ROW_TEXT_PARTS {
+            if let Some(old_ink) = self.row_text_slots[to_slot][part].get_ink_rect() {
+                self.overlay_buffer.clear_rect(old_ink);
+                self.add_damage(old_ink);
+            }
+        }
+        for part in 0..NUM_ROW_TEXT_PARTS {
+            if let Some(ink) = self.row_text_slots[from_slot][part].get_ink_rect() {
+                self.overlay_buffer
+                    .copy_rect_rows(ink.x, ink.w, ink.h, ink.y, ink.y + dy);
+                self.add_damage(Rect { y: ink.y + dy, ..ink });
+            }
+        }
+        self.move_row_text(regions, from_slot, to_slot);
     }
 
     /// Moves the text remembered for the row in slot `from_slot` over to slot `to_slot`, for when the row's pixels

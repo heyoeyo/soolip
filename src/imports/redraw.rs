@@ -227,11 +227,7 @@ pub fn redraw_list_rows(
     let copy_start = imports::config::debug::PRINT_ROW_TIMES.then(std::time::Instant::now);
     let num_copies = copies.len();
     for (slot, from_slot) in copies {
-        let from_rect = regions.get_list_row_rect(from_slot);
-        let to_rect = regions.get_list_row_rect(slot);
-        renderer.overlay_buffer.copy_rows(to_rect.h, from_rect.y, to_rect.y);
-        renderer.move_row_text(&regions, from_slot, slot);
-        renderer.add_list_row_damage(&regions, slot);
+        renderer.copy_row_content(&regions, from_slot, slot);
     }
     if let Some(copy_start) = copy_start.filter(|_| num_copies > 0) {
         eprintln!(

@@ -19,19 +19,28 @@ use launch::launch;
 
 const NAME_TEXT_PART: usize = 0; // The app name's index in a row's text slots (see `Renderer::row_text_slots`)
 const INDICATOR_TEXT_PART: usize = 1; // The type indicator's index in a row's text slots
+const ICON_PART: usize = 2; // The app icon's index in a row's text slots (tracked like text, so it can be copied)
 
 /// Draws the app's icon, centered vertically in the row's icon cell
-fn draw_app_icon(renderer: &mut Renderer, icons: &mut IconAtlas, icon_cell: Rect, app_index: usize, app: AppRow) {
+fn draw_app_icon(
+    renderer: &mut Renderer,
+    icons: &mut IconAtlas,
+    row_slot: usize,
+    icon_cell: Rect,
+    app_index: usize,
+    app: AppRow,
+) {
     if !appconf::DRAW_ICONS {
         return;
     }
     let icon_y_cen = icon_cell.y + (icon_cell.h - sconf::ICON_SIZE) / 2;
-    renderer.overlay_buffer.draw_icon(
-        icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader),
-        sconf::ICON_SIZE,
-        (icon_cell.x, icon_y_cen),
-    );
-    renderer.add_damage(icon_cell);
+    let icon_rect = Rect::new((icon_cell.x, icon_y_cen), (sconf::ICON_SIZE, sconf::ICON_SIZE));
+    let changed_rect = renderer.row_text_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        let icon_pixels = icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader);
+        buffer.draw_icon(icon_pixels, sconf::ICON_SIZE, (icon_rect.x, icon_rect.y));
+        Some(icon_rect)
+    });
+    renderer.add_damage_opt(changed_rect);
 }
 
 /// Draws the app's name (in the selected/unselected color) through the row's name slot, which clears the old name
@@ -206,7 +215,7 @@ impl Mode for AppSearchMode {
         };
         let row_regions = get_app_row_regions(self.content_region.get_list_row_rect(slot));
         if parts.contains(RowParts::STATIC) {
-            draw_app_icon(renderer, &mut self.icons, row_regions.icon, app_index, app);
+            draw_app_icon(renderer, &mut self.icons, slot, row_regions.icon, app_index, app);
             draw_app_indicator(renderer, slot, row_regions.indicator, app);
         }
         if parts.contains(RowParts::TEXT) {

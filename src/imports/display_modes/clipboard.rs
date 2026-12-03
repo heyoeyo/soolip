@@ -22,6 +22,7 @@ use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 use ui_icons::{CBUiIcons, UiIconData};
 
 const PREVIEW_TEXT_PART: usize = 0; // The preview's index in a row's text slots (see `Renderer::row_text_slots`)
+const ICON_PART: usize = 1; // The kind icon's index in a row's text slots (tracked like text, so it can be copied)
 
 /// Where each part of a clipboard row goes (it has no indicator cell)
 fn get_clipboard_row_regions(row_rect: Rect) -> ListRowRegions {
@@ -29,21 +30,30 @@ fn get_clipboard_row_regions(row_rect: Rect) -> ListRowRegions {
 }
 
 /// Draws the kind icon for a clipboard entry on the far left of `row_rect`
-fn draw_clipboard_icon(renderer: &mut Renderer, ui_icons: &CBUiIcons, row_rect: Rect, kind: EntryKind) {
+fn draw_clipboard_icon(
+    renderer: &mut Renderer,
+    ui_icons: &CBUiIcons,
+    row_slot: usize,
+    row_rect: Rect,
+    kind: EntryKind,
+) {
     let row_regions = get_clipboard_row_regions(row_rect);
     // Note: The icon is centered in the same slot the app icons use, so the text lines up
     let kind_icon = ui_icons.get_kind_icon(kind);
     let icon_size_px = kind_icon.get_size_px();
     let icon_x = row_regions.icon.x + (row_regions.icon.w - icon_size_px) / 2;
     let icon_y = row_regions.icon.y + (row_regions.icon.h - icon_size_px) / 2;
-    renderer.overlay_buffer.draw_icon_tinted(
-        kind_icon.get_pixels(),
-        icon_size_px,
-        (icon_x, icon_y),
-        cbconf::KIND_ICON_TINT_BGR,
-    );
-    // Note: The whole icon cell is damaged, as the old row's icon may have been a different size
-    renderer.add_damage(row_regions.icon);
+    let icon_rect = Rect::new((icon_x, icon_y), (icon_size_px, icon_size_px));
+    let changed_rect = renderer.row_text_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        buffer.draw_icon_tinted(
+            kind_icon.get_pixels(),
+            icon_size_px,
+            (icon_x, icon_y),
+            cbconf::KIND_ICON_TINT_BGR,
+        );
+        Some(icon_rect)
+    });
+    renderer.add_damage_opt(changed_rect);
 }
 
 /// Draws the single-line preview of a clipboard entry through the row's preview slot, which clears the old preview
@@ -848,7 +858,7 @@ impl Mode for ClipboardMode {
         let kind = active_list.store.get_entries()[entry_idx].kind;
         let row_rect = self.content_region.get_list_row_rect(slot);
         if parts.contains(RowParts::STATIC) {
-            draw_clipboard_icon(renderer, &self.ui_icons, row_rect, kind);
+            draw_clipboard_icon(renderer, &self.ui_icons, slot, row_rect, kind);
         }
         if parts.contains(RowParts::TEXT) {
             let preview_str = active_list.preview_strs.get(entry_idx);

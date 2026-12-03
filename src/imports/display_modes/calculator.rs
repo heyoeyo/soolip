@@ -97,6 +97,7 @@ impl CalculatorMode {
 
 const EXPR_TEXT_PART: usize = 0; // The expression's index in a row's text slots (see `Renderer::row_text_slots`)
 const RESULT_TEXT_PART: usize = 1; // The result's index in a row's text slots
+const EQUALS_PART: usize = 2; // The equals sign's index in a row's text slots (tracked so it's cleared & copied)
 
 /// Draws the given `parts` of one history entry's content (expression, equals sign and result) inside `row_rect`.
 /// The equals sign is the static part, and the expression & result (drawn through the row's slots) are the text
@@ -124,13 +125,13 @@ fn draw_history_row(
 
     // Draw equals sign to indicate separation between expression & results
     if parts.contains(RowParts::STATIC) {
-        let equals_ink = renderer.list_text_small.draw_text_center(
-            &mut renderer.overlay_buffer,
-            "=",
-            equals_rect,
-            sconf::DIM_TXT_BGR,
-        );
-        renderer.add_damage_opt(equals_ink);
+        let changed_rect =
+            renderer.row_text_slots[row_slot][EQUALS_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+                renderer
+                    .list_text_small
+                    .draw_text_center(buffer, "=", equals_rect, sconf::DIM_TXT_BGR)
+            });
+        renderer.add_damage_opt(changed_rect);
     }
     if !parts.contains(RowParts::TEXT) {
         return;
