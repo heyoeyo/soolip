@@ -167,8 +167,8 @@ impl TextFonts {
     }
 
     /// A drawer for text at `size` (pixels per em), using the saved glyphs for that size if there are any
-    pub fn make_drawer(&self, size: f32) -> TextBoxDrawer {
-        TextBoxDrawer::new(GlyphCache::new(
+    pub fn make_drawer(&self, size: f32) -> TextDrawer {
+        TextDrawer::new(GlyphCache::new(
             self.font.clone(),
             size,
             self.glyph_file.find_store(size),
@@ -176,7 +176,7 @@ impl TextFonts {
     }
 
     /// Saves the glyphs of `drawers` if their sizes differ from what was loaded. Failing to save isn't fatal
-    pub fn save_glyph_cache(&self, drawers: &[&TextBoxDrawer]) {
+    pub fn save_glyph_cache(&self, drawers: &[&TextDrawer]) {
         let used_stores: Vec<(f32, &AsciiGlyphStore)> = drawers
             .iter()
             .map(|drawer| (drawer.font.get_size(), drawer.font.get_ascii_store()))
@@ -329,11 +329,11 @@ impl FittedText<'_> {
 /// edge and vertically centered in it. The rectangle only positions the text;
 /// nothing is clipped to it (only to the buffer), so callers that want padding
 /// pass an already-inset rectangle (see `Rect::pad_x`).
-pub struct TextBoxDrawer {
+pub struct TextDrawer {
     font: GlyphCache,
 }
 
-impl TextBoxDrawer {
+impl TextDrawer {
     pub fn new(font: GlyphCache) -> Self {
         Self { font }
     }

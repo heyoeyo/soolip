@@ -6,7 +6,7 @@ use imports::config::shared as sconf;
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer};
-use imports::text_rendering::{Overflow, TextBoxDrawer, TextFonts};
+use imports::text_rendering::{Overflow, TextDrawer, TextFonts};
 use imports::user_input::UserTextInput;
 
 /// What is drawn at the left of the input box to show which mode is active
@@ -55,10 +55,10 @@ fn get_common_prefix_len(a: &str, b: &str) -> usize {
 pub struct Renderer {
     bg_buffer: PixelBuffer,
     pub overlay_buffer: PixelBuffer,
-    pub input_text: TextBoxDrawer,
-    pub footer_text: TextBoxDrawer,
-    pub list_text: TextBoxDrawer,
-    pub list_text_small: TextBoxDrawer,
+    pub input_text: TextDrawer,
+    pub footer_text: TextDrawer,
+    pub list_text: TextDrawer,
+    pub list_text_small: TextDrawer,
     pub layout: Layout,
     pub icon_loader: IconLoader, // Shared by the modes, which each keep their own loaded icons
     scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
