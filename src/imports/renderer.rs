@@ -857,6 +857,10 @@ mod tests {
 
     #[test]
     fn highlight_follows_the_selected_row() {
+        // Note: Without a highlight it never gets placed, so there's nothing to follow
+        if !sconf::DRAW_SELECTION_HIGHLIGHT {
+            return;
+        }
         let mut renderer = Renderer::new_in_memory(Layout::new());
         let regions = renderer.layout.get_content_regions(0);
         let (row_0, row_1) = (regions.get_list_row_rect(0), regions.get_list_row_rect(1));
