@@ -11,7 +11,7 @@ use imports::icons::atlas::{IconAtlas, build_icon_key};
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, ListRowRegions, Rect};
 use imports::list_selection::ListSelection;
-use imports::redraw::RedrawFlags;
+use imports::redraw::{RedrawFlags, RowParts};
 use imports::renderer::{ModeIndicator, Renderer};
 use imports::system_access::show_notification;
 use imports::text_rendering::{Overflow, pick_text_color};
@@ -38,11 +38,13 @@ fn draw_app_name(renderer: &mut Renderer, row_slot: usize, text_cell: Rect, app:
         return;
     }
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-    renderer.row_text_slots[row_slot][NAME_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
-        renderer
-            .list_text
-            .draw_text(buffer, app.display_name, text_cell, txt_color, Overflow::Clip)
-    });
+    let changed_rect =
+        renderer.row_text_slots[row_slot][NAME_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+            renderer
+                .list_text
+                .draw_text(buffer, app.display_name, text_cell, txt_color, Overflow::Clip)
+        });
+    renderer.add_damage_opt(changed_rect);
 }
 
 /// Draws the app type indicator (e.g. flatpak/terminal) at the right of its cell, if the app has one
@@ -194,23 +196,19 @@ impl Mode for AppSearchMode {
         self.apps_list.get_num_visible(self.content_region.num_list_rows)
     }
 
-    fn draw_row_static(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_parts(&mut self, renderer: &mut Renderer, slot: usize, parts: RowParts) {
         let num_rows = self.content_region.num_list_rows;
-        let Some((app_index, app, _)) = self.apps_list.get_visible_row(slot, num_rows) else {
+        let Some((app_index, app, is_selected)) = self.apps_list.get_visible_row(slot, num_rows) else {
             return;
         };
         let row_regions = get_app_row_regions(self.content_region.get_list_row_rect(slot));
-        draw_app_icon(renderer, &mut self.icons, row_regions.icon, app_index, app);
-        draw_app_indicator(renderer, row_regions.indicator, app);
-    }
-
-    fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize) {
-        let num_rows = self.content_region.num_list_rows;
-        let Some((_, app, is_selected)) = self.apps_list.get_visible_row(slot, num_rows) else {
-            return;
-        };
-        let row_regions = get_app_row_regions(self.content_region.get_list_row_rect(slot));
-        draw_app_name(renderer, slot, row_regions.text, app, is_selected);
+        if parts.contains(RowParts::STATIC) {
+            draw_app_icon(renderer, &mut self.icons, row_regions.icon, app_index, app);
+            draw_app_indicator(renderer, row_regions.indicator, app);
+        }
+        if parts.contains(RowParts::TEXT) {
+            draw_app_name(renderer, slot, row_regions.text, app, is_selected);
+        }
     }
 
     fn draw_footer(&mut self, renderer: &mut Renderer) {

@@ -14,7 +14,7 @@ use imports::instance_lock::check_is_daemon_running;
 use imports::layout::{ContentRegions, ListRowRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::packed_string::PackedString;
-use imports::redraw::RedrawFlags;
+use imports::redraw::{RedrawFlags, RowParts};
 use imports::renderer::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::{Overflow, pick_text_color};
@@ -63,11 +63,13 @@ fn draw_clipboard_text(
 
     // Draw entry text in selected/unselected color
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-    renderer.row_text_slots[row_slot][PREVIEW_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
-        renderer
-            .list_text_small
-            .draw_text(buffer, preview_str, text_rect, txt_color, overflow)
-    });
+    let changed_rect =
+        renderer.row_text_slots[row_slot][PREVIEW_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+            renderer
+                .list_text_small
+                .draw_text(buffer, preview_str, text_rect, txt_color, overflow)
+        });
+    renderer.add_damage_opt(changed_rect);
 }
 
 const EMPTY_FAVORITES_HINT_STR: &str = "Use Ctrl+S to save entries to favorites";
@@ -833,16 +835,7 @@ impl Mode for ClipboardMode {
         num_rows_below_scroll.min(self.content_region.num_list_rows)
     }
 
-    fn draw_row_static(&mut self, renderer: &mut Renderer, slot: usize) {
-        let Some(&entry_idx_u32) = self.order.get(self.selection.get_scroll() + slot) else {
-            return;
-        };
-        let kind = self.get_active_list().store.get_entries()[entry_idx_u32 as usize].kind;
-        let row_rect = self.content_region.get_list_row_rect(slot);
-        draw_clipboard_icon(renderer, &self.ui_icons, row_rect, kind);
-    }
-
-    fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_parts(&mut self, renderer: &mut Renderer, slot: usize, parts: RowParts) {
         // Get the clipboard entry shown in this slot (based on tab and scrolling)
         let row_idx = self.selection.get_scroll() + slot;
         let Some(&entry_idx_u32) = self.order.get(row_idx) else {
@@ -850,15 +843,22 @@ impl Mode for ClipboardMode {
         };
         let entry_idx = entry_idx_u32 as usize;
         let active_list = self.get_active_list();
+        let kind = active_list.store.get_entries()[entry_idx].kind;
         let row_rect = self.content_region.get_list_row_rect(slot);
-        draw_clipboard_text(
-            renderer,
-            slot,
-            row_rect,
-            active_list.store.get_entries()[entry_idx].kind,
-            active_list.preview_strs.get(entry_idx),
-            self.selection.is_selected(row_idx),
-        );
+        if parts.contains(RowParts::STATIC) {
+            draw_clipboard_icon(renderer, &self.ui_icons, row_rect, kind);
+        }
+        if parts.contains(RowParts::TEXT) {
+            let preview_str = active_list.preview_strs.get(entry_idx);
+            draw_clipboard_text(
+                renderer,
+                slot,
+                row_rect,
+                kind,
+                preview_str,
+                self.selection.is_selected(row_idx),
+            );
+        }
     }
 
     fn draw_footer(&mut self, renderer: &mut Renderer) {

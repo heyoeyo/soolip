@@ -490,20 +490,24 @@ impl Renderer {
     /// Note: The highlight also covers the dividers above & below the row, so those are cleared too. De-selecting a
     /// row means re-drawing them with `redraw_list_gap`
     pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
+        self.overlay_buffer.clear_rect(row_rect);
+        self.update_list_row_highlight(row_rect, is_selected);
+    }
+
+    /// Updates the selection highlight for a row whose selection state is now `is_selected`, without touching the
+    /// row's own pixels: a selected row gets the highlight moved to it (and the dividers on both sides cleared, as
+    /// it covers them), while a de-selected row that had it leaves no row highlighted (until another is)
+    /// Note: A de-selected row's dividers need re-drawing with `redraw_list_gap`
+    pub fn update_list_row_highlight(&mut self, row_rect: Rect, is_selected: bool) {
         let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
         if is_selected && sconf::DRAW_SELECTION_HIGHLIGHT {
-            self.overlay_buffer.clear_rect(Rect {
-                y: row_rect.y - div_thickness,
-                h: row_rect.h + 2 * div_thickness,
-                ..row_rect
-            });
+            self.overlay_buffer
+                .clear_rect(Rect { y: row_rect.y - div_thickness, h: div_thickness, ..row_rect });
+            self.overlay_buffer
+                .clear_rect(Rect { y: row_rect.bottom(), h: div_thickness, ..row_rect });
             self.highlight_xy = Some((row_rect.x, row_rect.y - div_thickness));
-        } else {
-            self.overlay_buffer.clear_rect(row_rect);
-            // Note: The row that was highlighted being de-selected means no row is highlighted (until another is)
-            if self.highlight_xy.is_some_and(|(_, y)| y + div_thickness == row_rect.y) {
-                self.highlight_xy = None;
-            }
+        } else if self.highlight_xy.is_some_and(|(_, y)| y + div_thickness == row_rect.y) {
+            self.highlight_xy = None;
         }
     }
 
@@ -569,6 +573,15 @@ impl Renderer {
     pub fn move_row_text(&mut self, regions: &ContentRegions, from_slot: usize, to_slot: usize) {
         let dy = regions.get_list_row_rect(to_slot).y - regions.get_list_row_rect(from_slot).y;
         self.row_text_slots[to_slot] = self.row_text_slots[from_slot].map(|text_slot| text_slot.get_shifted_y(dy));
+    }
+
+    /// Marks just the gaps above & below the row in visible slot `slot` as changed (for when a selection highlight
+    /// moved onto or off the row, but its own pixels weren't touched). Nothing changes there if there's no highlight
+    pub fn add_list_gaps_damage(&mut self, regions: &ContentRegions, slot: usize) {
+        if sconf::DRAW_SELECTION_HIGHLIGHT {
+            self.add_damage(regions.get_list_gap_rect(slot));
+            self.add_damage(regions.get_list_gap_rect(slot + 1));
+        }
     }
 
     /// Marks the row in visible slot `slot` as changed, along with the gaps above & below it (which a selection

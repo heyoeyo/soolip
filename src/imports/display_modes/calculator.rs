@@ -8,7 +8,7 @@ use imports::config::{calculator as calcconf, shared as sconf};
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
-use imports::redraw::RedrawFlags;
+use imports::redraw::{RedrawFlags, RowParts};
 use imports::renderer::{ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::{Overflow, pick_text_color};
@@ -95,8 +95,20 @@ impl CalculatorMode {
     }
 }
 
-/// Draws one history entry's content (expression, equals sign and result) inside `row_rect`
-fn draw_history_row(renderer: &mut Renderer, row_rect: Rect, expr_str: &str, result_str: &str, is_selected: bool) {
+const EXPR_TEXT_PART: usize = 0; // The expression's index in a row's text slots (see `Renderer::row_text_slots`)
+const RESULT_TEXT_PART: usize = 1; // The result's index in a row's text slots
+
+/// Draws the given `parts` of one history entry's content (expression, equals sign and result) inside `row_rect`.
+/// The equals sign is the static part, and the expression & result (drawn through the row's slots) are the text
+fn draw_history_row(
+    renderer: &mut Renderer,
+    row_slot: usize,
+    row_rect: Rect,
+    expr_str: &str,
+    result_str: &str,
+    is_selected: bool,
+    parts: RowParts,
+) {
     let content_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
 
     // Split the row into expression (left half), equals sign (center) and result (right half)
@@ -111,28 +123,37 @@ fn draw_history_row(renderer: &mut Renderer, row_rect: Rect, expr_str: &str, res
     let result_rect = Rect { x: content_rect.right() - side_w, w: side_w, ..content_rect };
 
     // Draw equals sign to indicate separation between expression & results
-    renderer
-        .list_text_small
-        .draw_text_center(&mut renderer.overlay_buffer, "=", equals_rect, sconf::DIM_TXT_BGR);
+    if parts.contains(RowParts::STATIC) {
+        renderer
+            .list_text_small
+            .draw_text_center(&mut renderer.overlay_buffer, "=", equals_rect, sconf::DIM_TXT_BGR);
+    }
+    if !parts.contains(RowParts::TEXT) {
+        return;
+    }
 
     // Draw expression on the left (truncate if too long)
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-    renderer.list_text_small.draw_text(
-        &mut renderer.overlay_buffer,
-        expr_str,
-        expr_rect,
-        txt_color,
-        Overflow::EllipsisRight,
-    );
+    let expr_changed_rect =
+        renderer.row_text_slots[row_slot][EXPR_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+            renderer
+                .list_text_small
+                .draw_text(buffer, expr_str, expr_rect, txt_color, Overflow::EllipsisRight)
+        });
+    renderer.add_damage_opt(expr_changed_rect);
 
     // Draw calculation result on the right
-    renderer.list_text_small.draw_text_right(
-        &mut renderer.overlay_buffer,
-        result_str,
-        result_rect,
-        txt_color,
-        Overflow::EllipsisRight,
-    );
+    let result_changed_rect =
+        renderer.row_text_slots[row_slot][RESULT_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+            renderer.list_text_small.draw_text_right(
+                buffer,
+                result_str,
+                result_rect,
+                txt_color,
+                Overflow::EllipsisRight,
+            )
+        });
+    renderer.add_damage_opt(result_changed_rect);
 }
 
 impl Mode for CalculatorMode {
@@ -260,11 +281,11 @@ impl Mode for CalculatorMode {
         (slot < self.get_num_visible_rows()).then(|| (scroll + slot) as u32)
     }
 
-    fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_parts(&mut self, renderer: &mut Renderer, slot: usize, parts: RowParts) {
         let mut visible_rows = self.history.get_visible_rows(self.layout.content_region.num_list_rows);
         if let Some((expr_str, result_str, is_selected)) = visible_rows.nth(slot) {
             let row_rect = self.layout.content_region.get_list_row_rect(slot);
-            draw_history_row(renderer, row_rect, expr_str, result_str, is_selected);
+            draw_history_row(renderer, slot, row_rect, expr_str, result_str, is_selected, parts);
         }
     }
 }

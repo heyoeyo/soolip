@@ -11,19 +11,25 @@ use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeReque
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
 use imports::packed_string::PackedString;
-use imports::redraw::RedrawFlags;
+use imports::redraw::{RedrawFlags, RowParts};
 use imports::renderer::{ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
 
-/// Draws one suggestion's centered text inside `row_rect`
-fn draw_spellcheck_row(renderer: &mut Renderer, row_rect: Rect, text_str: &str, is_selected: bool) {
+const SUGGESTION_TEXT_PART: usize = 0; // The suggestion's index in a row's text slots (see `Renderer::row_text_slots`)
+
+/// Draws one suggestion's centered text inside `row_rect`, through the row's slot (which clears the old suggestion)
+fn draw_spellcheck_row(renderer: &mut Renderer, row_slot: usize, row_rect: Rect, text_str: &str, is_selected: bool) {
     let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
 
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-    renderer
-        .list_text
-        .draw_text_center(&mut renderer.overlay_buffer, text_str, text_rect, txt_color);
+    let changed_rect =
+        renderer.row_text_slots[row_slot][SUGGESTION_TEXT_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+            renderer
+                .list_text
+                .draw_text_center(buffer, text_str, text_rect, txt_color)
+        });
+    renderer.add_damage_opt(changed_rect);
 }
 
 /// Spell-check mode: suggestions for the last word typed, where Enter copies the selected one.
@@ -169,11 +175,15 @@ impl Mode for SpellcheckMode {
         (slot < self.get_num_visible_rows()).then(|| (self.results_generation as u32) << 16 | position)
     }
 
-    fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize) {
+    fn draw_row_parts(&mut self, renderer: &mut Renderer, slot: usize, parts: RowParts) {
+        // Note: Rows are only text, so there are no static parts
+        if !parts.contains(RowParts::TEXT) {
+            return;
+        }
         let mut visible_rows = self.results.get_visible_row_data(self.content_region.num_list_rows);
         if let Some((text_str, is_selected)) = visible_rows.nth(slot) {
             let row_rect = self.content_region.get_list_row_rect(slot);
-            draw_spellcheck_row(renderer, row_rect, text_str, is_selected);
+            draw_spellcheck_row(renderer, slot, row_rect, text_str, is_selected);
         }
     }
 

@@ -1,5 +1,6 @@
 use crate::imports;
 use imports::display_modes::Mode;
+use imports::layout::ContentRegions;
 use imports::list_selection::ListSelection;
 use imports::renderer::{DebugRowRenderTimer, Renderer};
 
@@ -90,20 +91,35 @@ impl std::fmt::Debug for RedrawFlags {
     }
 }
 
+/// Which parts of a list row to draw (see `Mode::draw_row_parts`). Combine them with a bitwise or
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct RowParts(u8);
+
+impl RowParts {
+    pub const STATIC: Self = Self(1); // Parts that look the same whether or not the row is selected
+    pub const TEXT: Self = Self(2);
+    pub const ALL: Self = Self(3);
+
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
 /// What to do with one visible list slot when the rows shown change (e.g. after a query filters the list)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RowAction {
     Keep,            // Already on screen exactly as it should be
     CopyFrom(usize), // On screen in this other slot, so the row's pixels can be copied over
+    Restyle,         // Same row, but its selection changed, so only its text needs re-drawing
     Draw,            // Needs to be cleared and its content drawn
     Clear,           // Was in use, but there's no row for it anymore
 }
 
 /// Works out what each slot needs, given the row keys (see `Mode::get_row_key`) shown at the last draw and now
 /// `old_selected_slot` and `new_selected_slot` are the slots of the selected rows (if visible)
-/// Note: Slots that gain or lose the selection highlight are always drawn. A slot that stays selected (with the same
-/// key) is kept, which is why `redraw_list_rows` leaves the gaps around it alone. Slots without a key can't be
-/// compared, so are drawn
+/// Note: A slot that gains or loses the selection highlight (with the same key) is restyled, and one that stays
+/// selected (with the same key) is kept, which is why `redraw_list_rows` leaves the gaps around it alone. Slots
+/// without a key can't be compared, so are drawn
 /// Note: A row that moved to another slot is copied from where it was, unless it's selected (before or after, as the
 /// highlight reaches into the gaps around it). All copies in one plan move the same way (up or down), so they can be
 /// done in an order where no copy overwrites a row that is still waiting to be copied. Keys are expected to be unique
@@ -128,7 +144,7 @@ pub fn plan_row_updates(
             if old_row_keys.get(slot) == Some(&Some(new_key)) {
                 let is_selection_changed = (Some(slot) == old_selected_slot) != is_new_selected;
                 return if is_selection_changed {
-                    RowAction::Draw
+                    RowAction::Restyle
                 } else {
                     RowAction::Keep
                 };
@@ -229,22 +245,39 @@ pub fn redraw_list_rows(
                 renderer.forget_row_text(slot);
                 renderer.add_list_row_damage(&regions, slot);
             }
-            RowAction::Draw if Some(slot) == new_selected_slot => {}
-            RowAction::Draw => {
-                row_timer.start_row();
-                mode.draw_row(renderer, slot);
-                row_timer.finish_row();
-                renderer.add_list_row_damage(&regions, slot);
+            RowAction::Draw | RowAction::Restyle if Some(slot) == new_selected_slot => {}
+            RowAction::Draw | RowAction::Restyle => {
+                update_changed_row(mode, renderer, &regions, slot, action, &mut row_timer);
             }
         }
     }
-    if let Some(slot) = new_selected_slot.filter(|&slot| row_actions[slot] == RowAction::Draw) {
-        row_timer.start_row();
-        mode.draw_row(renderer, slot);
-        row_timer.finish_row();
-        renderer.add_list_row_damage(&regions, slot);
+    if let Some(slot) =
+        new_selected_slot.filter(|&slot| matches!(row_actions[slot], RowAction::Draw | RowAction::Restyle))
+    {
+        update_changed_row(mode, renderer, &regions, slot, row_actions[slot], &mut row_timer);
     }
     row_timer.print();
+}
+
+/// Re-draws the row in `slot` for a `Draw` (everything) or `Restyle` (just its text) action, and damages what changed
+/// Note: A restyle damages the text (done by the mode, as the text is drawn) and the gaps its highlight reaches into
+fn update_changed_row(
+    mode: &mut dyn Mode,
+    renderer: &mut Renderer,
+    regions: &ContentRegions,
+    slot: usize,
+    action: RowAction,
+    row_timer: &mut DebugRowRenderTimer,
+) {
+    row_timer.start_row();
+    if action == RowAction::Restyle {
+        mode.restyle_row(renderer, slot);
+        renderer.add_list_gaps_damage(regions, slot);
+    } else {
+        mode.draw_row(renderer, slot);
+        renderer.add_list_row_damage(regions, slot);
+    }
+    row_timer.finish_row();
 }
 
 #[cfg(test)]
@@ -253,11 +286,12 @@ mod tests {
     use imports::config::shared as sconf;
     use imports::display_modes::SelectionChangeRequest;
     use imports::layout::{ContentRegions, Layout};
-    use imports::renderer::ModeIndicator;
-    use imports::text_rendering::{Overflow, pick_text_color};
+    use imports::renderer::{ModeIndicator, NUM_ROW_TEXT_PARTS};
+    use imports::text_rendering::{Overflow, TextSlot, pick_text_color};
     use imports::user_input::UserTextInput;
 
     const NUM_TEST_ROWS: usize = 30; // More than fit, so there is room to scroll
+    type RowTextSlots = Vec<[TextSlot; NUM_ROW_TEXT_PARTS]>;
 
     /// A minimal mode with a list of numbered text rows and nothing else
     struct TestMode {
@@ -305,19 +339,26 @@ mod tests {
             self.row_ids.get(self.selection.get_scroll() + slot).copied()
         }
 
-        fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize) {
+        fn draw_row_parts(&mut self, renderer: &mut Renderer, slot: usize, parts: RowParts) {
+            // Note: The row's only content is its text
+            if !parts.contains(RowParts::TEXT) {
+                return;
+            }
             let row_idx = self.selection.get_scroll() + slot;
             let is_selected = self.selection.is_selected(row_idx);
             let row_rect = self.regions.get_list_row_rect(slot);
             let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
             let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-            renderer.list_text.draw_text(
-                &mut renderer.overlay_buffer,
-                &format!("test row {}", self.row_ids[row_idx]),
-                text_rect,
-                txt_color,
-                Overflow::Clip,
-            );
+            let changed_rect = renderer.row_text_slots[slot][0].redraw(&mut renderer.overlay_buffer, |buffer| {
+                renderer.list_text.draw_text(
+                    buffer,
+                    &format!("test row {}", self.row_ids[row_idx]),
+                    text_rect,
+                    txt_color,
+                    Overflow::Clip,
+                )
+            });
+            renderer.add_damage_opt(changed_rect);
         }
     }
 
@@ -439,7 +480,8 @@ mod tests {
         row_idxs.dedup();
 
         // Draw each frame in full once, as a snapshot of its pixels
-        let frames: Vec<(ListSelection, Vec<Option<u32>>, Vec<u8>)> = row_idxs
+        // Note: The renderer's row text slots are part of a frame's state too, so they're saved with its pixels
+        let frames: Vec<(ListSelection, Vec<Option<u32>>, Vec<u8>, RowTextSlots)> = row_idxs
             .iter()
             .map(|&row_idx| {
                 let selection = select(row_idx, visible_rows);
@@ -448,14 +490,20 @@ mod tests {
                 mode.draw_all(&mut renderer, &UserTextInput::new());
                 let mut row_keys = Vec::new();
                 mode.collect_row_keys(&mut row_keys);
-                (selection, row_keys, renderer.overlay_buffer.pixels.to_vec())
+                (
+                    selection,
+                    row_keys,
+                    renderer.overlay_buffer.pixels.to_vec(),
+                    renderer.row_text_slots.clone(),
+                )
             })
             .collect();
 
         // Go from each frame to each other one with a partial redraw, and compare to the full draw
-        for (old_idx, (old_selection, old_row_keys, old_pixels)) in frames.iter().enumerate() {
-            for (new_idx, (new_selection, _, expected_pixels)) in frames.iter().enumerate() {
+        for (old_idx, (old_selection, old_row_keys, old_pixels, old_slots)) in frames.iter().enumerate() {
+            for (new_idx, (new_selection, _, expected_pixels, _)) in frames.iter().enumerate() {
                 renderer.overlay_buffer.pixels.copy_from_slice(old_pixels);
+                renderer.row_text_slots.clone_from(old_slots);
                 renderer.clear_damage();
                 mode.selection = *new_selection;
                 redraw_list_rows(&mut mode, &mut renderer, *old_selection, old_row_keys);
@@ -475,7 +523,7 @@ mod tests {
     #[test]
     fn row_plan_keeps_only_unchanged_rows() {
         let keys = |ids: &[u32]| ids.iter().map(|&id| Some(id)).collect::<Vec<_>>();
-        use RowAction::{Clear, CopyFrom, Draw, Keep};
+        use RowAction::{Clear, CopyFrom, Draw, Keep, Restyle};
 
         // Rows that moved are copied, when they all move the same way
         assert_eq!(
@@ -515,10 +563,14 @@ mod tests {
             plan_row_updates(&keys(&[1, 2]), &keys(&[1, 5, 6]), None, None),
             [Keep, Draw, Draw]
         );
-        // A row losing its highlight is redrawn even though it's the same row
+        // A row gaining or losing the highlight is only restyled, as it's the same row
         assert_eq!(
             plan_row_updates(&keys(&[1, 2]), &keys(&[1, 2]), Some(1), Some(0)),
-            [Draw, Draw]
+            [Restyle, Restyle]
+        );
+        assert_eq!(
+            plan_row_updates(&keys(&[1, 2]), &keys(&[1, 2]), None, Some(1)),
+            [Keep, Restyle]
         );
         // Rows without keys can't be compared
         assert_eq!(plan_row_updates(&[None], &[None], None, None), [Draw]);
@@ -566,14 +618,16 @@ mod tests {
                     selection,
                     row_keys,
                     renderer.overlay_buffer.pixels.to_vec(),
+                    renderer.row_text_slots.clone(), // Part of a frame's state, like its pixels
                 ));
             }
         }
 
         // Go from each frame to each other one with a partial redraw, and compare to the full draw
-        for (old_ids, old_selection, old_row_keys, old_pixels) in &frames {
-            for (new_ids, new_selection, _, expected_pixels) in &frames {
+        for (old_ids, old_selection, old_row_keys, old_pixels, old_slots) in &frames {
+            for (new_ids, new_selection, _, expected_pixels, _) in &frames {
                 renderer.overlay_buffer.pixels.copy_from_slice(old_pixels);
+                renderer.row_text_slots.clone_from(old_slots);
                 renderer.clear_damage();
                 mode.row_ids = new_ids.clone();
                 mode.selection = *new_selection;

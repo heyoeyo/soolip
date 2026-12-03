@@ -1,7 +1,7 @@
 use crate::imports;
 use imports::layout::ContentRegions;
 use imports::list_selection::ListSelection;
-use imports::redraw::RedrawFlags;
+use imports::redraw::{RedrawFlags, RowParts};
 use imports::renderer::{DebugRowRenderTimer, InputBadge, ModeIndicator, Renderer};
 use imports::user_input::UserTextInput;
 
@@ -156,14 +156,12 @@ pub trait Mode {
         row_keys.extend((0..self.get_num_visible_rows()).map(|slot| self.get_row_key(slot)));
     }
 
-    /// Draws the parts of the list row in visible slot `slot` (0 is the first visible row) that don't depend on
-    /// whether it's selected (e.g. its icon). By default there aren't any. Assumes the row background is already drawn
-    fn draw_row_static(&mut self, _renderer: &mut Renderer, _slot: usize) {}
-
-    /// Draws the text of the list row in visible slot `slot`, based on the mode's current state (including whether
-    /// it's selected). Text goes through the row's slots in `Renderer::row_text_slots`, so its ink is remembered
-    /// Assumes the row background is already drawn
-    fn draw_row_text(&mut self, renderer: &mut Renderer, slot: usize);
+    /// Draws the given `parts` of the list row in visible slot `slot` (0 is the first visible row), based on the
+    /// mode's current state: the static parts (e.g. its icon) look the same whether or not the row is selected, while
+    /// the text depends on it. Text must be drawn through the row's slots in `Renderer::row_text_slots` (so the old
+    /// text is cleared first) and the changed area damaged with `Renderer::add_damage_opt`
+    /// Note: Static parts assume the row background is already drawn (and nothing else is drawn over them)
+    fn draw_row_parts(&mut self, renderer: &mut Renderer, slot: usize, parts: RowParts);
 
     /// Draws the list row in visible slot `slot`: clears it (to transparent, and for the selected row this also
     /// positions the separate highlight layer), then draws its content
@@ -174,8 +172,19 @@ pub trait Mode {
         let row_rect = self.get_content_regions().get_list_row_rect(slot);
         renderer.draw_list_row_background(row_rect, is_selected);
         renderer.forget_row_text(slot);
-        self.draw_row_static(renderer, slot);
-        self.draw_row_text(renderer, slot);
+        self.draw_row_parts(renderer, slot, RowParts::ALL);
+    }
+
+    /// Updates a row that only changed its selection state: moves the highlight and re-draws just its text (the
+    /// rest of the row is left as it is)
+    /// Note: The row must already be drawn, for the same entry. De-selecting a row means re-drawing the dividers around
+    /// it too, and the gaps around the row need damaging (see `Renderer::add_list_gaps_damage`)
+    fn restyle_row(&mut self, renderer: &mut Renderer, slot: usize) {
+        let selection = self.get_list_selection();
+        let is_selected = selection.is_selected(selection.get_scroll() + slot);
+        let row_rect = self.get_content_regions().get_list_row_rect(slot);
+        renderer.update_list_row_highlight(row_rect, is_selected);
+        self.draw_row_parts(renderer, slot, RowParts::TEXT);
     }
 
     /// Draws any text for the footer. By default there isn't any
