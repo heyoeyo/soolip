@@ -579,7 +579,7 @@ impl ClipboardMode {
             None => {
                 renderer
                     .list_text
-                    .draw_text_center(&mut renderer.overlay_buffer, tab.get_label(), tab_rect, txt_color)
+                    .draw_text_center(&mut renderer.overlay_buffer, tab.get_label(), tab_rect, txt_color);
             }
         }
     }

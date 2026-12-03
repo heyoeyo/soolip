@@ -429,6 +429,7 @@ impl TextDrawer {
 
     /// Like `draw_text`, but the text ends at the right edge of `rect` instead
     /// of starting at the left. Text wider than `rect` is handled according to `overflow`.
+    /// Like all the `draw_*` methods, this returns the ink (the rectangle around what was drawn, None if nothing)
     pub fn draw_text_right(
         &mut self,
         buffer: &mut PixelBuffer,
@@ -436,7 +437,7 @@ impl TextDrawer {
         rect: Rect,
         color_bgr: [u8; 3],
         overflow: Overflow,
-    ) {
+    ) -> Option<Rect> {
         let fitted = self.get_fitted_text(text, rect.w, overflow);
         let text_w = self.get_fitted_width(&fitted);
         let start_x = rect.right() as f32 - text_w;
@@ -447,19 +448,25 @@ impl TextDrawer {
             rect,
             color_bgr,
             overflow == Overflow::ClipToRect,
-        );
+        )
     }
 
     /// Like `draw_text`, but the text is centered horizontally in `rect`. Text wider
     /// than `rect` starts at the left edge instead of overflowing on both sides.
-    pub fn draw_text_center(&mut self, buffer: &mut PixelBuffer, text: &str, rect: Rect, color_bgr: [u8; 3]) {
+    pub fn draw_text_center(
+        &mut self,
+        buffer: &mut PixelBuffer,
+        text: &str,
+        rect: Rect,
+        color_bgr: [u8; 3],
+    ) -> Option<Rect> {
         let text_w = self.text_width(text).round() as i32;
         let rect = Rect {
             x: rect.x + ((rect.w - text_w) / 2).max(0),
             w: text_w,
             ..rect
         };
-        self.draw_text(buffer, text, rect, color_bgr, Overflow::Clip);
+        self.draw_text(buffer, text, rect, color_bgr, Overflow::Clip)
     }
 
     /// Draws `text` starting at the left of `rect`, handling text wider than `rect` according to `overflow`
@@ -470,7 +477,7 @@ impl TextDrawer {
         rect: Rect,
         color_bgr: [u8; 3],
         overflow: Overflow,
-    ) {
+    ) -> Option<Rect> {
         let fitted = self.get_fitted_text(text, rect.w, overflow);
         self.draw_fitted(
             buffer,
@@ -479,7 +486,7 @@ impl TextDrawer {
             rect,
             color_bgr,
             overflow == Overflow::ClipToRect,
-        );
+        )
     }
 
     /// Draws only the part of `text` from byte `from_byte` on, exactly where `draw_text` (with `Overflow::ClipToRect`)
@@ -491,10 +498,10 @@ impl TextDrawer {
         from_byte: usize,
         rect: Rect,
         color_bgr: [u8; 3],
-    ) {
+    ) -> Option<Rect> {
         let start_x = self.font.get_advanced_x(rect.x as f32, &text[..from_byte]);
         let fitted = FittedText { before: "", kept: &text[from_byte..], after: "" };
-        self.draw_fitted(buffer, &fitted, start_x, rect, color_bgr, true);
+        self.draw_fitted(buffer, &fitted, start_x, rect, color_bgr, true)
     }
 
     /// Get the rectangle that (roughly) surrounds a piece of text (e.g. like a text box)
@@ -532,6 +539,8 @@ impl TextDrawer {
 
     /// Draws `fitted` with its first character starting at `start_x` (and `rect` giving the vertical placement)
     /// If `is_clipped_to_rect`, pixels left or right of `rect` are cut off (otherwise only the buffer's edges clip)
+    /// Returns the 'ink': the smallest rectangle (in window coordinates) around every glyph bitmap that was drawn,
+    /// or None if nothing was
     fn draw_fitted(
         &mut self,
         buffer: &mut PixelBuffer,
@@ -540,7 +549,8 @@ impl TextDrawer {
         rect: Rect,
         color_bgr: [u8; 3],
         is_clipped_to_rect: bool,
-    ) {
+    ) -> Option<Rect> {
+        let mut ink_rect: Option<Rect> = None;
         let (buf_w, buf_h) = buffer.get_wh();
         let (origin_x, origin_y) = buffer.get_origin();
 
@@ -571,10 +581,20 @@ impl TextDrawer {
             let row_end = ((buf_h - char_y).max(0) as usize).min(glyph_h);
             let col_start = (clip_left_x - char_x).max(0) as usize;
             let col_end = ((clip_right_x - char_x).max(0) as usize).min(glyph_w);
-            if col_start >= col_end {
+            if col_start >= col_end || row_start >= row_end {
                 // Happens on every 'space' character
                 continue;
             }
+
+            // Grow the ink to include this glyph's visible part (converted back to window coordinates)
+            let glyph_ink = Rect::new(
+                (
+                    origin_x + char_x + col_start as i32,
+                    origin_y + char_y + row_start as i32,
+                ),
+                ((col_end - col_start) as i32, (row_end - row_start) as i32),
+            );
+            ink_rect = Some(ink_rect.map_or(glyph_ink, |ink| ink.get_union(glyph_ink)));
 
             // Draw character into output buffer
             for row in row_start..row_end {
@@ -586,6 +606,40 @@ impl TextDrawer {
                 let dst_row = &mut buffer.pixels[dst_start_byte..dst_start_byte + coverage_row.len() * BYTES_PER_PIXEL];
                 blend_coverage_row(coverage_row, dst_row, color_bgr);
             }
+        }
+        ink_rect
+    }
+}
+
+/// Remembers where a piece of text was last drawn (its 'ink', as returned by the `TextDrawer::draw_*` methods), so it
+/// can be erased later by clearing just those pixels instead of the whole region it sits in
+/// Note: Only for buffers that are transparent wherever nothing is drawn, and nothing else may draw into the ink
+#[derive(Default)]
+pub struct TextSlot {
+    ink_rect: Option<Rect>, // None if nothing is drawn (so clearing is skipped)
+}
+
+impl TextSlot {
+    /// Clears the remembered ink from `buffer` and forgets it. Returns the cleared area (None if there was nothing)
+    pub fn clear(&mut self, buffer: &mut PixelBuffer) -> Option<Rect> {
+        let cleared_rect = self.ink_rect.take()?;
+        buffer.clear_rect(cleared_rect);
+        Some(cleared_rect)
+    }
+
+    /// Clears the old ink, then calls `draw_fn` (which should draw the new text and return its ink, e.g. the result
+    /// of `TextDrawer::draw_text`) and remembers what it drew
+    /// Returns the area that changed (the old and new ink together), for damage tracking. None if neither drew anything
+    pub fn redraw(
+        &mut self,
+        buffer: &mut PixelBuffer,
+        draw_fn: impl FnOnce(&mut PixelBuffer) -> Option<Rect>,
+    ) -> Option<Rect> {
+        let cleared_rect = self.clear(buffer);
+        self.ink_rect = draw_fn(buffer);
+        match (cleared_rect, self.ink_rect) {
+            (Some(old), Some(new)) => Some(old.get_union(new)),
+            (old, new) => old.or(new),
         }
     }
 }
@@ -627,7 +681,7 @@ pub fn pick_text_color(color_a: [u8; 3], color_b: [u8; 3], use_color_a: bool) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{Overflow, TextFonts, load_font};
+    use super::{Overflow, Rect, TextFonts, TextSlot, load_font};
     use crate::imports::config::shared as sconf;
 
     #[test]
@@ -658,6 +712,105 @@ mod tests {
         }
         assert!(num_drawn > 0);
         assert!(bounds.y >= rect.y && bounds.bottom() <= rect.bottom());
+    }
+
+    /// Asserts every non-transparent pixel of `buffer` is inside `ink_rect` (and there's some ink if anything is drawn)
+    fn assert_pixels_are_inside_ink(buffer: &crate::imports::pixel_buffer::PixelBuffer, ink_rect: Option<Rect>) {
+        let (buf_w, _) = buffer.get_wh();
+        let mut num_drawn = 0;
+        for (idx, px) in buffer.pixels.chunks_exact(4).enumerate() {
+            if px != [0; 4] {
+                let xy = (idx as i32 % buf_w, idx as i32 / buf_w);
+                num_drawn += 1;
+                assert!(
+                    ink_rect.is_some_and(|ink| ink.contains_xy(xy)),
+                    "pixel {xy:?} is outside {ink_rect:?}"
+                );
+            }
+        }
+        assert_eq!(
+            num_drawn > 0,
+            ink_rect.is_some(),
+            "ink should exist exactly when something was drawn"
+        );
+    }
+
+    #[test]
+    fn ink_covers_every_drawn_pixel() {
+        use crate::imports::pixel_buffer::PixelBuffer;
+
+        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
+        let rect = Rect::new((20, 10), (150, 30)); // Narrower than the long text, so clipping & ellipses kick in
+        let white = [255; 3];
+        let long_str = "jgy|(Té) WAVy and some more text that is too long";
+
+        for text_str in [long_str, "short", " ", ""] {
+            let new_buffer = || PixelBuffer::new_anon((400, 60));
+            let mut buffer = new_buffer();
+            let ink = drawer.draw_text(&mut buffer, text_str, rect, white, Overflow::Clip);
+            assert_pixels_are_inside_ink(&buffer, ink);
+
+            let mut buffer = new_buffer();
+            let ink = drawer.draw_text(&mut buffer, text_str, rect, white, Overflow::ClipToRect);
+            assert_pixels_are_inside_ink(&buffer, ink);
+            assert!(ink.is_none_or(|ink| ink.x >= rect.x && ink.right() <= rect.right()));
+
+            let mut buffer = new_buffer();
+            let ink = drawer.draw_text(&mut buffer, text_str, rect, white, Overflow::EllipsisRight);
+            assert_pixels_are_inside_ink(&buffer, ink);
+
+            let mut buffer = new_buffer();
+            let ink = drawer.draw_text_right(&mut buffer, text_str, rect, white, Overflow::EllipsisLeft);
+            assert_pixels_are_inside_ink(&buffer, ink);
+
+            let mut buffer = new_buffer();
+            let ink = drawer.draw_text_center(&mut buffer, text_str, rect, white);
+            assert_pixels_are_inside_ink(&buffer, ink);
+
+            let mut buffer = new_buffer();
+            let ink = drawer.draw_text_from(&mut buffer, text_str, text_str.len().min(2), rect, white);
+            assert_pixels_are_inside_ink(&buffer, ink);
+        }
+    }
+
+    /// Re-drawing through a slot must leave exactly the pixels of drawing the new text from scratch, and every pixel
+    /// that changed must be inside the area it reports
+    #[test]
+    fn slot_redraws_match_fresh_draws() {
+        use crate::imports::pixel_buffer::PixelBuffer;
+
+        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
+        let rect = Rect::new((20, 10), (300, 30));
+        let mut slot = TextSlot::default();
+        let mut buffer = PixelBuffer::new_anon((400, 60));
+
+        // Wide to narrow, to empty, to blank & back again
+        for text_str in ["a fairly wide piece of text", "hi", "", "WAVy jig", " ", "x"] {
+            let pixels_before = buffer.pixels.to_vec();
+            let damage = slot.redraw(&mut buffer, |buf| {
+                drawer.draw_text(buf, text_str, rect, [255; 3], Overflow::Clip)
+            });
+
+            let mut fresh_buffer = PixelBuffer::new_anon((400, 60));
+            drawer.draw_text(&mut fresh_buffer, text_str, rect, [255; 3], Overflow::Clip);
+            assert!(
+                buffer.pixels[..] == fresh_buffer.pixels[..],
+                "{text_str:?}: differs from a fresh draw"
+            );
+
+            let (buf_w, _) = buffer.get_wh();
+            for (idx, (old_px, new_px)) in pixels_before
+                .chunks_exact(4)
+                .zip(buffer.pixels.chunks_exact(4))
+                .enumerate()
+            {
+                let xy = (idx as i32 % buf_w, idx as i32 / buf_w);
+                assert!(
+                    old_px == new_px || damage.is_some_and(|rect| rect.contains_xy(xy)),
+                    "{text_str:?}: pixel {xy:?} changed outside {damage:?}"
+                );
+            }
+        }
     }
 
     #[test]
