@@ -1,9 +1,9 @@
 //! The Wayland side of the launcher's window, built on our own connection.rs/protocol.rs layers: the connection to the
-//! compositor, the surface, the layer-shell role that gives it a place on screen, the shm buffer that's shown on it,
-//! and the seat's keyboard.
+//! compositor, the surfaces (a background with the layer-shell role that gives it a place on screen, plus highlight and
+//! overlay subsurfaces on top), the shm buffers that are shown on them, and the seat's keyboard and pointer.
 //!
 //! Startup is one roundtrip to learn which globals the compositor offers, then every request we need is sent at once
-//! (bind, create surface, create buffer, ...). The first `configure` event arrives later through `next_event()`.
+//! (bind, create buffers, create surfaces, ...). The first `configure` event arrives later through `next_event()`.
 //! Raw events are turned into `WaylandEvent`s here, so the rest of the app never sees object ids or opcodes.
 
 use std::io;
@@ -15,7 +15,7 @@ use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
 use crate::imports;
 use imports::config::{debug, shared as sconf};
 use imports::layout::Rect;
-use imports::pixel_buffer::{self, PixelBuffer};
+use imports::pixel_buffer::{self, BPP_I32, PixelBuffer};
 use imports::system_access::show_notification;
 use imports::wayland::connection::{Connection, Event};
 use imports::wayland::protocol::{
@@ -72,20 +72,61 @@ pub enum WaylandEvent {
     },
 }
 
+/// A wl_surface and the shm buffer that's shown on it
+struct RenderLayer {
+    surface_id: u32,
+    buffer_id: u32,
+}
+
+impl RenderLayer {
+    /// Attaches the buffer and damages `damage_rects` (in buffer coordinates), then commits
+    fn show(&self, conn: &mut Connection, damage_rects: impl IntoIterator<Item = Rect>) {
+        protocol::attach_buffer(conn, self.surface_id, self.buffer_id);
+        for rect in damage_rects {
+            protocol::damage_buffer(conn, self.surface_id, rect.x, rect.y, rect.w, rect.h);
+        }
+        protocol::commit(conn, self.surface_id);
+    }
+
+    /// Detaches the buffer (a null attach), which hides the surface
+    fn hide(&self, conn: &mut Connection) {
+        protocol::attach_buffer(conn, self.surface_id, 0);
+        protocol::commit(conn, self.surface_id);
+    }
+}
+
+/// A `RenderLayer` that's a subsurface of the background, so it has a position in the window
+struct RenderSubLayer {
+    layer: RenderLayer,
+    subsurface_id: u32,
+}
+
+impl RenderSubLayer {
+    /// Makes a subsurface of `parent_id` that ignores the pointer (so the parent keeps getting all pointer events, in
+    /// window coordinates). It has no buffer attached yet, so it starts out hidden.
+    /// Note: A new subsurface goes on top of the earlier ones
+    fn new(conn: &mut Connection, compositor_id: u32, subcompositor_id: u32, parent_id: u32, buffer_id: u32) -> Self {
+        let surface_id = protocol::create_surface(conn, compositor_id);
+        let subsurface_id = protocol::get_subsurface(conn, subcompositor_id, surface_id, parent_id);
+        protocol::set_empty_input_region(conn, compositor_id, surface_id);
+        Self { layer: RenderLayer { surface_id, buffer_id }, subsurface_id }
+    }
+
+    fn set_position(&self, conn: &mut Connection, x: i32, y: i32) {
+        protocol::set_subsurface_position(conn, self.subsurface_id, x, y);
+    }
+}
+
 /// The window is three layers: the background is the layer-shell surface itself (the whole window, redrawn rarely), the
 /// selection highlight is a small subsurface above it that's moved (never redrawn) to follow the selected row, and the
 /// overlay (everything inside the border that changes) is a subsurface on top of both, covering just the `overlay`
 /// part of the window. The subsurfaces are sync, so their updates show up together with the background's commit
 pub struct WaylandWindow {
     conn: Connection,
-    surface_id: u32, // The background (the layer surface's wl_surface)
-    buffer_id: u32,  // The background's buffer
-    highlight_surface_id: u32,
-    highlight_subsurface_id: u32,
-    highlight_buffer_id: u32,
+    background: RenderLayer, // The layer surface's wl_surface
+    highlight: RenderSubLayer,
     highlight_xy: Option<(i32, i32)>, // Where the highlight is shown in the window (None if hidden)
-    overlay_surface_id: u32,          // The overlay subsurface
-    overlay_buffer_id: u32,
+    overlay: RenderSubLayer,
     overlay_origin_xy: (i32, i32), // Where the overlay layer sits in the window (and so how its damage is shifted)
     layer_surface_id: u32,
     seat_id: u32,
@@ -99,8 +140,9 @@ pub struct WaylandWindow {
 }
 
 impl WaylandWindow {
-    /// Connects, creates the surface, gives it its layer-shell role and allocates its buffers, for a window of `size`
-    /// whose overlay layer covers `overlay` (in window coordinates) and whose highlight is `highlight_wh` big.
+    /// Connects, allocates the buffers, and creates the background surface (with its layer-shell role) and the
+    /// highlight and overlay subsurfaces, for a window of `size` whose overlay layer covers `overlay` (in window
+    /// coordinates) and whose highlight is `highlight_wh` big.
     /// Also returns the pixel memory to draw into: the background's, the overlay's (transparent until drawn on) and the
     /// highlight's (which only needs drawing once). Exits if the compositor lacks what we need (e.g. layer-shell),
     /// since there's nothing the launcher can do without it.
@@ -121,41 +163,42 @@ impl WaylandWindow {
         let seat_id = bind_global(&mut conn, &globals, wl_seat::NAME, SEAT_VERSIONS);
         let layer_shell_id = bind_global(&mut conn, &globals, zwlr_layer_shell_v1::NAME, LAYER_SHELL_VERSIONS);
 
+        let ([bg_buffer_id, overlay_buffer_id, highlight_buffer_id], [bg_pixels, overlay_pixels, highlight_pixels]) =
+            create_buffers(&mut conn, shm_id, [size, (overlay.w, overlay.h), highlight_wh]);
+
         let surface_id = protocol::create_surface(&mut conn, compositor_id);
         let layer_surface_id = protocol::get_overlay_layer_surface(&mut conn, layer_shell_id, surface_id, "launcher");
         protocol::set_layer_surface_size(&mut conn, layer_surface_id, size.0 as u32, size.1 as u32);
         protocol::set_keyboard_on_demand(&mut conn, layer_surface_id);
 
-        // The highlight: a subsurface that ignores the pointer (so the background surface keeps getting all pointer
-        // events, in window coordinates). It starts out hidden (no buffer). Note: A new subsurface goes on top of the
-        // earlier ones, so this is made before the overlay
-        let highlight_surface_id = protocol::create_surface(&mut conn, compositor_id);
-        let highlight_subsurface_id =
-            protocol::get_subsurface(&mut conn, subcompositor_id, highlight_surface_id, surface_id);
-        protocol::set_empty_input_region(&mut conn, compositor_id, highlight_surface_id);
-
-        // The overlay layer: a subsurface that's placed over the inside of the window, likewise ignoring the pointer
-        let overlay_surface_id = protocol::create_surface(&mut conn, compositor_id);
-        let subsurface_id = protocol::get_subsurface(&mut conn, subcompositor_id, overlay_surface_id, surface_id);
-        protocol::set_subsurface_position(&mut conn, subsurface_id, overlay.x, overlay.y);
-        protocol::set_empty_input_region(&mut conn, compositor_id, overlay_surface_id);
+        // Note: The highlight is made before the overlay, since a new subsurface goes on top of the earlier ones
+        let highlight = RenderSubLayer::new(
+            &mut conn,
+            compositor_id,
+            subcompositor_id,
+            surface_id,
+            highlight_buffer_id,
+        );
+        let overlay_sublayer = RenderSubLayer::new(
+            &mut conn,
+            compositor_id,
+            subcompositor_id,
+            surface_id,
+            overlay_buffer_id,
+        );
+        overlay_sublayer.set_position(&mut conn, overlay.x, overlay.y); // The overlay covers the inside of the window
         protocol::commit(&mut conn, surface_id);
 
-        let buffers = create_buffers(&mut conn, shm_id, size, overlay, highlight_wh);
         if let Err(err) = conn.flush() {
             exit_with_error(&format!("Can't send to the compositor: {err}"));
         }
 
         let window = Self {
             conn,
-            surface_id,
-            buffer_id: buffers.bg_buffer_id,
-            highlight_surface_id,
-            highlight_subsurface_id,
-            highlight_buffer_id: buffers.highlight_buffer_id,
+            background: RenderLayer { surface_id, buffer_id: bg_buffer_id },
+            highlight,
             highlight_xy: None,
-            overlay_surface_id,
-            overlay_buffer_id: buffers.overlay_buffer_id,
+            overlay: overlay_sublayer,
             overlay_origin_xy: (overlay.x, overlay.y),
             layer_surface_id,
             seat_id,
@@ -166,11 +209,12 @@ impl WaylandWindow {
             frame_callback_id: 0,
             configured: false,
         };
+        // The overlay's pixels know where they sit in the window, so drawing takes window coordinates
         (
             window,
-            buffers.bg_pixels,
-            buffers.overlay_pixels,
-            buffers.highlight_pixels,
+            bg_pixels,
+            overlay_pixels.with_origin((overlay.x, overlay.y)),
+            highlight_pixels,
         )
     }
 
@@ -373,39 +417,32 @@ impl WaylandWindow {
         if highlight_xy != self.highlight_xy {
             match highlight_xy {
                 Some((x, y)) => {
-                    protocol::set_subsurface_position(&mut self.conn, self.highlight_subsurface_id, x, y);
+                    self.highlight.set_position(&mut self.conn, x, y);
                     if self.highlight_xy.is_none() {
-                        protocol::attach_buffer(&mut self.conn, self.highlight_surface_id, self.highlight_buffer_id);
-                        protocol::damage_buffer(&mut self.conn, self.highlight_surface_id, 0, 0, i32::MAX, i32::MAX);
-                        protocol::commit(&mut self.conn, self.highlight_surface_id);
+                        let whole_buffer = Rect::new((0, 0), (i32::MAX, i32::MAX));
+                        self.highlight.layer.show(&mut self.conn, [whole_buffer]);
                     }
                 }
-                None => {
-                    protocol::attach_buffer(&mut self.conn, self.highlight_surface_id, 0); // Null buffer hides it
-                    protocol::commit(&mut self.conn, self.highlight_surface_id);
-                }
+                None => self.highlight.layer.hide(&mut self.conn),
             }
             self.highlight_xy = highlight_xy;
         }
 
         // The overlay is a sync subsurface too, so this only takes effect with the background's commit below
         if !overlay_damage_rects.is_empty() {
-            protocol::attach_buffer(&mut self.conn, self.overlay_surface_id, self.overlay_buffer_id);
             let (origin_x, origin_y) = self.overlay_origin_xy;
-            for rect in overlay_damage_rects {
-                let (x, y) = (rect.x - origin_x, rect.y - origin_y);
-                protocol::damage_buffer(&mut self.conn, self.overlay_surface_id, x, y, rect.w, rect.h);
-            }
-            protocol::commit(&mut self.conn, self.overlay_surface_id);
+            let shifted_rects = overlay_damage_rects.iter().map(|rect| Rect {
+                x: rect.x - origin_x,
+                y: rect.y - origin_y,
+                w: rect.w,
+                h: rect.h,
+            });
+            self.overlay.layer.show(&mut self.conn, shifted_rects);
         }
 
         // The frame request takes effect with the commit below, so it must come first.
-        self.frame_callback_id = protocol::request_frame_callback(&mut self.conn, self.surface_id);
-        protocol::attach_buffer(&mut self.conn, self.surface_id, self.buffer_id);
-        for rect in bg_damage_rects {
-            protocol::damage_buffer(&mut self.conn, self.surface_id, rect.x, rect.y, rect.w, rect.h);
-        }
-        protocol::commit(&mut self.conn, self.surface_id);
+        self.frame_callback_id = protocol::request_frame_callback(&mut self.conn, self.background.surface_id);
+        self.background.show(&mut self.conn, bg_damage_rects.iter().copied());
         if let Err(err) = self.conn.flush() {
             exit_with_error(&format!("Can't send to the compositor: {err}"));
         }
@@ -431,33 +468,16 @@ fn bind_global(conn: &mut Connection, globals: &Globals, interface: &str, versio
     })
 }
 
-/// The three layers' shm buffers, and the pixel memory behind each
-struct LayerBuffers {
-    bg_buffer_id: u32,
-    bg_pixels: PixelBuffer,
-    overlay_buffer_id: u32,
-    overlay_pixels: PixelBuffer,
-    highlight_buffer_id: u32,
-    highlight_pixels: PixelBuffer,
-}
-
-/// Allocates the background's buffer (the whole window), the overlay's (just the `overlay` part) and the highlight's
-/// (`highlight_wh`), for the lifetime of the app. They're carved out of one shm pool and mmap'd for direct pixel
-/// writes, so redrawing doesn't require recreating them. The overlay's pixels know where they sit in the window, so
-/// drawing takes window coordinates.
-fn create_buffers(
-    conn: &mut Connection,
-    shm_id: u32,
-    window_wh: (i32, i32),
-    overlay: Rect,
-    highlight_wh: (i32, i32),
-) -> LayerBuffers {
-    let bg_bytes = window_wh.0 * window_wh.1 * 4;
-    let overlay_bytes = overlay.w * overlay.h * 4;
-    let highlight_bytes = highlight_wh.0 * highlight_wh.1 * 4;
-    let overlay_offset = bg_bytes;
-    let highlight_offset = bg_bytes + overlay_bytes;
-    let total_bytes = highlight_offset + highlight_bytes;
+/// Allocates one buffer per layer, in the order given by `layer_whs` (background, overlay, highlight), for the lifetime
+/// of the app. Returns each one's wl_buffer id and the pixel memory behind it, in that same order. They're carved out
+/// of one shm pool and mmap'd for direct pixel writes, so redrawing doesn't require recreating them.
+fn create_buffers(conn: &mut Connection, shm_id: u32, layer_whs: [(i32, i32); 3]) -> ([u32; 3], [PixelBuffer; 3]) {
+    // Each buffer starts where the previous one ends
+    let mut byte_offsets = [0; 3];
+    for idx in 1..3 {
+        byte_offsets[idx] = byte_offsets[idx - 1] + layer_whs[idx - 1].0 * layer_whs[idx - 1].1 * BPP_I32;
+    }
+    let total_bytes = byte_offsets[2] + layer_whs[2].0 * layer_whs[2].1 * BPP_I32;
 
     // Anonymous in-memory file (no path on disk)
     let shm_fd = memfd_create("loip-shm", MemfdFlags::CLOEXEC).expect("Failed to create shm memfd");
@@ -465,33 +485,18 @@ fn create_buffers(
 
     // Note: All are pre-faulted. The first frame draws all of the background and most of the overlay's pages, and the
     // compositor reads all of them, so faulting them in as one batch beats a page fault per 4KiB
-    let bg_pixels = pixel_buffer::map_shm(&shm_fd, 0, window_wh, true);
-    let overlay_pixels = pixel_buffer::map_shm(&shm_fd, overlay_offset as usize, (overlay.w, overlay.h), true)
-        .with_origin((overlay.x, overlay.y));
-    let highlight_pixels = pixel_buffer::map_shm(&shm_fd, highlight_offset as usize, highlight_wh, true);
+    let pixels =
+        std::array::from_fn(|idx| pixel_buffer::map_shm(&shm_fd, byte_offsets[idx] as usize, layer_whs[idx], true));
 
     // Note: Sending the fd closes our copy, but the memory stays (we have it mapped, and the compositor maps it too)
     let pool_id = protocol::create_shm_pool(conn, shm_id, shm_fd, total_bytes);
-    let bg_buffer_id = protocol::create_buffer(conn, pool_id, 0, window_wh.0, window_wh.1, window_wh.0 * 4);
-    let overlay_buffer_id = protocol::create_buffer(conn, pool_id, overlay_offset, overlay.w, overlay.h, overlay.w * 4);
-    let highlight_buffer_id = protocol::create_buffer(
-        conn,
-        pool_id,
-        highlight_offset,
-        highlight_wh.0,
-        highlight_wh.1,
-        highlight_wh.0 * 4,
-    );
+    let buffer_ids = std::array::from_fn(|idx| {
+        let (width, height) = layer_whs[idx];
+        protocol::create_buffer(conn, pool_id, byte_offsets[idx], width, height, width * BPP_I32)
+    });
     protocol::destroy_shm_pool(conn, pool_id);
 
-    LayerBuffers {
-        bg_buffer_id,
-        bg_pixels,
-        overlay_buffer_id,
-        overlay_pixels,
-        highlight_buffer_id,
-        highlight_pixels,
-    }
+    (buffer_ids, pixels)
 }
 
 /// Reports a problem that stops the launcher from opening (on stderr and as a desktop notification, in case we weren't
