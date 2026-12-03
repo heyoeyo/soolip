@@ -30,3 +30,4 @@ pub const EXIT_AFTER_FIRST_FRAME_DISPLAYED: bool = false; // Includes compositor
 pub const HIDE_QUERY_AREA: bool = false;
 pub const HIDE_APPNAMES: bool = false;
 pub const HIDE_FOOTER: bool = false;
+pub const SHOW_DRAWN_REGIONS: bool = false;

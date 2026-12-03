@@ -216,11 +216,13 @@ impl LauncherState {
             mode.get_total_rows(),
         );
         self.renderer.print_glyph_cache_stats();
+        let drawn_rects = self.renderer.overlay_buffer.take_debug_drawn_rects();
         self.window.present(
             self.renderer.get_bg_damage_rects(),
             self.renderer.get_damage_rects(),
             self.renderer.get_highlight_xy(),
             self.renderer.get_caret_xy(),
+            &drawn_rects,
         );
         self.renderer.clear_damage();
     }

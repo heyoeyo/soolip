@@ -592,6 +592,9 @@ impl TextDrawer {
                 blend_coverage_row(coverage_row, dst_row, color_bgr);
             }
         }
+        if let Some(ink) = ink_rect {
+            buffer.record_debug_draw(ink);
+        }
         ink_rect
     }
 }

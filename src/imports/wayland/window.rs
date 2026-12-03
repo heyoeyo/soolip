@@ -25,6 +25,7 @@ use imports::wayland::protocol::{
 
 const NO_LAYER_SHELL_MSG: &str = "Cannot open launcher! Compositor doesn't support wlr-layer-shell";
 const SETUP_TIMEOUT: Duration = Duration::from_secs(1); // For the compositor to list its globals
+const DRAWN_REGION_TINT_BGRA: [u8; 4] = [55, 60, 10, 70]; // Premultiplied translucent red, for `SHOW_DRAWN_REGIONS`
 
 // Versions to bind. The minimums are what the requests we send need, the maximums are the newest ones we know about
 // (e.g. a seat newer than v5 would also send `repeated` key events, which we don't want to deal with)
@@ -152,7 +153,8 @@ pub struct WaylandWindow {
     background: RenderLayer, // The layer surface's wl_surface
     highlight: RenderSubLayer,
     overlay: RenderSubLayer,
-    caret: RenderSubLayer,         // On top of everything, so nothing can cover it
+    caret: RenderSubLayer, // Above the overlay, so nothing can cover it
+    debug_draw_layer: Option<(RenderSubLayer, PixelBuffer)>,
     overlay_origin_xy: (i32, i32), // Where the overlay layer sits in the window (and so how its damage is shifted)
     layer_surface_id: u32,
     seat_id: u32,
@@ -221,6 +223,13 @@ impl WaylandWindow {
         );
         overlay_sublayer.set_position(&mut conn, overlay.x, overlay.y); // The overlay covers the inside of the window
         let caret = RenderSubLayer::new(&mut conn, compositor_id, subcompositor_id, surface_id, caret_buffer_id);
+
+        // Debug view of drawn regions: a window-sized layer on top of everything
+        let debug_draw_layer = debug::SHOW_DRAWN_REGIONS.then(|| {
+            let ([debug_buffer_id], [debug_pixels]) = create_buffers(&mut conn, shm_id, [size]);
+            let sublayer = RenderSubLayer::new(&mut conn, compositor_id, subcompositor_id, surface_id, debug_buffer_id);
+            (sublayer, debug_pixels)
+        });
         protocol::commit(&mut conn, surface_id);
 
         if let Err(err) = conn.flush() {
@@ -233,6 +242,7 @@ impl WaylandWindow {
             highlight,
             overlay: overlay_sublayer,
             caret,
+            debug_draw_layer,
             overlay_origin_xy: (overlay.x, overlay.y),
             layer_surface_id,
             seat_id,
@@ -441,6 +451,7 @@ impl WaylandWindow {
     /// (in window coordinates)
     /// `highlight_xy` and `caret_xy` are where the selection highlight's and the caret's top-left go in the window, or
     /// None to hide them
+    /// `debug_drawn_rects` are areas actually written to this frame (in window coordinates), only used for debugging
     /// Note: Anything changed but missing from the damage may not update on screen
     pub fn present(
         &mut self,
@@ -448,6 +459,7 @@ impl WaylandWindow {
         overlay_damage_rects: &[Rect],
         highlight_xy: Option<(i32, i32)>,
         caret_xy: Option<(i32, i32)>,
+        debug_drawn_rects: &[Rect],
     ) {
         // Their buffers never change, so these are only position changes (applied by the background's commit below)
         // or shows and hides
@@ -464,6 +476,17 @@ impl WaylandWindow {
                 h: rect.h,
             });
             self.overlay.layer.show(&mut self.conn, shifted_rects);
+        }
+
+        // Debug view: start from a blank layer each frame, so there's no old tint to clean up
+        if let Some((debug_sublayer, debug_pixels)) = &mut self.debug_draw_layer {
+            let debug_rect = debug_pixels.get_rect();
+            debug_pixels.clear_rect(debug_rect);
+            for &rect in debug_drawn_rects {
+                debug_pixels.fill_rect(rect, DRAWN_REGION_TINT_BGRA);
+            }
+            debug_pixels.take_debug_drawn_rects(); // Drop what filling the tint recorded
+            debug_sublayer.layer.show(&mut self.conn, [debug_rect]);
         }
 
         // The frame request takes effect with the commit below, so it must come first.

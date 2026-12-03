@@ -1,7 +1,9 @@
 use memmap2::{MmapMut, MmapOptions};
 use std::os::fd::OwnedFd;
 
-use crate::imports::layout::Rect;
+use crate::imports;
+use imports::config::debug::SHOW_DRAWN_REGIONS;
+use imports::layout::Rect;
 
 pub const BYTES_PER_PIXEL: usize = 4;
 pub const BPP_I32: i32 = BYTES_PER_PIXEL as i32;
@@ -15,6 +17,7 @@ pub struct PixelBuffer {
     width: i32,
     height: i32,
     origin_xy: (i32, i32),
+    debug_drawn_rects: Vec<Rect>, // Only used for debugging
 }
 
 /// Maps a buffer-sized piece of an (already sized) shm fd for pixel writes, starting `byte_offset` bytes in
@@ -61,7 +64,28 @@ impl PixelBuffer {
             width: buffer_wh.0,
             height: buffer_wh.1,
             origin_xy: (0, 0),
+            debug_drawn_rects: Vec::new(),
         }
+    }
+
+    /// Notes that `rect` (in window coordinates) was written to. Does nothing when the debug flag is off
+    pub fn record_debug_draw(&mut self, rect: Rect) {
+        if SHOW_DRAWN_REGIONS {
+            self.debug_drawn_rects.push(rect);
+        }
+    }
+
+    /// Like `record_debug_draw`, for an area that's already clipped and in this buffer's own pixel coordinates
+    fn record_debug_drawn_local(&mut self, (x1, y1, x2, y2): (i32, i32, i32, i32)) {
+        if SHOW_DRAWN_REGIONS {
+            let origin_xy = self.origin_xy;
+            self.record_debug_draw(Rect::new((x1 + origin_xy.0, y1 + origin_xy.1), (x2 - x1, y2 - y1)));
+        }
+    }
+
+    /// Hands over the areas recorded by `record_debug_draw` since the last call
+    pub fn take_debug_drawn_rects(&mut self) -> Vec<Rect> {
+        std::mem::take(&mut self.debug_drawn_rects)
     }
 
     /// Sets where this buffer's top-left pixel is in window coordinates (see the struct docs)
@@ -112,6 +136,7 @@ impl PixelBuffer {
         if x1 >= x2 || y1 >= y2 {
             return;
         }
+        self.record_debug_drawn_local((x1, y1, x2, y2));
 
         // Draw the first row pixel-by-pixel
         let row_bytes = (self.width * BPP_I32) as usize;
@@ -138,6 +163,7 @@ impl PixelBuffer {
         if x1 >= x2 || y1 >= y2 {
             return;
         }
+        self.record_debug_drawn_local((x1, y1, x2, y2));
 
         let row_bytes = (self.width * BPP_I32) as usize;
         for row_idx in y1 as usize..y2 as usize {
@@ -330,6 +356,7 @@ impl PixelBuffer {
         if x1 >= x2 || y1 >= y2 {
             return;
         }
+        self.record_debug_drawn_local((x1, y1, x2, y2));
 
         let row_bytes = (x2 - x1) as usize * BYTES_PER_PIXEL;
         for dst_y in y1..y2 {
@@ -374,6 +401,7 @@ impl PixelBuffer {
         if x1 >= x2 || y1 >= y2 {
             return;
         }
+        self.record_debug_drawn_local((x1, y1, x2, y2));
 
         // Blit icon pixel data into buffer
         let num_bytes_per_row = (x2 - x1) as usize * BYTES_PER_PIXEL;
@@ -415,6 +443,7 @@ impl PixelBuffer {
         if x1 >= x2 || y1 >= y2 {
             return;
         }
+        self.record_debug_drawn_local((x1, y1, x2, y2));
 
         let num_row_bytes = (x2 - x1) as usize * BYTES_PER_PIXEL;
         for dst_y in y1..y2 {
@@ -439,6 +468,8 @@ impl PixelBuffer {
         {
             return;
         }
+
+        self.record_debug_drawn_local((0, copy_to_y, self.width, copy_to_y + num_rows));
 
         let row_bytes = (self.width * BPP_I32) as usize;
         let src_start = copy_from_y as usize * row_bytes;
