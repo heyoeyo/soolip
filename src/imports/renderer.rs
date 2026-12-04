@@ -2,7 +2,7 @@ use std::fmt::Write;
 use std::time::Instant;
 
 use crate::imports;
-use imports::config::shared as sconf;
+use imports::config::{debug as dbgconf, shared as sconf};
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer, draw_hatched_pattern};
@@ -392,7 +392,7 @@ impl Renderer {
         let text_rect = self.layout.input_regions.text;
         let caret_x = self.input_text.caret_x(text_rect, user_input.before_cursor());
         let caret_y = self.layout.input.y + (self.layout.input.h - self.layout.caret_size.1) / 2;
-        self.caret_xy = (caret_x < text_rect.right()).then_some((caret_x, caret_y));
+        self.caret_xy = (caret_x < text_rect.right() && !dbgconf::HIDE_QUERY_CARET).then_some((caret_x, caret_y));
     }
 
     /// Replaces the drawn query text (or placeholder) and caret, clipped to the text region, and remembers what is
