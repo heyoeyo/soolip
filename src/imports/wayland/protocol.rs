@@ -348,7 +348,7 @@ impl Global {
     fn from_event(event: &mut Event) -> Self {
         Self {
             name: event.read_uint(),
-            interface: event.read_string(),
+            interface: event.read_string().to_owned(),
             version: event.read_uint(),
         }
     }

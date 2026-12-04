@@ -32,6 +32,7 @@ const SERVER_ID_START: u32 = 0xff000000; // Ids from here up are picked by the c
 const HEADER_BYTES: usize = 8;
 const MAX_FDS_PER_MSG: usize = 28; // Control buffer size. We only ever pass a handful (pipe, shm memfd, keymap)
 const READ_CHUNK_BYTES: usize = 4096;
+const EVENT_BODY_MAX_BYTES: usize = 256; // Largest event body we accept (largest seen in practice is ~60 with header)
 
 // wl_display events, handled inside next_event()
 const DISPLAY_EVENT_ERROR: u16 = 0; // (object_id: uint, code: uint, message: string)
@@ -202,8 +203,22 @@ impl Connection {
                 return Ok(None); // Rest of the message hasn't arrived yet
             }
 
-            let body: Vec<u8> = self.in_bytes.drain(..size).skip(HEADER_BYTES).collect();
-            let mut event = Event { object_id, opcode, body, pos: 0 };
+            let body_len = size - HEADER_BYTES;
+            if body_len > EVENT_BODY_MAX_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("event body of {body_len} bytes is over our {EVENT_BODY_MAX_BYTES} byte limit"),
+                ));
+            }
+            let mut event = Event {
+                object_id,
+                opcode,
+                body: [0; EVENT_BODY_MAX_BYTES],
+                body_len,
+                pos: 0,
+            };
+            event.body[..body_len].copy_from_slice(&self.in_bytes[HEADER_BYTES..size]);
+            self.in_bytes.drain(..size);
 
             if object_id == DISPLAY_ID {
                 match opcode {
@@ -317,13 +332,14 @@ impl Drop for Request<'_> {
     }
 }
 
-/// A received message. Read its args in the order the protocol lists them. The body is a copy, so an Event can be
-/// held while sending more requests.
+/// A received message. Read its args in the order the protocol lists them. The body is a copy (kept inline, so no
+/// heap allocation), so an Event can be held while sending more requests.
 pub struct Event {
     pub object_id: u32,
     pub opcode: u16,
-    body: Vec<u8>,
-    pos: usize, // Next unread byte of body
+    body: [u8; EVENT_BODY_MAX_BYTES],
+    body_len: usize, // Only body[..body_len] is meaningful
+    pos: usize,      // Next unread byte of body
 }
 
 impl Event {
@@ -334,7 +350,7 @@ impl Event {
 
     // These panic if the body is shorter than expected, which would mean our opcode/signature table is wrong
     pub fn read_uint(&mut self) -> u32 {
-        let value = read_u32(&self.body[self.pos..]);
+        let value = read_u32(&self.body[self.pos..self.body_len]);
         self.pos += 4;
         value
     }
@@ -347,15 +363,16 @@ impl Event {
         self.read_uint()
     }
 
-    pub fn read_string(&mut self) -> String {
+    /// Borrows the string from the event body. Invalid utf8 (which the protocol forbids) reads as ""
+    pub fn read_string(&mut self) -> &str {
         let len_with_nul = self.read_uint() as usize;
         if len_with_nul == 0 {
-            return String::new(); // A null string (only legal for args marked allow-null)
+            return ""; // A null string (only legal for args marked allow-null)
         }
-        let text_bytes = &self.body[self.pos..self.pos + len_with_nul - 1];
-        let text = String::from_utf8_lossy(text_bytes).into_owned();
+        let text_start = self.pos;
         self.pos += padded_len(len_with_nul);
-        text
+        let text_bytes = &self.body[text_start..text_start + len_with_nul - 1];
+        std::str::from_utf8(text_bytes).unwrap_or("")
     }
 }
 
