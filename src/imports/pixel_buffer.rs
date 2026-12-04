@@ -198,13 +198,13 @@ impl PixelBuffer {
         };
         self.record_debug_drawn_local(clip_rect);
 
-        // Draw the first row pixel-by-pixel
+        // Draw the first row, a whole pixel at a time (as u32s)
+        // Note: The cast is aligned, since the buffer is page-aligned and the span starts on a pixel boundary
         let row_bytes = self.get_row_bytes();
         let first_start = (clip_rect.y * self.width + clip_rect.x) as usize * BYTES_PER_PIXEL;
         let first_end = (clip_rect.y * self.width + clip_rect.right()) as usize * BYTES_PER_PIXEL;
-        for pixel in self.pixels[first_start..first_end].chunks_exact_mut(BYTES_PER_PIXEL) {
-            pixel.copy_from_slice(&color_bgra);
-        }
+        bytemuck::cast_slice_mut::<u8, u32>(&mut self.pixels[first_start..first_end])
+            .fill(u32::from_ne_bytes(color_bgra));
 
         // Copy that row's span into the remaining rows (a memcpy, ~1.7x faster than drawing each row)
         for row_idx in 1..clip_rect.h as usize {
