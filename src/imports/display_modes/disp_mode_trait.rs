@@ -130,7 +130,7 @@ pub trait Mode {
     /// Note: By default this re-draws the whole header. Modes can override it to only touch the parts that changed
     fn update_header(&mut self, renderer: &mut Renderer) {
         self.draw_header(renderer);
-        renderer.add_damage(self.get_content_regions().header_rect);
+        renderer.overlay.add_damage(self.get_content_regions().header_rect);
     }
 
     /// How many list rows currently have something to draw (never more than fit on screen)

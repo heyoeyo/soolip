@@ -142,7 +142,7 @@ fn reset_stale_gaps(
         .filter(|&gap_idx| !is_highlighted_gap(gap_idx))
     {
         renderer.redraw_list_gap(regions, gap_idx, num_new_rows);
-        renderer.add_damage(regions.get_list_gap_rect(gap_idx));
+        renderer.overlay.add_damage(regions.get_list_gap_rect(gap_idx));
     }
 }
 
@@ -303,7 +303,7 @@ mod tests {
             let row_rect = self.regions.get_list_row_rect(slot);
             let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
             let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-            let changed_rect = renderer.row_ink_slots[slot][0].redraw(&mut renderer.overlay_buffer, |buffer| {
+            let changed_rect = renderer.row_ink_slots[slot][0].redraw(&mut renderer.overlay.buffer, |buffer| {
                 renderer.list_text.draw_text(
                     buffer,
                     &format!("test row {}", self.row_ids[row_idx]),
@@ -312,7 +312,7 @@ mod tests {
                     Overflow::Clip,
                 )
             });
-            renderer.add_damage_opt(changed_rect);
+            renderer.overlay.add_damage_opt(changed_rect);
         }
     }
 
@@ -334,7 +334,7 @@ mod tests {
     /// Asserts every pixel that differs between `old_pixels` and the renderer's buffer is inside its damage rects
     fn assert_changes_are_damaged(renderer: &Renderer, old_pixels: &[u8], context_str: &str) {
         assert_eq!(
-            renderer.find_undamaged_change(old_pixels),
+            renderer.overlay.find_undamaged_change(old_pixels),
             None,
             "a changed pixel is outside the damage when moving {context_str}"
         );
@@ -362,7 +362,7 @@ mod tests {
                 // Draw the old selection, then redraw just the change
                 let (mut renderer, mut mode) = make_renderer_and_mode(old_selection);
                 mode.draw_all(&mut renderer, &UserTextInput::new());
-                let old_pixels = renderer.overlay_buffer.pixels.to_vec();
+                let old_pixels = renderer.overlay.buffer.pixels.to_vec();
                 let old_row_keys = mode.collect_row_keys();
                 renderer.clear_damage();
                 mode.selection = new_selection;
@@ -378,7 +378,7 @@ mod tests {
                 expected_mode.draw_all(&mut expected_renderer, &UserTextInput::new());
 
                 assert!(
-                    renderer.overlay_buffer.pixels[..] == expected_renderer.overlay_buffer.pixels[..],
+                    renderer.overlay.buffer.pixels[..] == expected_renderer.overlay.buffer.pixels[..],
                     "pixels differ after moving selection from {:?} to {new_row_idx}",
                     old_selection.get_selected()
                 );
@@ -405,7 +405,7 @@ mod tests {
             let div_rect = regions
                 .get_list_gap_rect(gap_idx)
                 .inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
-            let overlay = &mut expected_renderer.overlay_buffer;
+            let overlay = &mut expected_renderer.overlay.buffer;
             let (origin_x, origin_y) = overlay.get_origin();
             let local_rect = Rect::new((div_rect.x - origin_x, div_rect.y - origin_y), (div_rect.w, div_rect.h));
             let overlay_wh = overlay.get_wh();
@@ -421,11 +421,11 @@ mod tests {
 
         // Note: Every gap should have a divider here, otherwise this wouldn't be testing much
         assert!(
-            renderer.overlay_buffer.pixels[..]
-                != make_renderer_and_mode(ListSelection::new()).0.overlay_buffer.pixels[..]
+            renderer.overlay.buffer.pixels[..]
+                != make_renderer_and_mode(ListSelection::new()).0.overlay.buffer.pixels[..]
         );
         assert!(
-            renderer.overlay_buffer.pixels[..] == expected_renderer.overlay_buffer.pixels[..],
+            renderer.overlay.buffer.pixels[..] == expected_renderer.overlay.buffer.pixels[..],
             "copied dividers differ from hatched ones"
         );
     }
@@ -454,7 +454,7 @@ mod tests {
                 (
                     selection,
                     row_keys,
-                    renderer.overlay_buffer.pixels.to_vec(),
+                    renderer.overlay.buffer.pixels.to_vec(),
                     renderer.row_ink_slots.clone(),
                 )
             })
@@ -463,7 +463,7 @@ mod tests {
         // Go from each frame to each other one with a partial redraw, and compare to the full draw
         for (old_idx, (old_selection, old_row_keys, old_pixels, old_slots)) in frames.iter().enumerate() {
             for (new_idx, (new_selection, _, expected_pixels, _)) in frames.iter().enumerate() {
-                renderer.overlay_buffer.pixels.copy_from_slice(old_pixels);
+                renderer.overlay.buffer.pixels.copy_from_slice(old_pixels);
                 renderer.row_ink_slots.clone_from(old_slots);
                 renderer.clear_damage();
                 mode.selection = *new_selection;
@@ -472,7 +472,7 @@ mod tests {
                 let (old_row_idx, new_row_idx) = (row_idxs[old_idx], row_idxs[new_idx]);
                 num_scrolled += (new_selection.get_scroll() != old_selection.get_scroll()) as usize;
                 assert!(
-                    renderer.overlay_buffer.pixels[..] == expected_pixels[..],
+                    renderer.overlay.buffer.pixels[..] == expected_pixels[..],
                     "pixels differ after moving selection from {old_row_idx} to {new_row_idx}"
                 );
                 assert_changes_are_damaged(&renderer, old_pixels, &format!("{old_row_idx} to {new_row_idx}"));
@@ -577,7 +577,7 @@ mod tests {
                     row_ids.clone(),
                     selection,
                     row_keys,
-                    renderer.overlay_buffer.pixels.to_vec(),
+                    renderer.overlay.buffer.pixels.to_vec(),
                     renderer.row_ink_slots.clone(), // Part of a frame's state, like its pixels
                 ));
             }
@@ -586,7 +586,7 @@ mod tests {
         // Go from each frame to each other one with a partial redraw, and compare to the full draw
         for (old_ids, old_selection, old_row_keys, old_pixels, old_slots) in &frames {
             for (new_ids, new_selection, _, expected_pixels, _) in &frames {
-                renderer.overlay_buffer.pixels.copy_from_slice(old_pixels);
+                renderer.overlay.buffer.pixels.copy_from_slice(old_pixels);
                 renderer.row_ink_slots.clone_from(old_slots);
                 renderer.clear_damage();
                 mode.row_ids = new_ids.clone();
@@ -596,7 +596,7 @@ mod tests {
                 let context_str = format!("changing {old_ids:?} to {new_ids:?}");
                 assert_changes_are_damaged(&renderer, old_pixels, &context_str);
                 assert!(
-                    renderer.overlay_buffer.pixels[..] == expected_pixels[..],
+                    renderer.overlay.buffer.pixels[..] == expected_pixels[..],
                     "pixels differ after {context_str}"
                 );
             }

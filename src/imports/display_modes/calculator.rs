@@ -69,7 +69,7 @@ impl CalculatorMode {
             self.preview_state.is_invalid(),
         );
         renderer.list_text.draw_text_center(
-            &mut renderer.overlay_buffer,
+            &mut renderer.overlay.buffer,
             self.preview_state.get_preview_text(),
             text_rect,
             txt_color,
@@ -126,12 +126,12 @@ fn draw_history_row(
     // Draw equals sign to indicate separation between expression & results
     if parts.contains(RowParts::STATIC) {
         let changed_rect =
-            renderer.row_ink_slots[row_slot][EQUALS_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+            renderer.row_ink_slots[row_slot][EQUALS_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
                 renderer
                     .list_text_small
                     .draw_text_center(buffer, "=", equals_rect, sconf::DIM_TXT_BGR)
             });
-        renderer.add_damage_opt(changed_rect);
+        renderer.overlay.add_damage_opt(changed_rect);
     }
     if !parts.contains(RowParts::TEXT) {
         return;
@@ -140,16 +140,16 @@ fn draw_history_row(
     // Draw expression on the left (truncate if too long)
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     let expr_changed_rect =
-        renderer.row_ink_slots[row_slot][EXPR_INK_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        renderer.row_ink_slots[row_slot][EXPR_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer
                 .list_text_small
                 .draw_text(buffer, expr_str, expr_rect, txt_color, Overflow::EllipsisRight)
         });
-    renderer.add_damage_opt(expr_changed_rect);
+    renderer.overlay.add_damage_opt(expr_changed_rect);
 
     // Draw calculation result on the right
     let result_changed_rect =
-        renderer.row_ink_slots[row_slot][RESULT_INK_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        renderer.row_ink_slots[row_slot][RESULT_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer.list_text_small.draw_text_right(
                 buffer,
                 result_str,
@@ -158,7 +158,7 @@ fn draw_history_row(
                 Overflow::EllipsisRight,
             )
         });
-    renderer.add_damage_opt(result_changed_rect);
+    renderer.overlay.add_damage_opt(result_changed_rect);
 }
 
 impl Mode for CalculatorMode {
@@ -215,7 +215,8 @@ impl Mode for CalculatorMode {
     fn draw_header(&mut self, renderer: &mut Renderer) {
         // Fill in background, then the text
         renderer
-            .overlay_buffer
+            .overlay
+            .buffer
             .fill_rect(self.layout.preview_rect, calcconf::PREVIEW_BG_BGRA);
         self.draw_preview_text(renderer);
 
@@ -232,7 +233,7 @@ impl Mode for CalculatorMode {
         let Some(last) = &self.last_drawn_preview else {
             // Nothing is known to be on screen yet, so do it in full
             self.draw_header(renderer);
-            renderer.add_damage(self.layout.preview_rect);
+            renderer.overlay.add_damage(self.layout.preview_rect);
             return;
         };
         if last.text_str == self.preview_state.get_preview_text() && last.is_invalid == self.preview_state.is_invalid()
@@ -243,9 +244,9 @@ impl Mode for CalculatorMode {
         // Clear everything the old and new text touch, then draw the new text
         let dirty_rect = last.dirty_rect.get_union(self.get_preview_dirty_rect(renderer));
         let clear_rect = dirty_rect.get_clipped(self.layout.preview_rect);
-        renderer.overlay_buffer.fill_rect(clear_rect, calcconf::PREVIEW_BG_BGRA);
+        renderer.overlay.buffer.fill_rect(clear_rect, calcconf::PREVIEW_BG_BGRA);
         self.draw_preview_text(renderer);
-        renderer.add_damage(dirty_rect);
+        renderer.overlay.add_damage(dirty_rect);
 
         self.last_drawn_preview = Some(LastDrawnPreview {
             text_str: self.preview_state.get_preview_text().to_string(),
@@ -327,7 +328,7 @@ mod tests {
             "(1+2)",
         ];
         for expr_str in expressions {
-            let old_pixels = renderer.overlay_buffer.pixels.to_vec();
+            let old_pixels = renderer.overlay.buffer.pixels.to_vec();
             renderer.clear_damage();
             let old_text = mode.preview_state.get_preview_text().to_string();
             mode.preview_state = CalcPreviewState::for_expression(expr_str);
@@ -339,18 +340,18 @@ mod tests {
             expected_mode.preview_state = CalcPreviewState::for_expression(expr_str);
             expected_mode.draw_header(&mut expected_renderer);
             assert!(
-                renderer.overlay_buffer.pixels[..] == expected_renderer.overlay_buffer.pixels[..],
+                renderer.overlay.buffer.pixels[..] == expected_renderer.overlay.buffer.pixels[..],
                 "update to '{expr_str}' doesn't match a full draw"
             );
 
             // Every changed pixel has to be damaged, and no damage reaches outside the preview box's height
-            let damage_rects = renderer.get_damage_rects();
+            let damage_rects = renderer.overlay.get_damage_rects();
             let preview_rect = mode.layout.preview_rect;
             for rect in damage_rects.iter() {
                 assert!(rect.y >= preview_rect.y && rect.bottom() <= preview_rect.bottom());
             }
             assert_eq!(
-                renderer.find_undamaged_change(&old_pixels),
+                renderer.overlay.find_undamaged_change(&old_pixels),
                 None,
                 "a pixel changed but isn't damaged"
             );

@@ -7,6 +7,7 @@ use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer, draw_hatched_pattern};
 use imports::rendering::background::Background;
+use imports::rendering::overlay::OverlayLayer;
 use imports::text_rendering::{InkSlot, Overflow, TextDrawer, TextFonts};
 use imports::user_input::UserTextInput;
 
@@ -43,14 +44,14 @@ struct DrawnQuery {
 
 /// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
 /// that are shared by every mode. The fields are public so a mode can draw its own list area with
-/// them, e.g. `renderer.list_text.draw_text(&mut renderer.overlay_buffer, ...)`.
+/// them, e.g. `renderer.list_text.draw_text(&mut renderer.overlay.buffer, ...)`.
 /// The window is drawn as three layers. `background` is the whole window and holds what never changes (window and band
 /// fills, dividers, the border). The selection highlight is a separate layer above it that's filled once and then only
-/// moved (see `get_highlight_xy`). `overlay_buffer` is drawn over both, covering just the inside of the border, and is
-/// transparent wherever nothing is drawn, so "erasing" there means clearing to transparent
+/// moved (see `get_highlight_xy`). `overlay` is drawn over both, covering just the inside of the border (see
+/// `OverlayLayer`)
 pub struct Renderer {
     background: Background,
-    pub overlay_buffer: PixelBuffer,
+    pub overlay: OverlayLayer,
     pub input_text: TextDrawer,
     pub footer_text: TextDrawer,
     pub list_text: TextDrawer,
@@ -64,9 +65,6 @@ pub struct Renderer {
     footer_r_slot: InkSlot,      // The right side of the footer where stats are drawn
     pub row_ink_slots: Vec<[InkSlot; NUM_ROW_INK_PARTS]>, /* Per visible list row, where each part of its
                                   * text is */
-    damage_rects: Vec<Rect>, // Parts of the overlay layer changed since the last present
-    is_full_damage: bool,    /* True once the whole overlay layer is damaged (so `damage_rects` is just
-                              * that rect) */
     highlight_xy: Option<(i32, i32)>, // Where the highlight layer goes (it's drawn once, at startup, then only moved)
     caret_xy: Option<(i32, i32)>,     // Where the caret layer goes (None when it's hidden). Also never redrawn
     drawn_query: Option<DrawnQuery>,  // None until the input box is first drawn
@@ -109,7 +107,7 @@ impl Renderer {
 
         Self {
             background,
-            overlay_buffer,
+            overlay: OverlayLayer::new(overlay_buffer),
             input_text,
             footer_text,
             list_text,
@@ -122,8 +120,6 @@ impl Renderer {
             footer_l_slot: InkSlot::default(),
             footer_r_slot: InkSlot::default(),
             row_ink_slots: vec![Default::default(); sconf::NUM_ROWS],
-            damage_rects: Vec::with_capacity(8),
-            is_full_damage: false,
             highlight_xy: None,
             caret_xy: None,
             drawn_query: None,
@@ -141,70 +137,14 @@ impl Renderer {
         Self::new(bg_buffer, overlay_buffer, highlight_buffer, caret_buffer, layout)
     }
 
-    /// The first pixel (in window coordinates) of the overlay layer that differs from `old_pixels` (a copy of its
-    /// pixels from earlier) without being inside the damage, if there is one
-    /// Note: This is the dangerous failure mode of damage tracking (changed pixels that never reach the screen)
-    #[cfg(test)]
-    pub fn find_undamaged_change(&self, old_pixels: &[u8]) -> Option<(i32, i32)> {
-        let buffer_rect = self.overlay_buffer.get_rect();
-        let row_len = buffer_rect.w as usize * BYTES_PER_PIXEL;
-        let new_rows = self.overlay_buffer.pixels.chunks_exact(row_len);
-        for (row_idx, (old_row, new_row)) in old_pixels.chunks_exact(row_len).zip(new_rows).enumerate() {
-            // Note: Whole unchanged rows are skipped with a fast compare, since nearly everything is unchanged
-            if old_row == new_row {
-                continue;
-            }
-            let pixel_pairs = old_row
-                .chunks_exact(BYTES_PER_PIXEL)
-                .zip(new_row.chunks_exact(BYTES_PER_PIXEL));
-            for (col_idx, (old_px, new_px)) in pixel_pairs.enumerate() {
-                let xy = (buffer_rect.x + col_idx as i32, buffer_rect.y + row_idx as i32);
-                if old_px != new_px && !self.damage_rects.iter().any(|rect| rect.contains_xy(xy)) {
-                    return Some(xy);
-                }
-            }
-        }
-        None
-    }
-
-    /// Marks a part of the overlay layer as changed (in window coordinates), so the compositor knows to re-read it on
-    /// the next present
-    /// Note: Pixels written without being damaged may not show up on screen. Over-damaging is always safe
-    /// Rects that lie inside one that's already damaged are skipped (e.g. a row's text after its whole list area)
-    pub fn add_damage(&mut self, rect: Rect) {
-        if !self.is_full_damage && !self.damage_rects.iter().any(|damaged| damaged.contains_rect(rect)) {
-            self.damage_rects.push(rect);
-        }
-    }
-
-    /// Like `add_damage`, but does nothing for None (e.g. the area a text slot reports when it drew & cleared nothing)
-    pub fn add_damage_opt(&mut self, rect: Option<Rect>) {
-        if let Some(rect) = rect {
-            self.add_damage(rect);
-        }
-    }
-
-    /// Marks the whole overlay layer as changed (replacing any smaller rects, which it covers)
-    pub fn add_full_damage(&mut self) {
-        self.damage_rects.clear();
-        self.damage_rects.push(self.overlay_buffer.get_rect());
-        self.is_full_damage = true;
-    }
-
-    /// The parts of the overlay layer changed since the last `clear_damage`
-    pub fn get_damage_rects(&self) -> &[Rect] {
-        &self.damage_rects
-    }
-
     /// The parts of the background layer changed since the last `clear_damage`
     pub fn get_bg_damage_rects(&self) -> &[Rect] {
         self.background.get_damage_rects()
     }
 
-    /// Forgets the recorded damage (call once it's been handed to the compositor)
+    /// Forgets the recorded damage of both layers (call once it's been handed to the compositor)
     pub fn clear_damage(&mut self) {
-        self.damage_rects.clear();
-        self.is_full_damage = false;
+        self.overlay.clear_damage();
         self.background.clear_damage();
     }
 
@@ -214,9 +154,9 @@ impl Renderer {
     pub fn draw_shared_background(&mut self, is_focused: bool) {
         // Note: The very first draw skips the clear, since the buffer starts out transparent
         if self.background.is_drawn() {
-            self.overlay_buffer.clear_rect(self.overlay_buffer.get_rect());
+            self.overlay.buffer.clear_rect(self.overlay.buffer.get_rect());
         }
-        self.add_full_damage();
+        self.overlay.add_full_damage();
         self.query_slot.forget();
         self.footer_l_slot.forget();
         self.footer_r_slot.forget();
@@ -236,8 +176,8 @@ impl Renderer {
     ) {
         // Text box: a full-width band of rows near the top. Its background is part of the static background, so this
         // just clears whatever was drawn over it
-        self.overlay_buffer.clear_rect(self.layout.input);
-        self.add_damage(self.layout.input);
+        self.overlay.buffer.clear_rect(self.layout.input);
+        self.overlay.add_damage(self.layout.input);
         self.query_slot.forget(); // The band's clear covered whatever it drew
 
         // Draw indicator icon for current mode (next to query input)
@@ -245,14 +185,15 @@ impl Renderer {
         match mode_indicator {
             ModeIndicator::Glyph(glyph_str) => {
                 self.input_text.draw_text_center(
-                    &mut self.overlay_buffer,
+                    &mut self.overlay.buffer,
                     glyph_str,
                     icon_rect,
                     sconf::MODE_INDICATOR_BGR,
                 );
             }
             ModeIndicator::Icon { pixels, size_px, tint_bgr } => {
-                self.overlay_buffer
+                self.overlay
+                    .buffer
                     .draw_icon_tinted(pixels, size_px, icon_rect, tint_bgr);
             }
         }
@@ -313,11 +254,11 @@ impl Renderer {
         };
 
         let query_txt_rect = self.layout.input_regions.text;
-        let changed_rect = self.query_slot.redraw(&mut self.overlay_buffer, |buffer| {
+        let changed_rect = self.query_slot.redraw(&mut self.overlay.buffer, |buffer| {
             self.input_text
                 .draw_text(buffer, text, query_txt_rect, txt_color, Overflow::ClipToRect)
         });
-        self.add_damage_opt(changed_rect);
+        self.overlay.add_damage_opt(changed_rect);
 
         let drawn = self.drawn_query.get_or_insert_with(Default::default);
         drawn.text.clear();
@@ -328,8 +269,8 @@ impl Renderer {
     /// centered in the input row, with its text centered. Remembers what is now shown
     fn draw_query_badge(&mut self, input_badge: Option<InputBadge>) {
         let slot_rect = self.layout.input_regions.badge;
-        self.overlay_buffer.clear_rect(slot_rect);
-        self.add_damage(slot_rect);
+        self.overlay.buffer.clear_rect(slot_rect);
+        self.overlay.add_damage(slot_rect);
 
         if let Some(badge) = input_badge {
             let badge_rect = Rect {
@@ -337,9 +278,9 @@ impl Renderer {
                 h: sconf::INPUT_BADGE_HEIGHT,
                 ..slot_rect
             };
-            self.overlay_buffer.fill_rect(badge_rect, badge.bg_color_bgra);
+            self.overlay.buffer.fill_rect(badge_rect, badge.bg_color_bgra);
             self.footer_text.draw_text_center(
-                &mut self.overlay_buffer,
+                &mut self.overlay.buffer,
                 badge.text_str,
                 badge_rect,
                 badge.txt_color_bgr,
@@ -370,7 +311,7 @@ impl Renderer {
     /// Note: The highlight also covers the dividers above & below the row, so those are cleared too. De-selecting a
     /// row means re-drawing them with `redraw_list_gap`
     pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
-        self.overlay_buffer.clear_rect(row_rect);
+        self.overlay.buffer.clear_rect(row_rect);
         self.update_list_row_highlight(row_rect, is_selected);
     }
 
@@ -381,9 +322,11 @@ impl Renderer {
     pub fn update_list_row_highlight(&mut self, row_rect: Rect, is_selected: bool) {
         let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
         if is_selected && sconf::DRAW_SELECTION_HIGHLIGHT {
-            self.overlay_buffer
+            self.overlay
+                .buffer
                 .clear_rect(Rect { y: row_rect.y - div_thickness, h: div_thickness, ..row_rect });
-            self.overlay_buffer
+            self.overlay
+                .buffer
                 .clear_rect(Rect { y: row_rect.bottom(), h: div_thickness, ..row_rect });
             self.highlight_xy = Some((row_rect.x, row_rect.y - div_thickness));
         } else if self.highlight_xy.is_some_and(|(_, y)| y + div_thickness == row_rect.y) {
@@ -407,7 +350,7 @@ impl Renderer {
         if (1..=num_rows).contains(&gap_idx) && self.has_list_divider(regions, gap_idx) {
             self.copy_list_divider(regions, gap_idx);
         } else {
-            self.overlay_buffer.clear_rect(regions.get_list_gap_rect(gap_idx));
+            self.overlay.buffer.clear_rect(regions.get_list_gap_rect(gap_idx));
         }
     }
 
@@ -425,15 +368,16 @@ impl Renderer {
         if self.list_div_pixels.len() != expected_len {
             self.list_div_pixels = build_divider_strip(gap_rect.w);
         }
-        self.overlay_buffer
+        self.overlay
+            .buffer
             .copy_pixels_in(&self.list_div_pixels, gap_rect.w, (gap_rect.x, gap_rect.y));
     }
 
     /// Clears everything under the header (the list's rows, dividers and insets) back to the window background
     pub fn clear_list_area(&mut self, regions: &ContentRegions) {
         let list_area = self.get_list_area_rect(regions);
-        self.overlay_buffer.clear_rect(list_area);
-        self.add_damage(list_area);
+        self.overlay.buffer.clear_rect(list_area);
+        self.overlay.add_damage(list_area);
         self.highlight_xy = None; // The rows that follow set it again if one is selected
         self.forget_all_row_ink();
     }
@@ -441,7 +385,8 @@ impl Renderer {
     /// Marks the text remembered for the row in visible slot `slot` as changed (for when it's about to be cleared)
     pub fn damage_row_ink(&mut self, slot: usize) {
         for part in 0..NUM_ROW_INK_PARTS {
-            self.add_damage_opt(self.row_ink_slots[slot][part].get_ink_rect());
+            self.overlay
+                .add_damage_opt(self.row_ink_slots[slot][part].get_ink_rect());
         }
     }
 
@@ -464,15 +409,16 @@ impl Renderer {
         // Clear the destination's old content, then copy over the source's
         for part in 0..NUM_ROW_INK_PARTS {
             if let Some(old_ink) = self.row_ink_slots[to_slot][part].get_ink_rect() {
-                self.overlay_buffer.clear_rect(old_ink);
-                self.add_damage(old_ink);
+                self.overlay.buffer.clear_rect(old_ink);
+                self.overlay.add_damage(old_ink);
             }
         }
         for part in 0..NUM_ROW_INK_PARTS {
             if let Some(ink) = self.row_ink_slots[from_slot][part].get_ink_rect() {
-                self.overlay_buffer
+                self.overlay
+                    .buffer
                     .copy_rect_rows(ink.x, ink.w, ink.h, ink.y, ink.y + dy);
-                self.add_damage(Rect { y: ink.y + dy, ..ink });
+                self.overlay.add_damage(Rect { y: ink.y + dy, ..ink });
             }
         }
         self.move_row_ink(regions, from_slot, to_slot);
@@ -489,8 +435,8 @@ impl Renderer {
     /// moved onto or off the row, but its own pixels weren't touched). Nothing changes there if there's no highlight
     pub fn add_list_gaps_damage(&mut self, regions: &ContentRegions, slot: usize) {
         if sconf::DRAW_SELECTION_HIGHLIGHT {
-            self.add_damage(regions.get_list_gap_rect(slot));
-            self.add_damage(regions.get_list_gap_rect(slot + 1));
+            self.overlay.add_damage(regions.get_list_gap_rect(slot));
+            self.overlay.add_damage(regions.get_list_gap_rect(slot + 1));
         }
     }
 
@@ -499,7 +445,7 @@ impl Renderer {
     pub fn add_list_row_damage(&mut self, regions: &ContentRegions, slot: usize) {
         let gap_above_rect = regions.get_list_gap_rect(slot);
         let gap_below_rect = regions.get_list_gap_rect(slot + 1);
-        self.add_damage(Rect {
+        self.overlay.add_damage(Rect {
             h: gap_below_rect.bottom() - gap_above_rect.y,
             ..gap_above_rect
         });
@@ -519,18 +465,18 @@ impl Renderer {
     /// Note: Does nothing if no footer text is drawn. The diagnostic area isn't covered by this (see
     /// `draw_footer_stat`)
     pub fn clear_footer(&mut self) {
-        let cleared_rect = self.footer_l_slot.clear(&mut self.overlay_buffer);
-        self.add_damage_opt(cleared_rect);
+        let cleared_rect = self.footer_l_slot.clear(&mut self.overlay.buffer);
+        self.overlay.add_damage_opt(cleared_rect);
     }
 
     /// Helper used to draw text into the footer (replacing any footer text drawn before)
     pub fn draw_footer_text(&mut self, text: &str, color_bgr: [u8; 3], overflow: Overflow) {
         let footer_rect = self.layout.footer_left;
-        let changed_rect = self.footer_l_slot.redraw(&mut self.overlay_buffer, |buffer| {
+        let changed_rect = self.footer_l_slot.redraw(&mut self.overlay.buffer, |buffer| {
             self.footer_text
                 .draw_text(buffer, text, footer_rect, color_bgr, overflow)
         });
-        self.add_damage_opt(changed_rect);
+        self.overlay.add_damage_opt(changed_rect);
     }
 
     /// Prints how many glyphs each font size has cached, and their bitmap bytes, if enabled in the config.
@@ -567,7 +513,7 @@ impl Renderer {
                 let _ = write!(&mut self.scratch_string, "{}us", stat_start.elapsed().as_micros());
             }
             let stat_rect = self.layout.footer_right;
-            let changed_rect = self.footer_r_slot.redraw(&mut self.overlay_buffer, |buffer| {
+            let changed_rect = self.footer_r_slot.redraw(&mut self.overlay.buffer, |buffer| {
                 self.footer_text.draw_text_right(
                     buffer,
                     &self.scratch_string,
@@ -576,7 +522,7 @@ impl Renderer {
                     Overflow::Clip,
                 )
             });
-            self.add_damage_opt(changed_rect);
+            self.overlay.add_damage_opt(changed_rect);
         }
     }
 }
@@ -728,14 +674,14 @@ mod tests {
         for (step_num, step) in steps.iter().enumerate() {
             step(&mut input);
             let badge = (step_num % 4 == 3).then_some(BADGE); // Comes and goes
-            let pixels_before = partial.overlay_buffer.pixels.to_vec();
+            let pixels_before = partial.overlay.buffer.pixels.to_vec();
             partial.clear_damage();
             partial.update_query_text(&input, "type here", badge);
 
             reference.draw_query_area(&input, mode_indicator, "type here", badge);
-            let pixels_after = &partial.overlay_buffer.pixels[..];
+            let pixels_after = &partial.overlay.buffer.pixels[..];
             assert!(
-                pixels_after == &reference.overlay_buffer.pixels[..],
+                pixels_after == &reference.overlay.buffer.pixels[..],
                 "step {step_num} ({:?}): partial redraw differs from a full one",
                 input.as_str()
             );
@@ -750,7 +696,7 @@ mod tests {
             // Note: Text running past the box's right edge is clipped by the overlay layer's edge (it can't reach the
             // border, which is in the background layer)
             assert_eq!(
-                partial.find_undamaged_change(&pixels_before),
+                partial.overlay.find_undamaged_change(&pixels_before),
                 None,
                 "step {step_num}: a changed pixel isn't damaged"
             );

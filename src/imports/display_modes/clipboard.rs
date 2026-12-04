@@ -44,7 +44,7 @@ fn draw_clipboard_icon(
     // Note: The icon is centered in the same slot the app icons use, so the text lines up
     let kind_icon = ui_icons.get_kind_icon(kind);
     let icon_size_px = kind_icon.get_size_px();
-    let changed_rect = renderer.row_ink_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+    let changed_rect = renderer.row_ink_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
         Some(buffer.draw_icon_tinted(
             kind_icon.get_pixels(),
             icon_size_px,
@@ -52,7 +52,7 @@ fn draw_clipboard_icon(
             cbconf::KIND_ICON_TINT_BGR,
         ))
     });
-    renderer.add_damage_opt(changed_rect);
+    renderer.overlay.add_damage_opt(changed_rect);
 }
 
 /// Draws the single-line preview of a clipboard entry through the row's preview slot, which clears the old preview
@@ -75,12 +75,12 @@ fn draw_clipboard_text(
     // Draw entry text in selected/unselected color
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     let changed_rect =
-        renderer.row_ink_slots[row_slot][PREVIEW_INK_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        renderer.row_ink_slots[row_slot][PREVIEW_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer
                 .list_text_small
                 .draw_text(buffer, preview_str, text_rect, txt_color, overflow)
         });
-    renderer.add_damage_opt(changed_rect);
+    renderer.overlay.add_damage_opt(changed_rect);
 }
 
 const EMPTY_FAVORITES_HINT_STR: &str = "Use Ctrl+S to save entries to favorites";
@@ -547,13 +547,13 @@ impl ClipboardMode {
     fn draw_tab(&self, renderer: &mut Renderer, tab_idx: usize) {
         let tab = ClipboardTab::TABS[tab_idx];
         let tab_rect = self.get_tab_rect(tab_idx);
-        renderer.overlay_buffer.fill_rect(tab_rect, cbconf::TAB_BAR_BG_BGRA);
+        renderer.overlay.buffer.fill_rect(tab_rect, cbconf::TAB_BAR_BG_BGRA);
 
         // Draw the active tab's highlight
         let is_tab_selected = tab == self.active_tab;
         if is_tab_selected {
-            renderer.overlay_buffer.fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_BGRA);
-            renderer.overlay_buffer.draw_rect_outline(
+            renderer.overlay.buffer.fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_BGRA);
+            renderer.overlay.buffer.draw_rect_outline(
                 tab_rect,
                 cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
                 cbconf::TAB_FOCUSED_OUTLINE_BGRA,
@@ -574,10 +574,12 @@ impl ClipboardMode {
             let left_arrow = self.ui_icons.get_arrow_left_icon();
             let right_arrow = self.ui_icons.get_arrow_right_icon();
             renderer
-                .overlay_buffer
+                .overlay
+                .buffer
                 .draw_icon_tinted(left_arrow.get_pixels(), arrow_size_px, left_cell, txt_color);
             renderer
-                .overlay_buffer
+                .overlay
+                .buffer
                 .draw_icon_tinted(right_arrow.get_pixels(), arrow_size_px, right_cell, txt_color);
         }
 
@@ -585,13 +587,14 @@ impl ClipboardMode {
             Some(icon) => {
                 let icon_size_px = icon.get_size_px();
                 renderer
-                    .overlay_buffer
+                    .overlay
+                    .buffer
                     .draw_icon_tinted(icon.get_pixels(), icon_size_px, tab_rect, txt_color);
             }
             None => {
                 renderer
                     .list_text
-                    .draw_text_center(&mut renderer.overlay_buffer, tab.get_label(), tab_rect, txt_color);
+                    .draw_text_center(&mut renderer.overlay.buffer, tab.get_label(), tab_rect, txt_color);
             }
         }
     }
@@ -785,8 +788,8 @@ impl Mode for ClipboardMode {
     fn draw_header(&mut self, renderer: &mut Renderer) {
         // Draw a background behind all the tabs (to set them apart from the entry list)
         let header_rect = self.content_region.header_rect;
-        renderer.overlay_buffer.fill_rect(header_rect, cbconf::TAB_BAR_BG_BGRA);
-        renderer.overlay_buffer.fill_rect(
+        renderer.overlay.buffer.fill_rect(header_rect, cbconf::TAB_BAR_BG_BGRA);
+        renderer.overlay.buffer.fill_rect(
             Rect::new((header_rect.x, header_rect.bottom() - 1), (header_rect.w, 1)),
             cbconf::TAB_FOCUSED_OUTLINE_BGRA,
         );
@@ -802,7 +805,7 @@ impl Mode for ClipboardMode {
     fn update_header(&mut self, renderer: &mut Renderer) {
         let Some((drawn_tab, drawn_is_query_focused)) = self.last_drawn_tab else {
             self.draw_header(renderer);
-            renderer.add_damage(self.content_region.header_rect);
+            renderer.overlay.add_damage(self.content_region.header_rect);
             return;
         };
 
@@ -813,7 +816,7 @@ impl Mode for ClipboardMode {
             for (tab_idx, tab) in ClipboardTab::TABS.into_iter().enumerate() {
                 if tab == drawn_tab || tab == self.active_tab {
                     self.draw_tab(renderer, tab_idx);
-                    renderer.add_damage(self.get_tab_rect(tab_idx));
+                    renderer.overlay.add_damage(self.get_tab_rect(tab_idx));
                 }
             }
         }
@@ -1394,7 +1397,7 @@ mod tests {
                 mode.active_tab = old_tab;
                 mode.is_query_focused = old_is_query_focused;
                 mode.draw_header(&mut renderer);
-                let old_pixels = renderer.overlay_buffer.pixels.to_vec();
+                let old_pixels = renderer.overlay.buffer.pixels.to_vec();
                 renderer.clear_damage();
                 mode.active_tab = new_tab;
                 mode.is_query_focused = new_is_query_focused;
@@ -1409,20 +1412,23 @@ mod tests {
 
                 let context_str = format!("{old_tab:?}/{old_is_query_focused} to {new_tab:?}/{new_is_query_focused}");
                 assert!(
-                    renderer.overlay_buffer.pixels[..] == expected_renderer.overlay_buffer.pixels[..],
+                    renderer.overlay.buffer.pixels[..] == expected_renderer.overlay.buffer.pixels[..],
                     "pixels differ after updating {context_str}"
                 );
 
                 // Every changed pixel has to be inside the damage
                 assert_eq!(
-                    renderer.find_undamaged_change(&old_pixels),
+                    renderer.overlay.find_undamaged_change(&old_pixels),
                     None,
                     "a changed pixel isn't damaged when updating {context_str}"
                 );
 
                 // An unchanged state shouldn't damage anything
                 if (old_tab, old_is_query_focused) == (new_tab, new_is_query_focused) {
-                    assert!(renderer.get_damage_rects().is_empty(), "damage for an unchanged header");
+                    assert!(
+                        renderer.overlay.get_damage_rects().is_empty(),
+                        "damage for an unchanged header"
+                    );
                 }
             }
         }

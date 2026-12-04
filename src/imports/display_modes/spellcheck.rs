@@ -24,12 +24,12 @@ fn draw_spellcheck_row(renderer: &mut Renderer, row_slot: usize, row_rect: Rect,
 
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     let changed_rect =
-        renderer.row_ink_slots[row_slot][SUGGESTION_INK_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
+        renderer.row_ink_slots[row_slot][SUGGESTION_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer
                 .list_text
                 .draw_text_center(buffer, text_str, text_rect, txt_color)
         });
-    renderer.add_damage_opt(changed_rect);
+    renderer.overlay.add_damage_opt(changed_rect);
 }
 
 /// Spell-check mode: suggestions for the last word typed, where Enter copies the selected one.
