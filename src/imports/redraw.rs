@@ -104,11 +104,33 @@ impl RowParts {
 /// What to do with one visible list slot when the rows shown change (e.g. after a query filters the list)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RowAction {
-    Keep,            // Already on screen exactly as it should be
-    CopyFrom(usize), // On screen in this other slot, so the row's pixels can be copied over
-    Restyle,         // Same row, but its selection changed, so only its text needs re-drawing
-    Draw,            // Needs to be cleared and its content drawn
-    Clear,           // Was in use, but there's no row for it anymore
+    Keep,         // Already on screen exactly as it should be
+    CopyFrom(u8), // On screen in this other slot, so the row's pixels can be copied over
+    Restyle,      // Same row, but its selection changed, so only its text needs re-drawing
+    Draw,         // Needs to be cleared and its content drawn
+    Clear,        // Was in use, but there's no row for it anymore
+}
+
+/// One action per visible slot, held inline (no heap allocation) since there are at most `NUM_ROWS` slots.
+/// Derefs to the slice of actions that are in use
+#[derive(Clone, Copy, Debug)]
+pub struct RowPlan {
+    actions: [RowAction; sconf::NUM_ROWS],
+    len: usize,
+}
+
+impl std::ops::Deref for RowPlan {
+    type Target = [RowAction];
+
+    fn deref(&self) -> &[RowAction] {
+        &self.actions[..self.len]
+    }
+}
+
+impl<const N: usize> PartialEq<[RowAction; N]> for RowPlan {
+    fn eq(&self, other: &[RowAction; N]) -> bool {
+        **self == other[..]
+    }
 }
 
 /// Works out what each slot needs, given the row keys (see `Mode::get_row_key`) shown at the last draw and now
@@ -124,40 +146,48 @@ pub fn plan_row_updates(
     new_row_keys: &[Option<u32>],
     old_selected_slot: Option<usize>,
     new_selected_slot: Option<usize>,
-) -> Vec<RowAction> {
+) -> RowPlan {
     let mut is_moving_up: Option<bool> = None; // Set by the first copy
-    (0..old_row_keys.len().max(new_row_keys.len()))
-        .map(|slot| {
-            let Some(&new_key) = new_row_keys.get(slot) else {
-                return RowAction::Clear;
-            };
-            let Some(new_key) = new_key else {
-                return RowAction::Draw;
-            };
+    let mut plan_slot = |slot: usize| {
+        let Some(&new_key) = new_row_keys.get(slot) else {
+            return RowAction::Clear;
+        };
+        let Some(new_key) = new_key else {
+            return RowAction::Draw;
+        };
 
-            // Same row as before, in the same slot
-            let is_new_selected = Some(slot) == new_selected_slot;
-            if old_row_keys.get(slot) == Some(&Some(new_key)) {
-                let is_selection_changed = (Some(slot) == old_selected_slot) != is_new_selected;
-                return if is_selection_changed {
-                    RowAction::Restyle
-                } else {
-                    RowAction::Keep
-                };
-            }
-
-            // Same row as before, but in a different slot
-            let Some(old_slot) = old_row_keys.iter().position(|&old_key| old_key == Some(new_key)) else {
-                return RowAction::Draw;
+        // Same row as before, in the same slot
+        let is_new_selected = Some(slot) == new_selected_slot;
+        if old_row_keys.get(slot) == Some(&Some(new_key)) {
+            let is_selection_changed = (Some(slot) == old_selected_slot) != is_new_selected;
+            return if is_selection_changed {
+                RowAction::Restyle
+            } else {
+                RowAction::Keep
             };
-            let is_old_selected = Some(old_slot) == old_selected_slot;
-            let is_up = old_slot > slot;
-            if is_old_selected || is_new_selected || *is_moving_up.get_or_insert(is_up) != is_up {
-                return RowAction::Draw;
-            }
-            RowAction::CopyFrom(old_slot)
-        })
-        .collect()
+        }
+
+        // Same row as before, but in a different slot
+        let Some(old_slot) = old_row_keys.iter().position(|&old_key| old_key == Some(new_key)) else {
+            return RowAction::Draw;
+        };
+        let is_old_selected = Some(old_slot) == old_selected_slot;
+        let is_up = old_slot > slot;
+        if is_old_selected || is_new_selected || *is_moving_up.get_or_insert(is_up) != is_up {
+            return RowAction::Draw;
+        }
+        RowAction::CopyFrom(old_slot as u8) // Slots are always below NUM_ROWS
+    };
+
+    let len = old_row_keys.len().max(new_row_keys.len());
+    let mut plan = RowPlan {
+        actions: [RowAction::Keep; sconf::NUM_ROWS], // Unused slots are never exposed by the slice
+        len,
+    };
+    for slot in 0..len {
+        plan.actions[slot] = plan_slot(slot);
+    }
+    plan
 }
 
 /// Redraws only the list rows that differ from what was last drawn, after the list's contents changed (e.g. a query
@@ -216,7 +246,7 @@ pub fn redraw_list_rows(
         RowAction::CopyFrom(from_slot) => Some((slot, from_slot)),
         _ => None,
     });
-    let is_moving_down = first_copy.is_some_and(|(slot, from_slot)| from_slot < slot);
+    let is_moving_down = first_copy.is_some_and(|(slot, from_slot)| usize::from(from_slot) < slot);
     let copy_start = imports::config::debug::PRINT_ROW_TIMES.then(std::time::Instant::now);
     let mut num_copies = 0;
     for idx in 0..row_actions.len() {
@@ -226,7 +256,7 @@ pub fn redraw_list_rows(
             idx
         };
         if let RowAction::CopyFrom(from_slot) = row_actions[slot] {
-            renderer.copy_row_content(&regions, from_slot, slot);
+            renderer.copy_row_content(&regions, usize::from(from_slot), slot);
             num_copies += 1;
         }
     }
