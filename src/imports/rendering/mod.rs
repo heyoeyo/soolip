@@ -1,4 +1,5 @@
 mod background;
+mod footer;
 mod overlay;
 mod query_box;
 mod renderer;

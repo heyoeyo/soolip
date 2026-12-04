@@ -1,4 +1,3 @@
-use std::fmt::Write;
 use std::time::Instant;
 
 use crate::imports;
@@ -7,6 +6,7 @@ use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer, draw_hatched_pattern};
 use imports::rendering::background::Background;
+use imports::rendering::footer::Footer;
 use imports::rendering::overlay::OverlayLayer;
 use imports::rendering::query_box::{InputBadge, ModeIndicator, QueryBox};
 use imports::rendering::text_drawing::TextDrawing;
@@ -30,13 +30,11 @@ pub struct Renderer {
     pub text: TextDrawing,
     pub layout: Layout,
     pub icon_loader: IconLoader, // Shared by the modes, which each keep their own loaded icons
-    scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
     list_div_pixels: Vec<u8>,    // Re-used pixels for list entry dividers
     query_box: QueryBox,
-    footer_l_slot: InkSlot, // The main (left) area of the footer where text is drawn
-    footer_r_slot: InkSlot, // The right side of the footer where stats are drawn
+    footer: Footer,
     pub row_ink_slots: Vec<[InkSlot; NUM_ROW_INK_PARTS]>, /* Per visible list row, where each part of its
-                             * text is */
+                                                           * text is */
     highlight_xy: Option<(i32, i32)>, // Where the highlight layer goes (it's drawn once, at startup, then only moved)
 }
 
@@ -73,11 +71,9 @@ impl Renderer {
             text: TextDrawing::new(),
             layout,
             icon_loader: IconLoader::new(sconf::ICON_SIZE),
-            scratch_string: String::with_capacity(64),
             list_div_pixels: Vec::new(),
             query_box: QueryBox::new(),
-            footer_l_slot: InkSlot::default(),
-            footer_r_slot: InkSlot::default(),
+            footer: Footer::new(),
             row_ink_slots: vec![Default::default(); sconf::NUM_ROWS],
             highlight_xy: None,
         }
@@ -115,8 +111,7 @@ impl Renderer {
         }
         self.overlay.add_full_damage();
         self.query_box.forget();
-        self.footer_l_slot.forget();
-        self.footer_r_slot.forget();
+        self.footer.forget();
         self.forget_all_row_ink();
 
         self.background.update(&self.layout, is_focused);
@@ -341,66 +336,36 @@ impl Renderer {
     /// Note: Does nothing if no footer text is drawn. The diagnostic area isn't covered by this (see
     /// `draw_footer_stat`)
     pub fn clear_footer(&mut self) {
-        let cleared_rect = self.footer_l_slot.clear(&mut self.overlay.buffer);
-        self.overlay.add_damage_opt(cleared_rect);
+        self.footer.clear(&mut self.overlay);
     }
 
     /// Helper used to draw text into the footer (replacing any footer text drawn before)
     pub fn draw_footer_text(&mut self, text: &str, color_bgr: [u8; 3], overflow: Overflow) {
-        let footer_rect = self.layout.footer_left;
-        let changed_rect = self.footer_l_slot.redraw(&mut self.overlay.buffer, |buffer| {
-            self.text
-                .footer
-                .draw_text(buffer, text, footer_rect, color_bgr, overflow)
-        });
-        self.overlay.add_damage_opt(changed_rect);
+        self.footer.draw_text(
+            &mut self.overlay,
+            &mut self.text,
+            &self.layout,
+            text,
+            color_bgr,
+            overflow,
+        );
     }
 
     /// Prints how many glyphs each font size has cached, and their bitmap bytes, if enabled in the config.
     pub fn print_glyph_cache_stats(&self) {
-        if imports::config::debug::PRINT_GLYPH_CACHE_STATS {
-            let drawers = [
-                ("input", &self.text.input),
-                ("footer", &self.text.footer),
-                ("list", &self.text.list),
-                ("list_small", &self.text.list_small),
-            ];
-            let mut total_bytes = 0;
-            for (name, drawer) in drawers {
-                let (glyph_count, bytes) = drawer.get_cache_stats();
-                total_bytes += bytes;
-                eprintln!("glyph cache [{name}]: {glyph_count} glyphs, {bytes} bytes");
-            }
-            eprintln!("glyph cache total: {total_bytes} bytes");
-        }
+        self.text.print_glyph_cache_stats();
     }
 
-    /// Draws the configured stat in the footer's diagnostic area: the time since `stat_start`, or the selected row
-    /// number out of `total_rows` (`selected_idx` is 0-based; no selection shows 0).
-    /// Note: The previous value is cleared first, so this can be re-drawn alone over an older value
+    /// Draws the configured stat in the footer's diagnostic area (see `Footer::draw_stat`)
     pub fn draw_footer_stat(&mut self, stat_start: Instant, selected_idx: Option<usize>, total_rows: usize) {
-        use imports::config::debug::{FOOTER_STAT, FooterStat};
-        if FOOTER_STAT != FooterStat::Off {
-            self.scratch_string.clear();
-            if FOOTER_STAT == FooterStat::ItemCount {
-                // Note: Some modes leave row 0 "selected" on an empty list, so an index past the end isn't a row
-                let row_num = selected_idx.filter(|&idx| idx < total_rows).map_or(0, |idx| idx + 1);
-                let _ = write!(&mut self.scratch_string, "{row_num}/{total_rows}");
-            } else {
-                let _ = write!(&mut self.scratch_string, "{}us", stat_start.elapsed().as_micros());
-            }
-            let stat_rect = self.layout.footer_right;
-            let changed_rect = self.footer_r_slot.redraw(&mut self.overlay.buffer, |buffer| {
-                self.text.footer.draw_text_right(
-                    buffer,
-                    &self.scratch_string,
-                    stat_rect,
-                    sconf::DIM_TXT_BGR,
-                    Overflow::Clip,
-                )
-            });
-            self.overlay.add_damage_opt(changed_rect);
-        }
+        self.footer.draw_stat(
+            &mut self.overlay,
+            &mut self.text,
+            &self.layout,
+            stat_start,
+            selected_idx,
+            total_rows,
+        );
     }
 }
 
