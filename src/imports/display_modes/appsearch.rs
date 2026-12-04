@@ -33,12 +33,11 @@ fn draw_app_icon(
     if !appconf::DRAW_ICONS {
         return;
     }
-    let icon_y_cen = icon_cell.y + (icon_cell.h - sconf::ICON_SIZE) / 2;
-    let icon_rect = Rect::new((icon_cell.x, icon_y_cen), (sconf::ICON_SIZE, sconf::ICON_SIZE));
+    // Note: The cell is narrowed to the icon's width, so the icon stays left-aligned
+    let narrow_cell = Rect::new((icon_cell.x, icon_cell.y), (sconf::ICON_SIZE, icon_cell.h));
     let changed_rect = renderer.row_ink_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
         let icon_pixels = icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader);
-        buffer.draw_icon(icon_pixels, sconf::ICON_SIZE, (icon_rect.x, icon_rect.y));
-        Some(icon_rect)
+        Some(buffer.draw_icon(icon_pixels, sconf::ICON_SIZE, narrow_cell))
     });
     renderer.add_damage_opt(changed_rect);
 }

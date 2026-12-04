@@ -37,6 +37,14 @@ pub fn map_shm(shm_fd: &OwnedFd, byte_offset: usize, buffer_wh: (i32, i32), popu
 }
 
 /// Mixes two opaque colors: `weight_b` of 0 gives `a`, 1 gives `b` (clamped)
+/// A `size` x `size` square centered within `cell`
+fn get_centered_square(cell: Rect, size: i32) -> Rect {
+    Rect::new(
+        (cell.x + (cell.w - size) / 2, cell.y + (cell.h - size) / 2),
+        (size, size),
+    )
+}
+
 fn mix_colors(a: [u8; BYTES_PER_PIXEL], b: [u8; BYTES_PER_PIXEL], weight_b: f32) -> [u8; BYTES_PER_PIXEL] {
     let weight_b = (weight_b.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
     let mut mixed = a;
@@ -318,19 +326,19 @@ impl PixelBuffer {
         }
     }
 
-    /// Draws `icon`, a `size` x `size` square of premultiplied BGRA pixels, with
-    /// its top-left corner at `(x, y)`, clipped to the buffer bounds (the
-    /// position may be partly or fully off-screen). Uses the premultiplied
-    /// "over" blend: `dst = src + dst * (1 - src_alpha)`.
-    pub fn draw_icon(&mut self, icon: &[u8], size: i32, (x, y): (i32, i32)) {
+    /// Draws `icon`, a `size` x `size` square of premultiplied BGRA pixels, centered within `cell`, clipped to the
+    /// buffer bounds (the cell may be partly or fully off-screen). Returns the rect the icon covers.
+    /// Uses the premultiplied "over" blend: `dst = src + dst * (1 - src_alpha)`.
+    pub fn draw_icon(&mut self, icon: &[u8], size: i32, cell: Rect) -> Rect {
         assert_eq!(
             icon.len(),
             (size * size * BPP_I32) as usize,
             "icon isn't size x size pixels"
         );
-        let local_rect = self.to_local_rect(Rect::new((x, y), (size, size)));
+        let icon_rect = get_centered_square(cell, size);
+        let local_rect = self.to_local_rect(icon_rect);
         let Some((x1, y1, x2, y2)) = self.clip_to_buffer(local_rect) else {
-            return;
+            return icon_rect;
         };
         self.record_debug_drawn_local((x1, y1, x2, y2));
 
@@ -361,18 +369,21 @@ impl PixelBuffer {
                 }
             }
         }
+        icon_rect
     }
 
-    /// Draws an icon in a single (tint) color. Used to ensure consistent icon coloring (e.g. matched with text)
-    pub fn draw_icon_tinted(&mut self, icon_pixel_data: &[u8], size: i32, (x, y): (i32, i32), color_bgr: [u8; 3]) {
+    /// Draws an icon in a single (tint) color, centered within `cell` (see `draw_icon`). Used to ensure consistent
+    /// icon coloring (e.g. matched with text). Returns the rect the icon covers
+    pub fn draw_icon_tinted(&mut self, icon_pixel_data: &[u8], size: i32, cell: Rect, color_bgr: [u8; 3]) -> Rect {
         assert_eq!(
             icon_pixel_data.len(),
             (size * size * BPP_I32) as usize,
             "icon isn't size x size pixels"
         );
-        let local_rect = self.to_local_rect(Rect::new((x, y), (size, size)));
+        let icon_rect = get_centered_square(cell, size);
+        let local_rect = self.to_local_rect(icon_rect);
         let Some((x1, y1, x2, y2)) = self.clip_to_buffer(local_rect) else {
-            return;
+            return icon_rect;
         };
         self.record_debug_drawn_local((x1, y1, x2, y2));
 
@@ -402,6 +413,7 @@ impl PixelBuffer {
                 out[3] = ((255 * alpha + out[3] as u32 * (255 - alpha) + 127) / 255) as u8;
             }
         }
+        icon_rect
     }
 
     /// Copies `src_bgra`, rows of fully opaque pixels that are `src_w` wide, with its top-left corner at `(x, y)`,
@@ -590,17 +602,17 @@ mod tests {
         let icon = [0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 255];
         let mut buffer = new_buffer(3, 1);
         buffer.fill_rect(Rect::new((0, 0), (3, 1)), [100, 100, 100, 255]);
-        buffer.draw_icon_tinted(&icon[..4], 1, (0, 0), [200, 200, 200]);
-        buffer.draw_icon_tinted(&icon[4..8], 1, (1, 0), [200, 200, 200]);
-        buffer.draw_icon_tinted(&icon[8..12], 1, (2, 0), [1, 2, 3]);
+        buffer.draw_icon_tinted(&icon[..4], 1, Rect::new((0, 0), (1, 1)), [200, 200, 200]);
+        buffer.draw_icon_tinted(&icon[4..8], 1, Rect::new((1, 0), (1, 1)), [200, 200, 200]);
+        buffer.draw_icon_tinted(&icon[8..12], 1, Rect::new((2, 0), (1, 1)), [1, 2, 3]);
         assert_eq!(
             buffer.pixels[..12],
             [100, 100, 100, 255, 150, 150, 150, 255, 1, 2, 3, 255]
         );
 
         // Fully off the buffer
-        buffer.draw_icon_tinted(&icon[8..12], 1, (-1, 0), [9, 9, 9]);
-        buffer.draw_icon_tinted(&icon[8..12], 1, (3, 0), [9, 9, 9]);
+        buffer.draw_icon_tinted(&icon[8..12], 1, Rect::new((-1, 0), (1, 1)), [9, 9, 9]);
+        buffer.draw_icon_tinted(&icon[8..12], 1, Rect::new((3, 0), (1, 1)), [9, 9, 9]);
         assert_eq!(buffer.pixels[..4], [100, 100, 100, 255]);
     }
 

@@ -41,17 +41,13 @@ fn draw_clipboard_icon(
     // Note: The icon is centered in the same slot the app icons use, so the text lines up
     let kind_icon = ui_icons.get_kind_icon(kind);
     let icon_size_px = kind_icon.get_size_px();
-    let icon_x = row_regions.icon.x + (row_regions.icon.w - icon_size_px) / 2;
-    let icon_y = row_regions.icon.y + (row_regions.icon.h - icon_size_px) / 2;
-    let icon_rect = Rect::new((icon_x, icon_y), (icon_size_px, icon_size_px));
     let changed_rect = renderer.row_ink_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay_buffer, |buffer| {
-        buffer.draw_icon_tinted(
+        Some(buffer.draw_icon_tinted(
             kind_icon.get_pixels(),
             icon_size_px,
-            (icon_x, icon_y),
+            row_regions.icon,
             cbconf::KIND_ICON_TINT_BGR,
-        );
-        Some(icon_rect)
+        ))
     });
     renderer.add_damage_opt(changed_rect);
 }
@@ -567,35 +563,27 @@ impl ClipboardMode {
         // Draw left/right arrows on the active tab while the tabs have focus (e.g. left/right switches tabs)
         if is_tab_selected && !self.is_query_focused {
             let arrow_size_px = cbconf::TAB_ARROW_ICON_SIZE;
-            let arrow_y = tab_rect.y + (tab_rect.h - arrow_size_px) / 2;
             let left_arrow_x = tab_rect.x + cbconf::TAB_ARROW_INSET_X;
             let right_arrow_x = tab_rect.right() - cbconf::TAB_ARROW_INSET_X - arrow_size_px;
+            // Note: Each cell is exactly the arrow's width, so the arrow is only centered vertically
+            let left_cell = Rect::new((left_arrow_x, tab_rect.y), (arrow_size_px, tab_rect.h));
+            let right_cell = Rect::new((right_arrow_x, tab_rect.y), (arrow_size_px, tab_rect.h));
             let left_arrow = self.ui_icons.get_arrow_left_icon();
             let right_arrow = self.ui_icons.get_arrow_right_icon();
-            renderer.overlay_buffer.draw_icon_tinted(
-                left_arrow.get_pixels(),
-                arrow_size_px,
-                (left_arrow_x, arrow_y),
-                txt_color,
-            );
-            renderer.overlay_buffer.draw_icon_tinted(
-                right_arrow.get_pixels(),
-                arrow_size_px,
-                (right_arrow_x, arrow_y),
-                txt_color,
-            );
+            renderer
+                .overlay_buffer
+                .draw_icon_tinted(left_arrow.get_pixels(), arrow_size_px, left_cell, txt_color);
+            renderer
+                .overlay_buffer
+                .draw_icon_tinted(right_arrow.get_pixels(), arrow_size_px, right_cell, txt_color);
         }
 
         match tab.get_icon(&self.ui_icons) {
             Some(icon) => {
                 let icon_size_px = icon.get_size_px();
-                let icon_pos = (
-                    tab_rect.x + (tab_rect.w - icon_size_px) / 2,
-                    tab_rect.y + (tab_rect.h - icon_size_px) / 2,
-                );
                 renderer
                     .overlay_buffer
-                    .draw_icon_tinted(icon.get_pixels(), icon_size_px, icon_pos, txt_color);
+                    .draw_icon_tinted(icon.get_pixels(), icon_size_px, tab_rect, txt_color);
             }
             None => {
                 renderer

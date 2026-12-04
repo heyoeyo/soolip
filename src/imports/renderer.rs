@@ -342,10 +342,8 @@ impl Renderer {
                 );
             }
             ModeIndicator::Icon { pixels, size_px, tint_bgr } => {
-                let icon_x = icon_rect.x + (icon_rect.w - size_px) / 2;
-                let icon_y = icon_rect.y + (icon_rect.h - size_px) / 2;
                 self.overlay_buffer
-                    .draw_icon_tinted(pixels, size_px, (icon_x, icon_y), tint_bgr);
+                    .draw_icon_tinted(pixels, size_px, icon_rect, tint_bgr);
             }
         }
 
