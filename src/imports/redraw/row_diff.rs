@@ -5,101 +5,7 @@ use imports::layout::ContentRegions;
 use imports::list_selection::ListSelection;
 use imports::renderer::{DebugRowRenderTimer, Renderer};
 
-/// Which parts of the window need to be redrawn. Combining several requests (e.g. a burst of key presses between
-/// frames) is just a bitwise or. Nothing set means no partial redraw is known to work, so it's treated as a full one.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub struct RedrawFlags(u8);
-
-impl RedrawFlags {
-    pub const NONE: Self = Self(0);
-    pub const BORDER: Self = Self(1);
-    pub const QUERY: Self = Self(2);
-    pub const FOOTER: Self = Self(4);
-    pub const HEADER: Self = Self(8);
-    pub const PARTIAL_LIST_ROWS: Self = Self(16);
-    pub const FULL_LIST_AREA: Self = Self(32);
-    pub const FULL: Self = Self(128);
-
-    // For debugging printouts
-    const DEBUG_FLAG_NAME_LUT: &'static [(Self, &'static str)] = &[
-        (Self::BORDER, "BORDER"),
-        (Self::QUERY, "QUERY"),
-        (Self::FOOTER, "FOOTER"),
-        (Self::HEADER, "HEADER"),
-        (Self::PARTIAL_LIST_ROWS, "PARTIAL_LIST_ROWS"),
-        (Self::FULL_LIST_AREA, "FULL_LIST_AREA"),
-        (Self::FULL, "FULL"),
-    ];
-
-    pub fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    /// True if something is flagged, but nothing that needs a full redraw (so parts can be redrawn individually)
-    /// Note: This logic is a brittle micro-optimization, relying on specific None/Full values!
-    pub fn is_partial(self) -> bool {
-        (self.0 > 0) && (self.0 < 128)
-    }
-
-    /// Helper used to select a flag if some condition is true
-    /// Allows for nicer syntax, like:
-    ///   let flags = HEADER.when(need_header_redraw) | FULL.when(need_full_redraw);
-    /// Instead of:
-    ///   let mut flags = RedrawFlags::None;
-    ///   if need_header_redraw { flags |= HEADER; }
-    ///   if need_full_redraw { flags |= FULL; }
-    pub fn when(self, condition: bool) -> Self {
-        if condition { self } else { Self::NONE }
-    }
-
-    pub fn contains(self, other: Self) -> bool {
-        (self.0 & other.0) == other.0
-    }
-}
-
-impl std::ops::BitOr for RedrawFlags {
-    type Output = Self;
-
-    fn bitor(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-}
-
-impl std::ops::BitOrAssign for RedrawFlags {
-    fn bitor_assign(&mut self, other: Self) {
-        self.0 |= other.0;
-    }
-}
-
-impl std::fmt::Debug for RedrawFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.is_empty() {
-            return f.write_str("NONE");
-        }
-
-        let mut set = f.debug_set();
-        for &(flag, name) in Self::DEBUG_FLAG_NAME_LUT {
-            if self.contains(flag) {
-                set.entry(&name);
-            }
-        }
-        set.finish()
-    }
-}
-
-/// Which parts of a list row to draw (see `Mode::draw_row_parts`). Combine them with a bitwise or
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct RowParts(u8);
-
-impl RowParts {
-    pub const STATIC: Self = Self(1); // Parts that look the same whether or not the row is selected
-    pub const TEXT: Self = Self(2);
-    pub const ALL: Self = Self(3);
-
-    pub fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-}
+use super::slot_vec::SlotVec;
 
 /// What to do with one visible list slot when the rows shown change (e.g. after a query filters the list)
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -112,47 +18,7 @@ pub enum RowAction {
     Clear,        // Was in use, but there's no row for it anymore
 }
 
-/// A per-slot list held inline (no heap allocation), since there are at most `NUM_ROWS` visible slots.
-/// Derefs to the slice of values in use. Pushing beyond `NUM_ROWS` panics
-#[derive(Clone, Copy, Debug)]
-pub struct SlotVec<T: Copy + Default> {
-    items: [T; sconf::NUM_ROWS],
-    len: usize,
-}
-
-impl<T: Copy + Default> SlotVec<T> {
-    pub fn new() -> Self {
-        Self { items: [T::default(); sconf::NUM_ROWS], len: 0 }
-    }
-
-    pub fn push(&mut self, item: T) {
-        self.items[self.len] = item;
-        self.len += 1;
-    }
-}
-
-impl<T: Copy + Default> Default for SlotVec<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<T: Copy + Default> std::ops::Deref for SlotVec<T> {
-    type Target = [T];
-
-    fn deref(&self) -> &[T] {
-        &self.items[..self.len]
-    }
-}
-
-impl<T: Copy + Default + PartialEq, const N: usize> PartialEq<[T; N]> for SlotVec<T> {
-    fn eq(&self, other: &[T; N]) -> bool {
-        **self == other[..]
-    }
-}
-
-/// What each visible slot showed (see `Mode::get_row_key`), and what to do with each slot (see `plan_row_updates`)
-pub type RowKeys = SlotVec<Option<u32>>;
+/// What to do with each visible slot (see `plan_row_updates`)
 pub type RowPlan = SlotVec<RowAction>;
 
 /// Works out what each slot needs, given the row keys (see `Mode::get_row_key`) shown at the last draw and now
@@ -340,6 +206,7 @@ mod tests {
     use imports::display_modes::SelectionChangeRequest;
     use imports::layout::{ContentRegions, Layout, Rect};
     use imports::pixel_buffer::draw_hatched_pattern;
+    use imports::redraw::{RedrawFlags, RowParts};
     use imports::renderer::{ModeIndicator, NUM_ROW_INK_PARTS};
     use imports::text_rendering::{InkSlot, Overflow, pick_text_color};
     use imports::user_input::UserTextInput;
