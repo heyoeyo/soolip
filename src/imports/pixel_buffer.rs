@@ -123,10 +123,14 @@ impl PixelBuffer {
     }
 
     /// Like `record_debug_draw`, for an area that's already clipped and in this buffer's own pixel coordinates
-    fn record_debug_drawn_local(&mut self, (x1, y1, x2, y2): (i32, i32, i32, i32)) {
+    fn record_debug_drawn_local(&mut self, local_rect: Rect) {
         if SHOW_DRAWN_REGIONS {
             let origin_xy = self.origin_xy;
-            self.record_debug_draw(Rect::new((x1 + origin_xy.0, y1 + origin_xy.1), (x2 - x1, y2 - y1)));
+            self.record_debug_draw(Rect {
+                x: local_rect.x + origin_xy.0,
+                y: local_rect.y + origin_xy.1,
+                ..local_rect
+            });
         }
     }
 
@@ -155,13 +159,18 @@ impl PixelBuffer {
         }
     }
 
-    /// Clips a given region to the buffer bounds. Returns (x1, y1, x2, y2) or None if completely out-of-bounds
-    fn clip_to_buffer(&self, region: Rect) -> Option<(i32, i32, i32, i32)> {
+    /// Clips a region to the buffer bounds. Returns None if completely out-of-bounds
+    fn clip_to_buffer(&self, region: Rect) -> Option<Rect> {
         let x1 = region.x.max(0);
         let x2 = region.right().min(self.width);
         let y1 = region.y.max(0);
         let y2 = region.bottom().min(self.height);
-        (x1 < x2 && y1 < y2).then_some((x1, y1, x2, y2))
+        (x1 < x2 && y1 < y2).then(|| Rect::new((x1, y1), (x2 - x1, y2 - y1)))
+    }
+
+    /// The number of bytes in one row of the buffer
+    fn get_row_bytes(&self) -> usize {
+        (self.width * BPP_I32) as usize
     }
 
     /// A zeroed anonymous buffer (tests only, since real buffers are shm-backed)
@@ -184,21 +193,21 @@ impl PixelBuffer {
 
     /// Fills `rect` with a solid BGRA color, clipped to the buffer bounds.
     pub fn fill_rect(&mut self, rect: Rect, color_bgra: [u8; BYTES_PER_PIXEL]) {
-        let Some((x1, y1, x2, y2)) = self.clip_to_buffer(self.to_local_rect(rect)) else {
+        let Some(clip_rect) = self.clip_to_buffer(self.to_local_rect(rect)) else {
             return;
         };
-        self.record_debug_drawn_local((x1, y1, x2, y2));
+        self.record_debug_drawn_local(clip_rect);
 
         // Draw the first row pixel-by-pixel
-        let row_bytes = (self.width * BPP_I32) as usize;
-        let first_start = (y1 * self.width + x1) as usize * BYTES_PER_PIXEL;
-        let first_end = (y1 * self.width + x2) as usize * BYTES_PER_PIXEL;
+        let row_bytes = self.get_row_bytes();
+        let first_start = (clip_rect.y * self.width + clip_rect.x) as usize * BYTES_PER_PIXEL;
+        let first_end = (clip_rect.y * self.width + clip_rect.right()) as usize * BYTES_PER_PIXEL;
         for pixel in self.pixels[first_start..first_end].chunks_exact_mut(BYTES_PER_PIXEL) {
             pixel.copy_from_slice(&color_bgra);
         }
 
         // Copy that row's span into the remaining rows (a memcpy, ~1.7x faster than drawing each row)
-        for row_idx in 1..(y2 - y1) as usize {
+        for row_idx in 1..clip_rect.h as usize {
             self.pixels
                 .copy_within(first_start..first_end, first_start + row_idx * row_bytes);
         }
@@ -206,15 +215,19 @@ impl PixelBuffer {
 
     /// Makes `rect` fully transparent, clipped to the buffer bounds
     pub fn clear_rect(&mut self, rect: Rect) {
-        let Some((x1, y1, x2, y2)) = self.clip_to_buffer(self.to_local_rect(rect)) else {
+        let Some(clip_rect) = self.clip_to_buffer(self.to_local_rect(rect)) else {
             return;
         };
-        self.record_debug_drawn_local((x1, y1, x2, y2));
+        self.record_debug_drawn_local(clip_rect);
 
-        let row_bytes = (self.width * BPP_I32) as usize;
-        for row_idx in y1 as usize..y2 as usize {
+        let row_bytes = self.get_row_bytes();
+        let (col_start, col_end) = (
+            clip_rect.x as usize * BYTES_PER_PIXEL,
+            clip_rect.right() as usize * BYTES_PER_PIXEL,
+        );
+        for row_idx in clip_rect.y as usize..clip_rect.bottom() as usize {
             let row_start = row_idx * row_bytes;
-            self.pixels[row_start + x1 as usize * BYTES_PER_PIXEL..row_start + x2 as usize * BYTES_PER_PIXEL].fill(0);
+            self.pixels[row_start + col_start..row_start + col_end].fill(0);
         }
     }
 
@@ -337,16 +350,15 @@ impl PixelBuffer {
         );
         let icon_rect = get_centered_square(cell, size);
         let local_rect = self.to_local_rect(icon_rect);
-        let Some((x1, y1, x2, y2)) = self.clip_to_buffer(local_rect) else {
+        let Some(clip_rect) = self.clip_to_buffer(local_rect) else {
             return icon_rect;
         };
-        self.record_debug_drawn_local((x1, y1, x2, y2));
+        self.record_debug_drawn_local(clip_rect);
 
-        let (x, y) = (local_rect.x, local_rect.y);
-        let row_bytes = (x2 - x1) as usize * BYTES_PER_PIXEL;
-        for dst_y in y1..y2 {
-            let src_start = (((dst_y - y) * size + (x1 - x)) * BPP_I32) as usize;
-            let dst_start = ((dst_y * self.width + x1) * BPP_I32) as usize;
+        let row_bytes = clip_rect.w as usize * BYTES_PER_PIXEL;
+        for dst_y in clip_rect.y..clip_rect.bottom() {
+            let src_start = (((dst_y - local_rect.y) * size + (clip_rect.x - local_rect.x)) * BPP_I32) as usize;
+            let dst_start = ((dst_y * self.width + clip_rect.x) * BPP_I32) as usize;
             let src_row = &icon[src_start..src_start + row_bytes];
             let dst_row = &mut self.pixels[dst_start..dst_start + row_bytes];
 
@@ -374,43 +386,41 @@ impl PixelBuffer {
 
     /// Draws an icon in a single (tint) color, centered within `cell` (see `draw_icon`). Used to ensure consistent
     /// icon coloring (e.g. matched with text). Returns the rect the icon covers
-    pub fn draw_icon_tinted(&mut self, icon_pixel_data: &[u8], size: i32, cell: Rect, color_bgr: [u8; 3]) -> Rect {
+    pub fn draw_icon_tinted(&mut self, icon: &[u8], size: i32, cell: Rect, color_bgr: [u8; 3]) -> Rect {
         assert_eq!(
-            icon_pixel_data.len(),
+            icon.len(),
             (size * size * BPP_I32) as usize,
             "icon isn't size x size pixels"
         );
         let icon_rect = get_centered_square(cell, size);
         let local_rect = self.to_local_rect(icon_rect);
-        let Some((x1, y1, x2, y2)) = self.clip_to_buffer(local_rect) else {
+        let Some(clip_rect) = self.clip_to_buffer(local_rect) else {
             return icon_rect;
         };
-        self.record_debug_drawn_local((x1, y1, x2, y2));
+        self.record_debug_drawn_local(clip_rect);
 
-        // Blit icon pixel data into buffer
-        let (x, y) = (local_rect.x, local_rect.y);
-        let num_bytes_per_row = (x2 - x1) as usize * BYTES_PER_PIXEL;
-        for out_y in y1..y2 {
-            let inp_row_start_idx = (((out_y - y) * size + (x1 - x)) * BPP_I32) as usize;
-            let out_row_start_idx = ((out_y * self.width + x1) * BPP_I32) as usize;
-            let src_row_bytes = &icon_pixel_data[inp_row_start_idx..inp_row_start_idx + num_bytes_per_row];
-            let out_row_bytes = &mut self.pixels[out_row_start_idx..out_row_start_idx + num_bytes_per_row];
+        let row_bytes = clip_rect.w as usize * BYTES_PER_PIXEL;
+        for dst_y in clip_rect.y..clip_rect.bottom() {
+            let src_start = (((dst_y - local_rect.y) * size + (clip_rect.x - local_rect.x)) * BPP_I32) as usize;
+            let dst_start = ((dst_y * self.width + clip_rect.x) * BPP_I32) as usize;
+            let src_row = &icon[src_start..src_start + row_bytes];
+            let dst_row = &mut self.pixels[dst_start..dst_start + row_bytes];
 
             // Copy pixels column-by-column, with alpha blending
-            for (out, inp) in out_row_bytes
+            for (dst, src) in dst_row
                 .chunks_exact_mut(BYTES_PER_PIXEL)
-                .zip(src_row_bytes.chunks_exact(BYTES_PER_PIXEL))
+                .zip(src_row.chunks_exact(BYTES_PER_PIXEL))
             {
-                let alpha = inp[3] as u32;
+                let alpha = src[3] as u32;
                 if alpha == 0 {
                     continue;
                 }
                 // Rounded divide by 255 of the blend: dst = tint * alpha + dst * (1 - alpha)
                 // Note: The destination is premultiplied, so its alpha blends the same way (as a fully opaque source)
-                for (d, tint) in out.iter_mut().zip(color_bgr) {
+                for (d, tint) in dst.iter_mut().zip(color_bgr) {
                     *d = ((tint as u32 * alpha + *d as u32 * (255 - alpha) + 127) / 255) as u8;
                 }
-                out[3] = ((255 * alpha + out[3] as u32 * (255 - alpha) + 127) / 255) as u8;
+                dst[3] = ((255 * alpha + dst[3] as u32 * (255 - alpha) + 127) / 255) as u8;
             }
         }
         icon_rect
@@ -422,18 +432,16 @@ impl PixelBuffer {
         assert!(src_w > 0, "source width must be positive");
         let src_h = src_bgra.len() as i32 / (src_w * BPP_I32);
         let local_rect = self.to_local_rect(Rect::new((x, y), (src_w, src_h)));
-        let Some((x1, y1, x2, y2)) = self.clip_to_buffer(local_rect) else {
+        let Some(clip_rect) = self.clip_to_buffer(local_rect) else {
             return;
         };
-        self.record_debug_drawn_local((x1, y1, x2, y2));
+        self.record_debug_drawn_local(clip_rect);
 
-        let (x, y) = (local_rect.x, local_rect.y);
-        let num_row_bytes = (x2 - x1) as usize * BYTES_PER_PIXEL;
-        for dst_y in y1..y2 {
-            let src_start = (((dst_y - y) * src_w + (x1 - x)) * BPP_I32) as usize;
-            let dst_start = ((dst_y * self.width + x1) * BPP_I32) as usize;
-            self.pixels[dst_start..dst_start + num_row_bytes]
-                .copy_from_slice(&src_bgra[src_start..src_start + num_row_bytes]);
+        let row_bytes = clip_rect.w as usize * BYTES_PER_PIXEL;
+        for dst_y in clip_rect.y..clip_rect.bottom() {
+            let src_start = (((dst_y - local_rect.y) * src_w + (clip_rect.x - local_rect.x)) * BPP_I32) as usize;
+            let dst_start = ((dst_y * self.width + clip_rect.x) * BPP_I32) as usize;
+            self.pixels[dst_start..dst_start + row_bytes].copy_from_slice(&src_bgra[src_start..src_start + row_bytes]);
         }
     }
 
@@ -456,10 +464,10 @@ impl PixelBuffer {
             return;
         }
 
-        self.record_debug_drawn_local((x, copy_to_y, x + width, copy_to_y + num_rows));
+        self.record_debug_drawn_local(Rect::new((x, copy_to_y), (width, num_rows)));
 
         // Note: Copying down goes bottom-up (and up goes top-down), so rows that overlap aren't overwritten early
-        let (row_bytes, num_pixel_bytes) = ((self.width * BPP_I32) as usize, (width * BPP_I32) as usize);
+        let (row_bytes, num_pixel_bytes) = (self.get_row_bytes(), (width * BPP_I32) as usize);
         let x_offset = x as usize * BYTES_PER_PIXEL;
         let mut copy_row = |row_offset: i32| {
             let src_start = (copy_from_y + row_offset) as usize * row_bytes + x_offset;
