@@ -795,9 +795,8 @@ impl Mode for ClipboardMode {
         // Draw a background behind all the tabs (to set them apart from the entry list)
         let header_rect = self.content_region.header_rect;
         renderer.overlay_buffer.fill_rect(header_rect, cbconf::TAB_BAR_BG_BGRA);
-        renderer.overlay_buffer.draw_hline(
-            header_rect.bottom() - 1,
-            (header_rect.x, header_rect.right()),
+        renderer.overlay_buffer.fill_rect(
+            Rect::new((header_rect.x, header_rect.bottom() - 1), (header_rect.w, 1)),
             cbconf::TAB_FOCUSED_OUTLINE_BGRA,
         );
 

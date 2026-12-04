@@ -20,13 +20,25 @@ impl RedrawFlags {
     pub const FULL_LIST_AREA: Self = Self(32);
     pub const FULL: Self = Self(128);
 
+    // For debugging printouts
+    const DEBUG_FLAG_NAME_LUT: &'static [(Self, &'static str)] = &[
+        (Self::BORDER, "BORDER"),
+        (Self::QUERY, "QUERY"),
+        (Self::FOOTER, "FOOTER"),
+        (Self::HEADER, "HEADER"),
+        (Self::PARTIAL_LIST_ROWS, "PARTIAL_LIST_ROWS"),
+        (Self::FULL_LIST_AREA, "FULL_LIST_AREA"),
+        (Self::FULL, "FULL"),
+    ];
+
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }
 
     /// True if something is flagged, but nothing that needs a full redraw (so parts can be redrawn individually)
+    /// Note: This logic is a brittle micro-optimization, relying on specific None/Full values!
     pub fn is_partial(self) -> bool {
-        !self.is_empty() && !self.contains(Self::FULL)
+        (self.0 > 0) && (self.0 < 128)
     }
 
     /// Helper used to select a flag if some condition is true
@@ -41,7 +53,7 @@ impl RedrawFlags {
     }
 
     pub fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
+        (self.0 & other.0) == other.0
     }
 }
 
@@ -61,31 +73,14 @@ impl std::ops::BitOrAssign for RedrawFlags {
 
 impl std::fmt::Debug for RedrawFlags {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut set = f.debug_set();
-
         if self.is_empty() {
-            set.entry(&format_args!("NONE"));
-        } else {
-            if self.contains(RedrawFlags::BORDER) {
-                set.entry(&format_args!("BORDER"));
-            }
-            if self.contains(RedrawFlags::QUERY) {
-                set.entry(&format_args!("QUERY"));
-            }
-            if self.contains(RedrawFlags::FOOTER) {
-                set.entry(&format_args!("FOOTER"));
-            }
-            if self.contains(RedrawFlags::HEADER) {
-                set.entry(&format_args!("HEADER"));
-            }
-            if self.contains(RedrawFlags::PARTIAL_LIST_ROWS) {
-                set.entry(&format_args!("PARTIAL_LIST_ROWS"));
-            }
-            if self.contains(RedrawFlags::FULL_LIST_AREA) {
-                set.entry(&format_args!("FULL_LIST_AREA"));
-            }
-            if self.contains(RedrawFlags::FULL) {
-                set.entry(&format_args!("FULL"));
+            return f.write_str("NONE");
+        }
+
+        let mut set = f.debug_set();
+        for &(flag, name) in Self::DEBUG_FLAG_NAME_LUT {
+            if self.contains(flag) {
+                set.entry(&name);
             }
         }
         set.finish()

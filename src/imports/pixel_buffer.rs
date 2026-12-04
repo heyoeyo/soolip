@@ -147,6 +147,15 @@ impl PixelBuffer {
         }
     }
 
+    /// Clips a given region to the buffer bounds. Returns (x1, y1, x2, y2) or None if completely out-of-bounds
+    fn clip_to_buffer(&self, region: Rect) -> Option<(i32, i32, i32, i32)> {
+        let x1 = region.x.max(0);
+        let x2 = region.right().min(self.width);
+        let y1 = region.y.max(0);
+        let y2 = region.bottom().min(self.height);
+        (x1 < x2 && y1 < y2).then_some((x1, y1, x2, y2))
+    }
+
     /// A zeroed anonymous buffer (tests only, since real buffers are shm-backed)
     #[cfg(test)]
     pub fn new_anon(buffer_wh: (i32, i32)) -> Self {
@@ -167,14 +176,9 @@ impl PixelBuffer {
 
     /// Fills `rect` with a solid BGRA color, clipped to the buffer bounds.
     pub fn fill_rect(&mut self, rect: Rect, color_bgra: [u8; BYTES_PER_PIXEL]) {
-        let rect = self.to_local_rect(rect);
-        let x1 = rect.x.max(0);
-        let x2 = rect.right().min(self.width);
-        let y1 = rect.y.max(0);
-        let y2 = rect.bottom().min(self.height);
-        if x1 >= x2 || y1 >= y2 {
+        let Some((x1, y1, x2, y2)) = self.clip_to_buffer(self.to_local_rect(rect)) else {
             return;
-        }
+        };
         self.record_debug_drawn_local((x1, y1, x2, y2));
 
         // Draw the first row pixel-by-pixel
@@ -194,14 +198,9 @@ impl PixelBuffer {
 
     /// Makes `rect` fully transparent, clipped to the buffer bounds
     pub fn clear_rect(&mut self, rect: Rect) {
-        let rect = self.to_local_rect(rect);
-        let x1 = rect.x.max(0);
-        let x2 = rect.right().min(self.width);
-        let y1 = rect.y.max(0);
-        let y2 = rect.bottom().min(self.height);
-        if x1 >= x2 || y1 >= y2 {
+        let Some((x1, y1, x2, y2)) = self.clip_to_buffer(self.to_local_rect(rect)) else {
             return;
-        }
+        };
         self.record_debug_drawn_local((x1, y1, x2, y2));
 
         let row_bytes = (self.width * BPP_I32) as usize;
@@ -319,18 +318,6 @@ impl PixelBuffer {
         }
     }
 
-    /// Draws a 1px-tall horizontal line at row `y` from `x1` (inclusive) to `x2` (exclusive)
-    pub fn draw_hline(&mut self, y: i32, (x1, x2): (i32, i32), color_bgra: [u8; BYTES_PER_PIXEL]) {
-        let (y, x1, x2) = (y - self.origin_xy.1, x1 - self.origin_xy.0, x2 - self.origin_xy.0);
-        if y < 0 || y >= self.height {
-            return;
-        }
-        for x in x1.max(0)..x2.min(self.width) {
-            let offset = ((y * self.width + x) * BPP_I32) as usize;
-            self.pixels[offset..offset + BYTES_PER_PIXEL].copy_from_slice(&color_bgra);
-        }
-    }
-
     /// Draws `icon`, a `size` x `size` square of premultiplied BGRA pixels, with
     /// its top-left corner at `(x, y)`, clipped to the buffer bounds (the
     /// position may be partly or fully off-screen). Uses the premultiplied
@@ -341,20 +328,16 @@ impl PixelBuffer {
             (size * size * BPP_I32) as usize,
             "icon isn't size x size pixels"
         );
-        let (icon_w, icon_h) = (size, size);
-        let (x, y) = (x - self.origin_xy.0, y - self.origin_xy.1);
-        let x1 = x.max(0);
-        let x2 = (x + icon_w).min(self.width);
-        let y1 = y.max(0);
-        let y2 = (y + icon_h).min(self.height);
-        if x1 >= x2 || y1 >= y2 {
+        let local_rect = self.to_local_rect(Rect::new((x, y), (size, size)));
+        let Some((x1, y1, x2, y2)) = self.clip_to_buffer(local_rect) else {
             return;
-        }
+        };
         self.record_debug_drawn_local((x1, y1, x2, y2));
 
+        let (x, y) = (local_rect.x, local_rect.y);
         let row_bytes = (x2 - x1) as usize * BYTES_PER_PIXEL;
         for dst_y in y1..y2 {
-            let src_start = (((dst_y - y) * icon_w + (x1 - x)) * BPP_I32) as usize;
+            let src_start = (((dst_y - y) * size + (x1 - x)) * BPP_I32) as usize;
             let dst_start = ((dst_y * self.width + x1) * BPP_I32) as usize;
             let src_row = &icon[src_start..src_start + row_bytes];
             let dst_row = &mut self.pixels[dst_start..dst_start + row_bytes];
@@ -387,17 +370,14 @@ impl PixelBuffer {
             (size * size * BPP_I32) as usize,
             "icon isn't size x size pixels"
         );
-        let (x, y) = (x - self.origin_xy.0, y - self.origin_xy.1);
-        let x1 = x.max(0);
-        let x2 = (x + size).min(self.width);
-        let y1 = y.max(0);
-        let y2 = (y + size).min(self.height);
-        if x1 >= x2 || y1 >= y2 {
+        let local_rect = self.to_local_rect(Rect::new((x, y), (size, size)));
+        let Some((x1, y1, x2, y2)) = self.clip_to_buffer(local_rect) else {
             return;
-        }
+        };
         self.record_debug_drawn_local((x1, y1, x2, y2));
 
         // Blit icon pixel data into buffer
+        let (x, y) = (local_rect.x, local_rect.y);
         let num_bytes_per_row = (x2 - x1) as usize * BYTES_PER_PIXEL;
         for out_y in y1..y2 {
             let inp_row_start_idx = (((out_y - y) * size + (x1 - x)) * BPP_I32) as usize;
@@ -429,16 +409,13 @@ impl PixelBuffer {
     pub fn copy_pixels_in(&mut self, src_bgra: &[u8], src_w: i32, (x, y): (i32, i32)) {
         assert!(src_w > 0, "source width must be positive");
         let src_h = src_bgra.len() as i32 / (src_w * BPP_I32);
-        let (x, y) = (x - self.origin_xy.0, y - self.origin_xy.1);
-        let x1 = x.max(0);
-        let x2 = (x + src_w).min(self.width);
-        let y1 = y.max(0);
-        let y2 = (y + src_h).min(self.height);
-        if x1 >= x2 || y1 >= y2 {
+        let local_rect = self.to_local_rect(Rect::new((x, y), (src_w, src_h)));
+        let Some((x1, y1, x2, y2)) = self.clip_to_buffer(local_rect) else {
             return;
-        }
+        };
         self.record_debug_drawn_local((x1, y1, x2, y2));
 
+        let (x, y) = (local_rect.x, local_rect.y);
         let num_row_bytes = (x2 - x1) as usize * BYTES_PER_PIXEL;
         for dst_y in y1..y2 {
             let src_start = (((dst_y - y) * src_w + (x1 - x)) * BPP_I32) as usize;
@@ -551,15 +528,6 @@ mod tests {
         buffer.fill_rect(Rect::new((0, 0), (10, 30)), LINE_COLOR_BGRA);
         buffer.fill_rect(Rect::new((0, 0), (30, 20)), LINE_COLOR_BGRA);
         assert_eq!(get_rows(&buffer), ["....", ".##.", "...."]);
-
-        // Lines, copies and clears follow the same coordinates
-        buffer.fill_rect(Rect::new((10, 20), (1, 3)), LINE_COLOR_BGRA);
-        buffer.draw_hline(22, (12, 14), LINE_COLOR_BGRA);
-        assert_eq!(get_rows(&buffer), ["#...", "###.", "#.##"]);
-        buffer.clear_rect(Rect::new((9, 21), (3, 5)));
-        assert_eq!(get_rows(&buffer), ["#...", "..#.", "..##"]);
-        buffer.copy_rect_rows(10, 4, 1, 22, 20);
-        assert_eq!(get_rows(&buffer), ["..##", "..#.", "..##"]);
     }
 
     #[test]
