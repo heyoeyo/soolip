@@ -102,36 +102,58 @@ impl RowParts {
 }
 
 /// What to do with one visible list slot when the rows shown change (e.g. after a query filters the list)
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum RowAction {
-    Keep,         // Already on screen exactly as it should be
+    #[default]
+    Keep, // Already on screen exactly as it should be
     CopyFrom(u8), // On screen in this other slot, so the row's pixels can be copied over
     Restyle,      // Same row, but its selection changed, so only its text needs re-drawing
     Draw,         // Needs to be cleared and its content drawn
     Clear,        // Was in use, but there's no row for it anymore
 }
 
-/// One action per visible slot, held inline (no heap allocation) since there are at most `NUM_ROWS` slots.
-/// Derefs to the slice of actions that are in use
+/// A per-slot list held inline (no heap allocation), since there are at most `NUM_ROWS` visible slots.
+/// Derefs to the slice of values in use. Pushing beyond `NUM_ROWS` panics
 #[derive(Clone, Copy, Debug)]
-pub struct RowPlan {
-    actions: [RowAction; sconf::NUM_ROWS],
+pub struct SlotVec<T: Copy + Default> {
+    items: [T; sconf::NUM_ROWS],
     len: usize,
 }
 
-impl std::ops::Deref for RowPlan {
-    type Target = [RowAction];
+impl<T: Copy + Default> SlotVec<T> {
+    pub fn new() -> Self {
+        Self { items: [T::default(); sconf::NUM_ROWS], len: 0 }
+    }
 
-    fn deref(&self) -> &[RowAction] {
-        &self.actions[..self.len]
+    pub fn push(&mut self, item: T) {
+        self.items[self.len] = item;
+        self.len += 1;
     }
 }
 
-impl<const N: usize> PartialEq<[RowAction; N]> for RowPlan {
-    fn eq(&self, other: &[RowAction; N]) -> bool {
+impl<T: Copy + Default> Default for SlotVec<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: Copy + Default> std::ops::Deref for SlotVec<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.items[..self.len]
+    }
+}
+
+impl<T: Copy + Default + PartialEq, const N: usize> PartialEq<[T; N]> for SlotVec<T> {
+    fn eq(&self, other: &[T; N]) -> bool {
         **self == other[..]
     }
 }
+
+/// What each visible slot showed (see `Mode::get_row_key`), and what to do with each slot (see `plan_row_updates`)
+pub type RowKeys = SlotVec<Option<u32>>;
+pub type RowPlan = SlotVec<RowAction>;
 
 /// Works out what each slot needs, given the row keys (see `Mode::get_row_key`) shown at the last draw and now
 /// `old_selected_slot` and `new_selected_slot` are the slots of the selected rows (if visible)
@@ -180,12 +202,9 @@ pub fn plan_row_updates(
     };
 
     let len = old_row_keys.len().max(new_row_keys.len());
-    let mut plan = RowPlan {
-        actions: [RowAction::Keep; sconf::NUM_ROWS], // Unused slots are never exposed by the slice
-        len,
-    };
+    let mut plan = RowPlan::new();
     for slot in 0..len {
-        plan.actions[slot] = plan_slot(slot);
+        plan.push(plan_slot(slot));
     }
     plan
 }
@@ -204,8 +223,7 @@ pub fn redraw_list_rows(
     let regions = mode.get_content_regions();
     let num_old_rows = last_drawn_row_keys.len();
     let num_new_rows = mode.get_num_visible_rows();
-    let mut new_row_keys = Vec::with_capacity(num_new_rows);
-    mode.collect_row_keys(&mut new_row_keys);
+    let new_row_keys = mode.collect_row_keys();
     let get_selected_slot = |selection: ListSelection, num_rows: usize| {
         selection
             .get_selected()
@@ -445,8 +463,7 @@ mod tests {
                 let (mut renderer, mut mode) = make_renderer_and_mode(old_selection);
                 mode.draw_all(&mut renderer, &UserTextInput::new());
                 let old_pixels = renderer.overlay_buffer.pixels.to_vec();
-                let mut old_row_keys = Vec::new();
-                mode.collect_row_keys(&mut old_row_keys);
+                let old_row_keys = mode.collect_row_keys();
                 renderer.clear_damage();
                 mode.selection = new_selection;
                 redraw_list_rows(&mut mode, &mut renderer, old_selection, &old_row_keys);
@@ -526,15 +543,14 @@ mod tests {
 
         // Draw each frame in full once, as a snapshot of its pixels
         // Note: The renderer's row text slots are part of a frame's state too, so they're saved with its pixels
-        let frames: Vec<(ListSelection, Vec<Option<u32>>, Vec<u8>, RowTextSlots)> = row_idxs
+        let frames: Vec<(ListSelection, RowKeys, Vec<u8>, RowTextSlots)> = row_idxs
             .iter()
             .map(|&row_idx| {
                 let selection = select(row_idx, visible_rows);
                 reset_background(&mut renderer);
                 mode.selection = selection;
                 mode.draw_all(&mut renderer, &UserTextInput::new());
-                let mut row_keys = Vec::new();
-                mode.collect_row_keys(&mut row_keys);
+                let row_keys = mode.collect_row_keys();
                 (
                     selection,
                     row_keys,
@@ -656,8 +672,7 @@ mod tests {
                 mode.row_ids = row_ids.clone();
                 mode.selection = selection;
                 mode.draw_all(&mut renderer, &UserTextInput::new());
-                let mut row_keys = Vec::new();
-                mode.collect_row_keys(&mut row_keys);
+                let row_keys = mode.collect_row_keys();
                 frames.push((
                     row_ids.clone(),
                     selection,

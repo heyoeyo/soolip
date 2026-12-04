@@ -1,7 +1,7 @@
 use crate::imports;
 use imports::layout::ContentRegions;
 use imports::list_selection::ListSelection;
-use imports::redraw::{RedrawFlags, RowParts};
+use imports::redraw::{RedrawFlags, RowKeys, RowParts};
 use imports::renderer::{DebugRowRenderTimer, InputBadge, ModeIndicator, Renderer};
 use imports::user_input::UserTextInput;
 
@@ -150,10 +150,13 @@ pub trait Mode {
         self.get_row_key(slot)
     }
 
-    /// Replaces `row_keys` with the key of each visible slot (see `get_row_key`)
-    fn collect_row_keys(&self, row_keys: &mut Vec<Option<u32>>) {
-        row_keys.clear();
-        row_keys.extend((0..self.get_num_visible_rows()).map(|slot| self.get_row_key(slot)));
+    /// The key of each visible slot (see `get_row_key`)
+    fn collect_row_keys(&self) -> RowKeys {
+        let mut row_keys = RowKeys::new();
+        for slot in 0..self.get_num_visible_rows() {
+            row_keys.push(self.get_row_key(slot));
+        }
+        row_keys
     }
 
     /// Draws the given `parts` of the list row in visible slot `slot` (0 is the first visible row), based on the

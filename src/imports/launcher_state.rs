@@ -10,7 +10,7 @@ use imports::layout::Layout;
 use imports::list_selection::ListSelection;
 use imports::pixel_buffer::PixelBuffer;
 use imports::pointer::{PointerAction, PointerData, PointerTarget, get_pointer_target};
-use imports::redraw::{RedrawFlags, redraw_list_rows};
+use imports::redraw::{RedrawFlags, RowKeys, redraw_list_rows};
 use imports::renderer::Renderer;
 use imports::system_access::spawn_self;
 use imports::user_input::UserTextInput;
@@ -28,7 +28,7 @@ pub struct LauncherState {
     redraw_flags: RedrawFlags,
     pointer_data: PointerData,
     last_drawn_selection: Option<ListSelection>,
-    last_drawn_row_keys: Vec<Option<u32>>, // What each visible list slot showed at the last draw
+    last_drawn_row_keys: RowKeys, // What each visible list slot showed at the last draw
     last_drawn_selected_row_key: Option<u32>, // The key of the selected row at the last draw (what the footer shows)
     oldest_pending_input: Option<Instant>, // When the earliest input not yet drawn arrived (for the frame time stat)
     is_focused: bool,
@@ -59,7 +59,7 @@ impl LauncherState {
             redraw_flags: RedrawFlags::NONE,
             pointer_data: PointerData::new(),
             last_drawn_selection: None,
-            last_drawn_row_keys: Vec::new(),
+            last_drawn_row_keys: RowKeys::new(),
             last_drawn_selected_row_key: None,
             oldest_pending_input: None,
             is_focused: false,
@@ -207,7 +207,7 @@ impl LauncherState {
         // Remember what the list looked like, so the next list change can be compared against it
         let mode = self.mode_data.get_mut();
         self.last_drawn_selection = Some(mode.get_list_selection());
-        mode.collect_row_keys(&mut self.last_drawn_row_keys);
+        self.last_drawn_row_keys = mode.collect_row_keys();
         self.last_drawn_selected_row_key = mode.get_selected_row_key();
 
         self.renderer.draw_footer_stat(
