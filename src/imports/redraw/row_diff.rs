@@ -90,19 +90,41 @@ pub fn redraw_list_rows(
     let num_old_rows = last_drawn_row_keys.len();
     let num_new_rows = mode.get_num_visible_rows();
     let new_row_keys = mode.collect_row_keys();
-    let get_selected_slot = |selection: ListSelection, num_rows: usize| {
-        selection
-            .get_selected()
-            .and_then(|row_idx| row_idx.checked_sub(selection.get_scroll()))
-            .filter(|&slot| slot < num_rows)
-    };
     let old_selected_slot = get_selected_slot(last_drawn_selection, num_old_rows);
     let new_selected_slot = get_selected_slot(mode.get_list_selection(), num_new_rows);
     let row_actions = plan_row_updates(last_drawn_row_keys, &new_row_keys, old_selected_slot, new_selected_slot);
 
-    // Reset the gaps that could be wrong: those the old highlight reached into, and those that appear or disappear
-    // when the list grows or shrinks (the row actions below damage these, as they border the rows that change)
-    // Note: A selected row that's kept still has its highlight in the gaps around it, so those are left alone
+    // Note: The order matters, see each step
+    reset_stale_gaps(
+        renderer,
+        &regions,
+        &row_actions,
+        (old_selected_slot, new_selected_slot),
+        (num_old_rows, num_new_rows),
+    );
+    copy_moved_rows(renderer, &regions, &row_actions);
+    draw_changed_rows(mode, renderer, &regions, &row_actions, new_selected_slot);
+}
+
+/// The visible slot of the selected row (if there is one, and it's one of the first `num_rows` slots)
+fn get_selected_slot(selection: ListSelection, num_rows: usize) -> Option<usize> {
+    selection
+        .get_selected()
+        .and_then(|row_idx| row_idx.checked_sub(selection.get_scroll()))
+        .filter(|&slot| slot < num_rows)
+}
+
+/// Resets the gaps that could be wrong: those the old highlight reached into, and those that appear or disappear when
+/// the list grows or shrinks (the row actions damage the other gaps, as they border the rows that change)
+/// `selected_slots` and `num_rows` are the old and new values, as (old, new)
+/// Note: A selected row that's kept still has its highlight in the gaps around it, so those are left alone
+fn reset_stale_gaps(
+    renderer: &mut Renderer,
+    regions: &ContentRegions,
+    row_actions: &[RowAction],
+    (old_selected_slot, new_selected_slot): (Option<usize>, Option<usize>),
+    (num_old_rows, num_new_rows): (usize, usize),
+) {
     let kept_selected_slot = new_selected_slot.filter(|&slot| row_actions[slot] == RowAction::Keep);
     let is_highlighted_gap =
         |gap_idx: usize| kept_selected_slot.is_some_and(|slot| gap_idx == slot || gap_idx == slot + 1);
@@ -119,13 +141,15 @@ pub fn redraw_list_rows(
         .chain(resized_gap_idxs)
         .filter(|&gap_idx| !is_highlighted_gap(gap_idx))
     {
-        renderer.redraw_list_gap(&regions, gap_idx, num_new_rows);
+        renderer.redraw_list_gap(regions, gap_idx, num_new_rows);
         renderer.add_damage(regions.get_list_gap_rect(gap_idx));
     }
+}
 
-    // Copy the rows that moved, before anything is drawn over the rows they come from
-    // Note: Copies all move the same way. Going up, the top one goes first, and going down the bottom one does, so
-    // no copy overwrites a row that's still waiting to be copied
+/// Copies the rows that moved, which must be done before anything is drawn over the rows they come from
+/// Note: Copies all move the same way. Going up, the top one goes first, and going down the bottom one does, so
+/// no copy overwrites a row that's still waiting to be copied
+fn copy_moved_rows(renderer: &mut Renderer, regions: &ContentRegions, row_actions: &[RowAction]) {
     let first_copy = row_actions.iter().enumerate().find_map(|(slot, &action)| match action {
         RowAction::CopyFrom(from_slot) => Some((slot, from_slot)),
         _ => None,
@@ -140,7 +164,7 @@ pub fn redraw_list_rows(
             idx
         };
         if let RowAction::CopyFrom(from_slot) = row_actions[slot] {
-            renderer.copy_row_content(&regions, usize::from(from_slot), slot);
+            renderer.copy_row_content(regions, usize::from(from_slot), slot);
             num_copies += 1;
         }
     }
@@ -150,8 +174,17 @@ pub fn redraw_list_rows(
             copy_start.elapsed().as_micros()
         );
     }
+}
 
-    // Draw the other rows, with the selected one last since its highlight reaches into the gaps around it
+/// Clears or re-draws the rows that changed, with the selected one last since its highlight reaches into the gaps
+/// around it
+fn draw_changed_rows(
+    mode: &mut dyn Mode,
+    renderer: &mut Renderer,
+    regions: &ContentRegions,
+    row_actions: &[RowAction],
+    new_selected_slot: Option<usize>,
+) {
     let mut row_timer = DebugRowRenderTimer::default();
     for (slot, &action) in row_actions.iter().enumerate() {
         match action {
@@ -159,18 +192,18 @@ pub fn redraw_list_rows(
             RowAction::Clear => {
                 renderer.draw_list_row_background(regions.get_list_row_rect(slot), false);
                 renderer.forget_row_ink(slot);
-                renderer.add_list_row_damage(&regions, slot);
+                renderer.add_list_row_damage(regions, slot);
             }
             RowAction::Draw | RowAction::Restyle if Some(slot) == new_selected_slot => {}
             RowAction::Draw | RowAction::Restyle => {
-                update_changed_row(mode, renderer, &regions, slot, action, false, &mut row_timer);
+                update_changed_row(mode, renderer, regions, slot, action, false, &mut row_timer);
             }
         }
     }
     if let Some(slot) =
         new_selected_slot.filter(|&slot| matches!(row_actions[slot], RowAction::Draw | RowAction::Restyle))
     {
-        update_changed_row(mode, renderer, &regions, slot, row_actions[slot], true, &mut row_timer);
+        update_changed_row(mode, renderer, regions, slot, row_actions[slot], true, &mut row_timer);
     }
     row_timer.print();
 }
@@ -206,7 +239,7 @@ mod tests {
     use imports::display_modes::SelectionChangeRequest;
     use imports::layout::{ContentRegions, Layout, Rect};
     use imports::pixel_buffer::draw_hatched_pattern;
-    use imports::redraw::{RedrawFlags, RowParts};
+    use imports::redraw::{RedrawFlags, RowKeys, RowParts};
     use imports::renderer::{ModeIndicator, NUM_ROW_INK_PARTS};
     use imports::text_rendering::{InkSlot, Overflow, pick_text_color};
     use imports::user_input::UserTextInput;

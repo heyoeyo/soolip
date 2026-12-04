@@ -15,6 +15,11 @@ impl<T: Copy + Default> SlotVec<T> {
     }
 
     pub fn push(&mut self, item: T) {
+        assert!(
+            self.len < sconf::NUM_ROWS,
+            "more than NUM_ROWS ({}) slots",
+            sconf::NUM_ROWS
+        );
         self.items[self.len] = item;
         self.len += 1;
     }

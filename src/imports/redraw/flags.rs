@@ -29,9 +29,10 @@ impl RedrawFlags {
     }
 
     /// True if something is flagged, but nothing that needs a full redraw (so parts can be redrawn individually)
-    /// Note: This logic is a brittle micro-optimization, relying on specific None/Full values!
+    /// Note: This logic is a micro-optimization, relying on NONE being 0 and FULL being the highest flag (which is
+    /// checked at compile time below)
     pub fn is_partial(self) -> bool {
-        (self.0 > 0) && (self.0 < 128)
+        (self.0 > 0) && (self.0 < Self::FULL.0)
     }
 
     /// Helper used to select a flag if some condition is true
@@ -49,6 +50,16 @@ impl RedrawFlags {
         (self.0 & other.0) == other.0
     }
 }
+
+// Compile-time check of what `is_partial` relies on (for every flag in the name table, so new flags must be listed)
+const _: () = {
+    assert!(RedrawFlags::NONE.0 == 0);
+    let mut idx = 0;
+    while idx < RedrawFlags::DEBUG_FLAG_NAME_LUT.len() {
+        assert!(RedrawFlags::DEBUG_FLAG_NAME_LUT[idx].0.0 <= RedrawFlags::FULL.0);
+        idx += 1;
+    }
+};
 
 impl std::ops::BitOr for RedrawFlags {
     type Output = Self;
