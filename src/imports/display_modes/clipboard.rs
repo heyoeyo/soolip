@@ -26,7 +26,7 @@ const ICON_PART: usize = 1; // The kind icon's index in a row's text slots (trac
 
 /// Where each part of a clipboard row goes (it has no indicator cell)
 fn get_clipboard_row_regions(row_rect: Rect) -> ListRowRegions {
-    ListRowRegions::new(row_rect, true, 0)
+    ListRowRegions::new(row_rect, sconf::DRAW_ICONS, 0)
 }
 
 /// Draws the kind icon for a clipboard entry on the far left of `row_rect`
@@ -37,6 +37,9 @@ fn draw_clipboard_icon(
     row_rect: Rect,
     kind: EntryKind,
 ) {
+    if !sconf::DRAW_ICONS {
+        return;
+    }
     let row_regions = get_clipboard_row_regions(row_rect);
     // Note: The icon is centered in the same slot the app icons use, so the text lines up
     let kind_icon = ui_icons.get_kind_icon(kind);

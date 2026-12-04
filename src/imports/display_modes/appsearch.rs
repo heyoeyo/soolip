@@ -30,7 +30,7 @@ fn draw_app_icon(
     app_index: usize,
     app: AppRow,
 ) {
-    if !appconf::DRAW_ICONS {
+    if !sconf::DRAW_ICONS {
         return;
     }
     // Note: The cell is narrowed to the icon's width, so the icon stays left-aligned
@@ -75,7 +75,7 @@ fn draw_app_indicator(renderer: &mut Renderer, row_slot: usize, indicator_cell: 
 
 /// Where each part of an app row goes. Note: Everything stays inside the row's rect, so a row can be re-drawn alone
 fn get_app_row_regions(list_row_rect: Rect) -> ListRowRegions {
-    ListRowRegions::new(list_row_rect, appconf::DRAW_ICONS, appconf::INDICATOR_SLOT_W)
+    ListRowRegions::new(list_row_rect, sconf::DRAW_ICONS, appconf::INDICATOR_SLOT_W)
 }
 
 /// The default mode: the list of installed apps, filtered by the query, where Enter launches the selected one.

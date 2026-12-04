@@ -49,6 +49,7 @@ pub const ICON_TEXT_GAP: i32 = 12; // Space between the icon and the app name
 pub const ICON_THEME: &str = "default";
 pub const MODE_ICON_SIZE: i32 = 32; // Drawn size of the mode icon, centered in its (ICON_SIZE) slot
 pub const MODE_ICON_GAP: i32 = 12; // Space between the mode icon and the input text
+pub const DRAW_ICONS: bool = true;
 
 // Window border settings
 pub const BORDER_FOCUS_WIDTH: u8 = 2;
