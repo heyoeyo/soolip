@@ -77,7 +77,8 @@ fn draw_clipboard_text(
     let changed_rect =
         renderer.row_ink_slots[row_slot][PREVIEW_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer
-                .list_text_small
+                .text
+                .list_small
                 .draw_text(buffer, preview_str, text_rect, txt_color, overflow)
         });
     renderer.overlay.add_damage_opt(changed_rect);
@@ -593,7 +594,8 @@ impl ClipboardMode {
             }
             None => {
                 renderer
-                    .list_text
+                    .text
+                    .list
                     .draw_text_center(&mut renderer.overlay.buffer, tab.get_label(), tab_rect, txt_color);
             }
         }

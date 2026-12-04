@@ -26,7 +26,8 @@ fn draw_spellcheck_row(renderer: &mut Renderer, row_slot: usize, row_rect: Rect,
     let changed_rect =
         renderer.row_ink_slots[row_slot][SUGGESTION_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer
-                .list_text
+                .text
+                .list
                 .draw_text_center(buffer, text_str, text_rect, txt_color)
         });
     renderer.overlay.add_damage_opt(changed_rect);

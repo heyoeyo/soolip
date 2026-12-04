@@ -8,7 +8,8 @@ use imports::layout::{ContentRegions, Layout, Rect};
 use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer, draw_hatched_pattern};
 use imports::rendering::background::Background;
 use imports::rendering::overlay::OverlayLayer;
-use imports::text_rendering::{InkSlot, Overflow, TextDrawer, TextFonts};
+use imports::rendering::text_drawing::TextDrawing;
+use imports::text_rendering::{InkSlot, Overflow};
 use imports::user_input::UserTextInput;
 
 /// What is drawn at the left of the input box to show which mode is active
@@ -44,7 +45,7 @@ struct DrawnQuery {
 
 /// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
 /// that are shared by every mode. The fields are public so a mode can draw its own list area with
-/// them, e.g. `renderer.list_text.draw_text(&mut renderer.overlay.buffer, ...)`.
+/// them, e.g. `renderer.text.list.draw_text(&mut renderer.overlay.buffer, ...)`.
 /// The window is drawn as three layers. `background` is the whole window and holds what never changes (window and band
 /// fills, dividers, the border). The selection highlight is a separate layer above it that's filled once and then only
 /// moved (see `get_highlight_xy`). `overlay` is drawn over both, covering just the inside of the border (see
@@ -52,10 +53,7 @@ struct DrawnQuery {
 pub struct Renderer {
     background: Background,
     pub overlay: OverlayLayer,
-    pub input_text: TextDrawer,
-    pub footer_text: TextDrawer,
-    pub list_text: TextDrawer,
-    pub list_text_small: TextDrawer,
+    pub text: TextDrawing,
     pub layout: Layout,
     pub icon_loader: IconLoader, // Shared by the modes, which each keep their own loaded icons
     scratch_string: String,      // Re-used for text built on every draw, to avoid re-allocating
@@ -95,23 +93,12 @@ impl Renderer {
         highlight_buffer.fill_rect(highlight_buffer.get_rect(), sconf::LIST_SELECTED_BG_BGRA);
         caret_buffer.fill_rect(caret_buffer.get_rect(), sconf::CARET_BGRA);
 
-        // Text drawers (the glyph cache file is only written if the set of sizes changed)
-        let fonts = TextFonts::new_embedded();
-        let input_text = fonts.make_drawer(sconf::INPUT_FONT_SIZE);
-        let footer_text = fonts.make_drawer(sconf::FOOTER_FONT_SIZE);
-        let list_text = fonts.make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
-        let list_text_small = fonts.make_drawer(sconf::LIST_FONT_SIZE_SMALL);
-        fonts.save_glyph_cache(&[&input_text, &footer_text, &list_text, &list_text_small]);
-
         let background = Background::new(bg_buffer, layout.size);
 
         Self {
             background,
             overlay: OverlayLayer::new(overlay_buffer),
-            input_text,
-            footer_text,
-            list_text,
-            list_text_small,
+            text: TextDrawing::new(),
             layout,
             icon_loader: IconLoader::new(sconf::ICON_SIZE),
             scratch_string: String::with_capacity(64),
@@ -184,7 +171,7 @@ impl Renderer {
         let icon_rect = self.layout.input_regions.icon;
         match mode_indicator {
             ModeIndicator::Glyph(glyph_str) => {
-                self.input_text.draw_text_center(
+                self.text.input.draw_text_center(
                     &mut self.overlay.buffer,
                     glyph_str,
                     icon_rect,
@@ -207,7 +194,8 @@ impl Renderer {
     /// The byte index in the query `text` where the caret goes for a click at screen x-coord `click_x`
     pub fn get_query_caret_idx_at(&mut self, text: &str, click_x: i32) -> usize {
         let query_txt_rect = self.layout.input_regions.text;
-        self.input_text
+        self.text
+            .input
             .get_char_boundary_at_x(text, (click_x - query_txt_rect.x) as f32)
     }
 
@@ -239,7 +227,7 @@ impl Renderer {
     /// Moves the caret layer to where `user_input`'s cursor is (hiding it if that's past the text region's right edge)
     fn update_query_caret(&mut self, user_input: &UserTextInput) {
         let text_rect = self.layout.input_regions.text;
-        let caret_x = self.input_text.caret_x(text_rect, user_input.before_cursor());
+        let caret_x = self.text.input.caret_x(text_rect, user_input.before_cursor());
         let caret_y = self.layout.input.y + (self.layout.input.h - self.layout.caret_size.1) / 2;
         self.caret_xy = (caret_x < text_rect.right() && !dbgconf::HIDE_QUERY_CARET).then_some((caret_x, caret_y));
     }
@@ -255,7 +243,8 @@ impl Renderer {
 
         let query_txt_rect = self.layout.input_regions.text;
         let changed_rect = self.query_slot.redraw(&mut self.overlay.buffer, |buffer| {
-            self.input_text
+            self.text
+                .input
                 .draw_text(buffer, text, query_txt_rect, txt_color, Overflow::ClipToRect)
         });
         self.overlay.add_damage_opt(changed_rect);
@@ -279,7 +268,7 @@ impl Renderer {
                 ..slot_rect
             };
             self.overlay.buffer.fill_rect(badge_rect, badge.bg_color_bgra);
-            self.footer_text.draw_text_center(
+            self.text.footer.draw_text_center(
                 &mut self.overlay.buffer,
                 badge.text_str,
                 badge_rect,
@@ -473,7 +462,8 @@ impl Renderer {
     pub fn draw_footer_text(&mut self, text: &str, color_bgr: [u8; 3], overflow: Overflow) {
         let footer_rect = self.layout.footer_left;
         let changed_rect = self.footer_l_slot.redraw(&mut self.overlay.buffer, |buffer| {
-            self.footer_text
+            self.text
+                .footer
                 .draw_text(buffer, text, footer_rect, color_bgr, overflow)
         });
         self.overlay.add_damage_opt(changed_rect);
@@ -483,10 +473,10 @@ impl Renderer {
     pub fn print_glyph_cache_stats(&self) {
         if imports::config::debug::PRINT_GLYPH_CACHE_STATS {
             let drawers = [
-                ("input", &self.input_text),
-                ("footer", &self.footer_text),
-                ("list", &self.list_text),
-                ("list_small", &self.list_text_small),
+                ("input", &self.text.input),
+                ("footer", &self.text.footer),
+                ("list", &self.text.list),
+                ("list_small", &self.text.list_small),
             ];
             let mut total_bytes = 0;
             for (name, drawer) in drawers {
@@ -514,7 +504,7 @@ impl Renderer {
             }
             let stat_rect = self.layout.footer_right;
             let changed_rect = self.footer_r_slot.redraw(&mut self.overlay.buffer, |buffer| {
-                self.footer_text.draw_text_right(
+                self.text.footer.draw_text_right(
                     buffer,
                     &self.scratch_string,
                     stat_rect,

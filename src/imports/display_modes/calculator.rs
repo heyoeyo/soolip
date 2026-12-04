@@ -68,7 +68,7 @@ impl CalculatorMode {
             sconf::QUERY_TXT_BGR,
             self.preview_state.is_invalid(),
         );
-        renderer.list_text.draw_text_center(
+        renderer.text.list.draw_text_center(
             &mut renderer.overlay.buffer,
             self.preview_state.get_preview_text(),
             text_rect,
@@ -81,13 +81,13 @@ impl CalculatorMode {
     fn get_preview_dirty_rect(&self, renderer: &mut Renderer) -> Rect {
         let text_str = self.preview_state.get_preview_text();
         let text_rect = self.layout.preview_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
-        let text_w = renderer.list_text.text_width(text_str).round() as i32;
+        let text_w = renderer.text.list.text_width(text_str).round() as i32;
         let placed_rect = Rect {
             x: text_rect.x + ((text_rect.w - text_w) / 2).max(0),
             w: text_w,
             ..text_rect
         };
-        let text_bounds = renderer.list_text.get_bounding_rect(text_str, placed_rect);
+        let text_bounds = renderer.text.list.get_bounding_rect(text_str, placed_rect);
 
         // Note: A pixel of slack either side. Text too wide for the box overflows it, so stay within the header only
         text_bounds.get_clipped(self.layout.content_region.header_rect)
@@ -128,7 +128,8 @@ fn draw_history_row(
         let changed_rect =
             renderer.row_ink_slots[row_slot][EQUALS_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
                 renderer
-                    .list_text_small
+                    .text
+                    .list_small
                     .draw_text_center(buffer, "=", equals_rect, sconf::DIM_TXT_BGR)
             });
         renderer.overlay.add_damage_opt(changed_rect);
@@ -142,7 +143,8 @@ fn draw_history_row(
     let expr_changed_rect =
         renderer.row_ink_slots[row_slot][EXPR_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer
-                .list_text_small
+                .text
+                .list_small
                 .draw_text(buffer, expr_str, expr_rect, txt_color, Overflow::EllipsisRight)
         });
     renderer.overlay.add_damage_opt(expr_changed_rect);
@@ -150,7 +152,7 @@ fn draw_history_row(
     // Draw calculation result on the right
     let result_changed_rect =
         renderer.row_ink_slots[row_slot][RESULT_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
-            renderer.list_text_small.draw_text_right(
+            renderer.text.list_small.draw_text_right(
                 buffer,
                 result_str,
                 result_rect,

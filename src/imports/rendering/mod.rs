@@ -1,6 +1,7 @@
 mod background;
 mod overlay;
 mod renderer;
+mod text_drawing;
 
 pub use renderer::{DebugRowRenderTimer, InputBadge, ModeIndicator, Renderer};
 
