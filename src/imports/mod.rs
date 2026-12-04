@@ -12,7 +12,7 @@ pub mod packed_string;
 pub mod pixel_buffer;
 pub mod pointer;
 pub mod redraw;
-pub mod renderer;
+pub mod rendering;
 pub mod system_access;
 pub mod text_rendering;
 pub mod user_input;

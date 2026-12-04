@@ -3,7 +3,7 @@ use imports::config::shared as sconf;
 use imports::display_modes::Mode;
 use imports::layout::ContentRegions;
 use imports::list_selection::ListSelection;
-use imports::renderer::{DebugRowRenderTimer, Renderer};
+use imports::rendering::{DebugRowRenderTimer, Renderer};
 
 use super::slot_vec::SlotVec;
 
@@ -240,7 +240,7 @@ mod tests {
     use imports::layout::{ContentRegions, Layout, Rect};
     use imports::pixel_buffer::draw_hatched_pattern;
     use imports::redraw::{RedrawFlags, RowKeys, RowParts};
-    use imports::renderer::{ModeIndicator, NUM_ROW_INK_PARTS};
+    use imports::rendering::{ModeIndicator, NUM_ROW_INK_PARTS};
     use imports::text_rendering::{InkSlot, Overflow, pick_text_color};
     use imports::user_input::UserTextInput;
 

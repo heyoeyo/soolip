@@ -15,7 +15,7 @@ use imports::layout::{ContentRegions, ListRowRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::packed_string::PackedString;
 use imports::redraw::{RedrawFlags, RowParts};
-use imports::renderer::{InputBadge, ModeIndicator, Renderer};
+use imports::rendering::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::{Overflow, pick_text_color};
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
@@ -1375,8 +1375,8 @@ mod tests {
     }
 
     /// A renderer over in-memory buffers
-    fn make_test_renderer() -> crate::imports::renderer::Renderer {
-        crate::imports::renderer::Renderer::new_in_memory(Layout::new())
+    fn make_test_renderer() -> crate::imports::rendering::Renderer {
+        crate::imports::rendering::Renderer::new_in_memory(Layout::new())
     }
 
     #[test]

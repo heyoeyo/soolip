@@ -6,7 +6,7 @@ use imports::caching::cb_icon_cache::{load_icon_pixels, save_icon_pixels};
 use imports::config::{clipboard as cbconf, shared as sconf};
 use imports::icons::pixel_ops::render_svg_data;
 use imports::pixel_buffer::BYTES_PER_PIXEL;
-use imports::renderer::ModeIndicator;
+use imports::rendering::ModeIndicator;
 
 use super::store::EntryKind;
 

@@ -2,7 +2,7 @@ use crate::imports;
 use imports::layout::ContentRegions;
 use imports::list_selection::ListSelection;
 use imports::redraw::{RedrawFlags, RowKeys, RowParts};
-use imports::renderer::{DebugRowRenderTimer, InputBadge, ModeIndicator, Renderer};
+use imports::rendering::{DebugRowRenderTimer, InputBadge, ModeIndicator, Renderer};
 use imports::user_input::UserTextInput;
 
 pub use imports::list_selection::SelectionChangeRequest;

@@ -4,8 +4,9 @@ use std::time::Instant;
 use crate::imports;
 use imports::config::{debug as dbgconf, shared as sconf};
 use imports::icons::loader::IconLoader;
-use imports::layout::{ContentRegions, Layout, Rect, get_total_border_thickness};
+use imports::layout::{ContentRegions, Layout, Rect};
 use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer, draw_hatched_pattern};
+use imports::rendering::background::Background;
 use imports::text_rendering::{InkSlot, Overflow, TextDrawer, TextFonts};
 use imports::user_input::UserTextInput;
 
@@ -43,12 +44,12 @@ struct DrawnQuery {
 /// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
 /// that are shared by every mode. The fields are public so a mode can draw its own list area with
 /// them, e.g. `renderer.list_text.draw_text(&mut renderer.overlay_buffer, ...)`.
-/// The window is drawn as three layers. `bg_buffer` is the whole window and holds what never changes (window and band
+/// The window is drawn as three layers. `background` is the whole window and holds what never changes (window and band
 /// fills, dividers, the border). The selection highlight is a separate layer above it that's filled once and then only
 /// moved (see `get_highlight_xy`). `overlay_buffer` is drawn over both, covering just the inside of the border, and is
 /// transparent wherever nothing is drawn, so "erasing" there means clearing to transparent
 pub struct Renderer {
-    bg_buffer: PixelBuffer,
+    background: Background,
     pub overlay_buffer: PixelBuffer,
     pub input_text: TextDrawer,
     pub footer_text: TextDrawer,
@@ -66,42 +67,9 @@ pub struct Renderer {
     damage_rects: Vec<Rect>, // Parts of the overlay layer changed since the last present
     is_full_damage: bool,    /* True once the whole overlay layer is damaged (so `damage_rects` is just
                               * that rect) */
-    bg_damage_rects: Vec<Rect>, // Parts of the background layer changed since the last present
-    is_bg_drawn: bool,          // True once the static background is drawn (it's only redrawn when it changes)
     highlight_xy: Option<(i32, i32)>, // Where the highlight layer goes (it's drawn once, at startup, then only moved)
-    caret_xy: Option<(i32, i32)>, // Where the caret layer goes (None when it's hidden). Also never redrawn
-    drawn_query: Option<DrawnQuery>, // None until the input box is first drawn
-    is_focused: bool,           // Last focus state drawn in the border (needed to re-draw the corners)
-    corner_radius: i32,         // The configured radius if it's usable, otherwise 0 (no rounding)
-}
-
-/// The configured corner radius if it fits the window, otherwise 0 (with a warning)
-/// Note: A radius smaller than the border is fine, the rings just get cut short (the corner is all border)
-fn get_valid_corner_radius(window_wh: (i32, i32)) -> i32 {
-    let radius = sconf::WINDOW_CORNER_RADIUS;
-    if radius < 0 || 2 * radius > window_wh.0.min(window_wh.1) {
-        eprintln!("Warning: WINDOW_CORNER_RADIUS ({radius}) doesn't fit the window, so corners won't be rounded");
-        return 0;
-    }
-
-    // The square input box & footer sit right inside the border and aren't clipped to the curve, so their corner
-    // pixels (at distance sqrt(2) * (radius - border - 0.5) from the arc's center) cover part of the border's inside.
-    // Limit the radius so that only reaches the innermost ring, rather than eating into the focus ring
-    let border_thickness = get_total_border_thickness() as f32;
-    let innermost_ring_thickness = if sconf::BORDER_FOCUS_WIDTH > 0 {
-        sconf::BORDER_BG_THICKNESS as f32
-    } else {
-        border_thickness
-    };
-    let sqrt_2 = std::f32::consts::SQRT_2;
-    let max_radius = ((sqrt_2 * (border_thickness + 0.5) - (border_thickness - innermost_ring_thickness))
-        / (sqrt_2 - 1.0))
-        .floor() as i32;
-    if radius > max_radius {
-        eprintln!("Warning: WINDOW_CORNER_RADIUS ({radius}) is too big for the border, using {max_radius} instead");
-        return max_radius;
-    }
-    radius
+    caret_xy: Option<(i32, i32)>,     // Where the caret layer goes (None when it's hidden). Also never redrawn
+    drawn_query: Option<DrawnQuery>,  // None until the input box is first drawn
 }
 
 /// Draws one list divider gap (the hatched line inside the divider's inset, on a transparent background) into a small
@@ -116,9 +84,9 @@ fn build_divider_strip(gap_w: i32) -> Vec<u8> {
 }
 
 impl Renderer {
-    /// `bg_buffer` covers the whole window, `overlay_buffer` just the part inside the border (see `Layout::overlay`)
-    /// and `highlight_buffer` is one selected row (see `Layout::highlight_size`), which is filled in here. So is
-    /// `caret_buffer` (see `Layout::caret_size`)
+    /// `bg_buffer` (given to the `Background`) covers the whole window, `overlay_buffer` just the part inside the
+    /// border (see `Layout::overlay`) and `highlight_buffer` is one selected row (see `Layout::highlight_size`), which
+    /// is filled in here. So is `caret_buffer` (see `Layout::caret_size`)
     pub fn new(
         bg_buffer: PixelBuffer,
         overlay_buffer: PixelBuffer,
@@ -137,10 +105,10 @@ impl Renderer {
         let list_text_small = fonts.make_drawer(sconf::LIST_FONT_SIZE_SMALL);
         fonts.save_glyph_cache(&[&input_text, &footer_text, &list_text, &list_text_small]);
 
-        let corner_radius = get_valid_corner_radius(layout.size);
+        let background = Background::new(bg_buffer, layout.size);
 
         Self {
-            bg_buffer,
+            background,
             overlay_buffer,
             input_text,
             footer_text,
@@ -156,13 +124,9 @@ impl Renderer {
             row_ink_slots: vec![Default::default(); sconf::NUM_ROWS],
             damage_rects: Vec::with_capacity(8),
             is_full_damage: false,
-            bg_damage_rects: Vec::with_capacity(8),
-            is_bg_drawn: false,
             highlight_xy: None,
             caret_xy: None,
             drawn_query: None,
-            is_focused: false,
-            corner_radius,
         }
     }
 
@@ -227,11 +191,6 @@ impl Renderer {
         self.is_full_damage = true;
     }
 
-    /// Marks a part of the background layer as changed (in window coordinates)
-    fn add_bg_damage(&mut self, rect: Rect) {
-        self.bg_damage_rects.push(rect);
-    }
-
     /// The parts of the overlay layer changed since the last `clear_damage`
     pub fn get_damage_rects(&self) -> &[Rect] {
         &self.damage_rects
@@ -239,14 +198,14 @@ impl Renderer {
 
     /// The parts of the background layer changed since the last `clear_damage`
     pub fn get_bg_damage_rects(&self) -> &[Rect] {
-        &self.bg_damage_rects
+        self.background.get_damage_rects()
     }
 
     /// Forgets the recorded damage (call once it's been handed to the compositor)
     pub fn clear_damage(&mut self) {
         self.damage_rects.clear();
         self.is_full_damage = false;
-        self.bg_damage_rects.clear();
+        self.background.clear_damage();
     }
 
     /// Clears the overlay layer for a full redraw. The background underneath is drawn too the first time (and
@@ -254,7 +213,7 @@ impl Renderer {
     /// Note: The input box is left for `draw_query_area`, since it depends on the mode & user input
     pub fn draw_shared_background(&mut self, is_focused: bool) {
         // Note: The very first draw skips the clear, since the buffer starts out transparent
-        if self.is_bg_drawn {
+        if self.background.is_drawn() {
             self.overlay_buffer.clear_rect(self.overlay_buffer.get_rect());
         }
         self.add_full_damage();
@@ -263,56 +222,7 @@ impl Renderer {
         self.footer_r_slot.forget();
         self.forget_all_row_ink();
 
-        if !self.is_bg_drawn {
-            self.draw_static_background(is_focused);
-        } else if is_focused != self.is_focused {
-            self.draw_focus_border(is_focused);
-        }
-    }
-
-    /// Draws everything in the background layer, which looks the same in every mode: the window background, the
-    /// dividers, the input & footer bands and the border (with the rounded corners last, so they cover the bands)
-    fn draw_static_background(&mut self, is_focused: bool) {
-        self.bg_buffer.fill(sconf::WINDOW_BG_BGRA);
-        self.bg_damage_rects.clear();
-        self.add_bg_damage(self.bg_buffer.get_rect());
-
-        self.bg_buffer.fill_rect(self.layout.input, sconf::INPUT_BG_BGRA);
-        self.bg_buffer.fill_rect(self.layout.top_divider, sconf::DIVIDER_BGRA);
-        self.bg_buffer.fill_rect(self.layout.bot_divider, sconf::DIVIDER_BGRA);
-        self.bg_buffer.fill_rect(self.layout.footer, sconf::FOOTER_BG_BGRA);
-
-        // Draw outer-mose (double) border
-        let border_thickness = get_total_border_thickness();
-        self.bg_buffer.draw_border(border_thickness, sconf::BORDER_BG_BGRA);
-        self.draw_focus_border(is_focused);
-        self.is_bg_drawn = true;
-    }
-
-    /// Draws the window's rounded corners (transparent outside the curve, with the border's rings along it)
-    /// Note: Doesn't record damage (callers do). Later draws of the input box & footer are not clipped to the curve,
-    /// which is why the radius is limited (see `get_valid_corner_radius`). Does nothing if the radius is 0
-    fn draw_corners(&mut self) {
-        let radius = self.corner_radius;
-        if radius == 0 {
-            return;
-        }
-        let bg_thickness = sconf::BORDER_BG_THICKNESS as i32;
-        let focus_thickness = sconf::BORDER_FOCUS_WIDTH as i32;
-        let bg_ring = (bg_thickness, sconf::BORDER_BG_BGRA);
-        let rings = [bg_ring, (focus_thickness, self.get_focus_border_color()), bg_ring];
-
-        // Note: Without a focus ring, the border is just the one background ring
-        let used_rings = if focus_thickness > 0 { &rings[..] } else { &rings[..1] };
-        self.bg_buffer.draw_rounded_corners(radius, used_rings);
-    }
-
-    fn get_focus_border_color(&self) -> [u8; 4] {
-        if self.is_focused {
-            sconf::BORDER_FG_FOCUSED_BGRA
-        } else {
-            sconf::BORDER_FG_UNFOCUSED_BGRA
-        }
+        self.background.update(&self.layout, is_focused);
     }
 
     /// Draws the input box (background, mode indicator, query text or placeholder, caret and badge)
@@ -440,49 +350,17 @@ impl Renderer {
         drawn.badge_str = input_badge.map(|badge| badge.text_str);
     }
 
-    /// Draws the inset outline whose color follows window focus (on top of the outer border background)
-    /// Note: Only touches the outline's own pixels, so it can be re-drawn alone when focus changes
+    /// Re-draws the border's focus outline in the background layer (see `Background::draw_focus_border`)
     pub fn draw_focus_border(&mut self, is_focused: bool) {
-        self.is_focused = is_focused;
-        if sconf::BORDER_FOCUS_WIDTH == 0 {
-            self.draw_corners();
-            return;
-        }
-        let border_color = self.get_focus_border_color();
-        let focus_width = sconf::BORDER_FOCUS_WIDTH as i32;
-        let (disp_w, disp_h) = self.layout.size;
-        let fg_inset = ((get_total_border_thickness() - focus_width) / 2).max(0);
-        let border_inset_rect = Rect {
-            x: fg_inset,
-            y: fg_inset,
-            w: disp_w - 2 * fg_inset,
-            h: disp_h - 2 * fg_inset,
-        };
-
-        // Note: Damaged as the outline's 4 strips, since the area inside it is unchanged
-        for strip in border_inset_rect.get_outline_strips(focus_width) {
-            self.bg_buffer.fill_rect(strip, border_color);
-            self.add_bg_damage(strip);
-        }
-
-        // The corners' arcs include part of the outline, so draw them over the strips (and damage them too)
-        let radius = self.corner_radius;
-        if radius > 0 {
-            self.draw_corners();
-            for corner_x in [0, disp_w - radius] {
-                for corner_y in [0, disp_h - radius] {
-                    self.add_bg_damage(Rect::new((corner_x, corner_y), (radius, radius)));
-                }
-            }
-        }
+        self.background.draw_focus_border(&self.layout, is_focused);
     }
 
-    /// Where the selection highlight's top-left should be in the window, or None if there's no selected row
     /// Where the text caret's top-left should be in the window, or None if it's not shown
     pub fn get_caret_xy(&self) -> Option<(i32, i32)> {
         self.caret_xy
     }
 
+    /// Where the selection highlight's top-left should be in the window, or None if there's no selected row
     pub fn get_highlight_xy(&self) -> Option<(i32, i32)> {
         self.highlight_xy
     }
@@ -579,7 +457,7 @@ impl Renderer {
 
     /// Makes the row in slot `to_slot` look like the one in `from_slot`, by copying only the ink of each tracked
     /// part of it (and clearing the ink the old row had), then moving the tracked parts over. Damages just those rects
-    /// Note: Everything a row draws must be in its slots, or it's left behind (see `NUM_ROW_TEXT_PARTS`)
+    /// Note: Everything a row draws must be in its slots, or it's left behind (see `NUM_ROW_INK_PARTS`)
     pub fn copy_row_content(&mut self, regions: &ContentRegions, from_slot: usize, to_slot: usize) {
         let dy = regions.get_list_row_rect(to_slot).y - regions.get_list_row_rect(from_slot).y;
 
@@ -755,7 +633,7 @@ mod tests {
     #[test]
     fn corners_are_rounded_and_survive_input_redraws() {
         use crate::imports::config::shared as sconf;
-        if super::get_valid_corner_radius(Layout::new().size) == 0 {
+        if crate::imports::rendering::background::get_valid_corner_radius(Layout::new().size) == 0 {
             return;
         }
         let mut renderer = make_renderer();
@@ -764,7 +642,7 @@ mod tests {
         let (w, h) = renderer.layout.size;
         let pixel_at = |renderer: &Renderer, x: i32, y: i32| -> [u8; BYTES_PER_PIXEL] {
             let offset = ((y * w + x) as usize) * BYTES_PER_PIXEL;
-            renderer.bg_buffer.pixels[offset..offset + BYTES_PER_PIXEL]
+            renderer.background.get_buffer().pixels[offset..offset + BYTES_PER_PIXEL]
                 .try_into()
                 .unwrap()
         };
@@ -778,7 +656,7 @@ mod tests {
         // Drawing the input (fully or partly) happens on the overlay layer, so the corners (in the background layer)
         // must stay exactly as they were
         let corner_snapshot = |renderer: &Renderer| -> Vec<[u8; 4]> {
-            let r = renderer.corner_radius;
+            let r = renderer.background.get_corner_radius();
             let mut out = Vec::new();
             for (cx, cy) in [(0, 0), (w - r, 0), (0, h - r), (w - r, h - r)] {
                 for y in cy..cy + r {
@@ -792,7 +670,7 @@ mod tests {
         let before = corner_snapshot(&renderer);
 
         // Stamping again changes nothing
-        renderer.draw_corners();
+        renderer.background.draw_corners();
         assert_eq!(before, corner_snapshot(&renderer));
 
         renderer.draw_query_area(&user_input, ModeIndicator::Glyph("?"), "Search", None);
@@ -808,7 +686,7 @@ mod tests {
         }
 
         // The focus ring's curved edges are blended between the ring colors
-        if sconf::BORDER_FOCUS_WIDTH > 0 && renderer.corner_radius > sconf::BORDER_FOCUS_WIDTH as i32 {
+        if sconf::BORDER_FOCUS_WIDTH > 0 && renderer.background.get_corner_radius() > sconf::BORDER_FOCUS_WIDTH as i32 {
             let is_blend =
                 |px: &[u8; 4]| px[3] == 255 && ![sconf::BORDER_BG_BGRA, sconf::BORDER_FG_FOCUSED_BGRA].contains(px);
             assert!(before.iter().any(is_blend));

@@ -12,7 +12,7 @@ use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
 use imports::packed_string::PackedString;
 use imports::redraw::{RedrawFlags, RowParts};
-use imports::renderer::{ModeIndicator, Renderer};
+use imports::rendering::{ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
 

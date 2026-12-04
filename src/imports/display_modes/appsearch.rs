@@ -12,7 +12,7 @@ use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, ListRowRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::redraw::{RedrawFlags, RowParts};
-use imports::renderer::{ModeIndicator, Renderer};
+use imports::rendering::{ModeIndicator, Renderer};
 use imports::system_access::show_notification;
 use imports::text_rendering::{Overflow, pick_text_color};
 use launch::launch;

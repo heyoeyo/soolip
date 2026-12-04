@@ -11,7 +11,7 @@ use imports::list_selection::ListSelection;
 use imports::pixel_buffer::PixelBuffer;
 use imports::pointer::{PointerAction, PointerData, PointerTarget, get_pointer_target};
 use imports::redraw::{RedrawFlags, RowKeys, redraw_list_rows};
-use imports::renderer::Renderer;
+use imports::rendering::Renderer;
 use imports::system_access::spawn_self;
 use imports::user_input::UserTextInput;
 use imports::wayland::paste::paste_from_clipboard;

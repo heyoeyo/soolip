@@ -9,7 +9,7 @@ use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeReque
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
 use imports::redraw::{RedrawFlags, RowParts};
-use imports::renderer::{ModeIndicator, Renderer};
+use imports::rendering::{ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
 use imports::text_rendering::{Overflow, pick_text_color};
 use parser::evaluate;
@@ -299,7 +299,7 @@ impl Mode for CalculatorMode {
 mod tests {
     use super::{CalcPreviewState, CalculatorMode, Mode};
     use crate::imports::layout::Layout;
-    use crate::imports::renderer::Renderer;
+    use crate::imports::rendering::Renderer;
 
     fn make_test_renderer() -> Renderer {
         Renderer::new_in_memory(Layout::new())
