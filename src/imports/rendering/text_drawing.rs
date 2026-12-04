@@ -22,23 +22,4 @@ impl TextDrawing {
         fonts.save_glyph_cache(&[&input, &footer, &list, &list_small]);
         Self { input, footer, list, list_small }
     }
-
-    /// Prints how many glyphs each font size has cached, and their bitmap bytes, if enabled in the config
-    pub fn print_glyph_cache_stats(&self) {
-        if imports::config::debug::PRINT_GLYPH_CACHE_STATS {
-            let drawers = [
-                ("input", &self.input),
-                ("footer", &self.footer),
-                ("list", &self.list),
-                ("list_small", &self.list_small),
-            ];
-            let mut total_bytes = 0;
-            for (name, drawer) in drawers {
-                let (glyph_count, bytes) = drawer.get_cache_stats();
-                total_bytes += bytes;
-                eprintln!("glyph cache [{name}]: {glyph_count} glyphs, {bytes} bytes");
-            }
-            eprintln!("glyph cache total: {total_bytes} bytes");
-        }
-    }
 }

@@ -215,7 +215,6 @@ impl LauncherState {
             self.last_drawn_selection.and_then(|selection| selection.get_selected()),
             mode.get_total_rows(),
         );
-        self.renderer.print_glyph_cache_stats();
         let drawn_rects = self.renderer.overlay.buffer.take_debug_drawn_rects();
         self.window.present(
             self.renderer.get_bg_damage_rects(),

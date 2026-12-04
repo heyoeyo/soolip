@@ -265,19 +265,6 @@ impl GlyphCache {
         self.ascii_store.get(ascii_idx)
     }
 
-    /// Number of cached glyphs and the total bytes of their coverage bitmaps (not counting table/map overhead)
-    pub fn get_cache_stats(&self) -> (usize, usize) {
-        let other_bytes: usize = self
-            .non_ascii_bitmaps
-            .values()
-            .map(|(_, coverage)| coverage.len())
-            .sum();
-        (
-            ASCII_COUNT + self.non_ascii_bitmaps.len(),
-            self.ascii_store.arena.len() + other_bytes,
-        )
-    }
-
     /// Font-wide ascent/descent at the configured size (independent of any text).
     pub fn get_line_metrics(&self) -> LineMetrics {
         self.line_metrics
@@ -329,11 +316,6 @@ pub struct TextDrawer {
 impl TextDrawer {
     pub fn new(font: GlyphCache) -> Self {
         Self { font }
-    }
-
-    /// (cached glyph count, bitmap bytes) for this drawer's glyph cache
-    pub fn get_cache_stats(&self) -> (usize, usize) {
-        self.font.get_cache_stats()
     }
 
     /// Width in pixels of `text`, advancing exactly as `draw_text` does.

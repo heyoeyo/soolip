@@ -351,11 +351,6 @@ impl Renderer {
         );
     }
 
-    /// Prints how many glyphs each font size has cached, and their bitmap bytes, if enabled in the config.
-    pub fn print_glyph_cache_stats(&self) {
-        self.text.print_glyph_cache_stats();
-    }
-
     /// Draws the configured stat in the footer's diagnostic area (see `Footer::draw_stat`)
     pub fn draw_footer_stat(&mut self, stat_start: Instant, selected_idx: Option<usize>, total_rows: usize) {
         self.footer.draw_stat(
