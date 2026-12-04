@@ -24,7 +24,7 @@ fn draw_spellcheck_row(renderer: &mut Renderer, row_slot: usize, row_rect: Rect,
 
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     let changed_rect =
-        renderer.row_ink_slots[row_slot][SUGGESTION_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
+        renderer.list.row_ink_slots[row_slot][SUGGESTION_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer
                 .text
                 .list

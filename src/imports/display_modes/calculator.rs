@@ -126,7 +126,7 @@ fn draw_history_row(
     // Draw equals sign to indicate separation between expression & results
     if parts.contains(RowParts::STATIC) {
         let changed_rect =
-            renderer.row_ink_slots[row_slot][EQUALS_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
+            renderer.list.row_ink_slots[row_slot][EQUALS_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
                 renderer
                     .text
                     .list_small
@@ -141,7 +141,7 @@ fn draw_history_row(
     // Draw expression on the left (truncate if too long)
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     let expr_changed_rect =
-        renderer.row_ink_slots[row_slot][EXPR_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
+        renderer.list.row_ink_slots[row_slot][EXPR_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer
                 .text
                 .list_small
@@ -151,7 +151,7 @@ fn draw_history_row(
 
     // Draw calculation result on the right
     let result_changed_rect =
-        renderer.row_ink_slots[row_slot][RESULT_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
+        renderer.list.row_ink_slots[row_slot][RESULT_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer.text.list_small.draw_text_right(
                 buffer,
                 result_str,

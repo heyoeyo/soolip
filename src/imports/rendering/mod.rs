@@ -1,5 +1,6 @@
 mod background;
 mod footer;
+mod list_area;
 mod overlay;
 mod query_box;
 mod renderer;
@@ -9,4 +10,4 @@ pub use query_box::{InputBadge, ModeIndicator};
 pub use renderer::{DebugRowRenderTimer, Renderer};
 
 #[cfg(test)]
-pub use renderer::NUM_ROW_INK_PARTS;
+pub use list_area::NUM_ROW_INK_PARTS;

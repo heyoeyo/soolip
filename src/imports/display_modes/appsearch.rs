@@ -35,10 +35,11 @@ fn draw_app_icon(
     }
     // Note: The cell is narrowed to the icon's width, so the icon stays left-aligned
     let narrow_cell = Rect::new((icon_cell.x, icon_cell.y), (sconf::ICON_SIZE, icon_cell.h));
-    let changed_rect = renderer.row_ink_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
-        let icon_pixels = icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader);
-        Some(buffer.draw_icon(icon_pixels, sconf::ICON_SIZE, narrow_cell))
-    });
+    let changed_rect =
+        renderer.list.row_ink_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
+            let icon_pixels = icons.get_pixels(app_index, app.icon_name, &mut renderer.icon_loader);
+            Some(buffer.draw_icon(icon_pixels, sconf::ICON_SIZE, narrow_cell))
+        });
     renderer.overlay.add_damage_opt(changed_rect);
 }
 
@@ -48,12 +49,13 @@ fn draw_app_name(renderer: &mut Renderer, row_slot: usize, text_cell: Rect, app:
         return;
     }
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-    let changed_rect = renderer.row_ink_slots[row_slot][NAME_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
-        renderer
-            .text
-            .list
-            .draw_text(buffer, app.display_name, text_cell, txt_color, Overflow::Clip)
-    });
+    let changed_rect =
+        renderer.list.row_ink_slots[row_slot][NAME_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
+            renderer
+                .text
+                .list
+                .draw_text(buffer, app.display_name, text_cell, txt_color, Overflow::Clip)
+        });
     renderer.overlay.add_damage_opt(changed_rect);
 }
 
@@ -65,7 +67,7 @@ fn draw_app_indicator(renderer: &mut Renderer, row_slot: usize, indicator_cell: 
     }
     if let Some(app_type) = app.runtime_type.get_indicator_label() {
         let changed_rect =
-            renderer.row_ink_slots[row_slot][INDICATOR_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
+            renderer.list.row_ink_slots[row_slot][INDICATOR_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
                 renderer
                     .text
                     .list

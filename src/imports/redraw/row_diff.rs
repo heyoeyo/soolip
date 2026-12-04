@@ -303,7 +303,7 @@ mod tests {
             let row_rect = self.regions.get_list_row_rect(slot);
             let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
             let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
-            let changed_rect = renderer.row_ink_slots[slot][0].redraw(&mut renderer.overlay.buffer, |buffer| {
+            let changed_rect = renderer.list.row_ink_slots[slot][0].redraw(&mut renderer.overlay.buffer, |buffer| {
                 renderer.text.list.draw_text(
                     buffer,
                     &format!("test row {}", self.row_ids[row_idx]),
@@ -455,7 +455,7 @@ mod tests {
                     selection,
                     row_keys,
                     renderer.overlay.buffer.pixels.to_vec(),
-                    renderer.row_ink_slots.clone(),
+                    renderer.list.row_ink_slots.clone(),
                 )
             })
             .collect();
@@ -464,7 +464,7 @@ mod tests {
         for (old_idx, (old_selection, old_row_keys, old_pixels, old_slots)) in frames.iter().enumerate() {
             for (new_idx, (new_selection, _, expected_pixels, _)) in frames.iter().enumerate() {
                 renderer.overlay.buffer.pixels.copy_from_slice(old_pixels);
-                renderer.row_ink_slots.clone_from(old_slots);
+                renderer.list.row_ink_slots.clone_from(old_slots);
                 renderer.clear_damage();
                 mode.selection = *new_selection;
                 redraw_list_rows(&mut mode, &mut renderer, *old_selection, old_row_keys);
@@ -578,7 +578,7 @@ mod tests {
                     selection,
                     row_keys,
                     renderer.overlay.buffer.pixels.to_vec(),
-                    renderer.row_ink_slots.clone(), // Part of a frame's state, like its pixels
+                    renderer.list.row_ink_slots.clone(), // Part of a frame's state, like its pixels
                 ));
             }
         }
@@ -587,7 +587,7 @@ mod tests {
         for (old_ids, old_selection, old_row_keys, old_pixels, old_slots) in &frames {
             for (new_ids, new_selection, _, expected_pixels, _) in &frames {
                 renderer.overlay.buffer.pixels.copy_from_slice(old_pixels);
-                renderer.row_ink_slots.clone_from(old_slots);
+                renderer.list.row_ink_slots.clone_from(old_slots);
                 renderer.clear_damage();
                 mode.row_ids = new_ids.clone();
                 mode.selection = *new_selection;

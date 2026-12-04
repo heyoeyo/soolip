@@ -4,18 +4,15 @@ use crate::imports;
 use imports::config::shared as sconf;
 use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, Layout, Rect};
-use imports::pixel_buffer::{BYTES_PER_PIXEL, PixelBuffer, draw_hatched_pattern};
+use imports::pixel_buffer::PixelBuffer;
 use imports::rendering::background::Background;
 use imports::rendering::footer::Footer;
+use imports::rendering::list_area::ListArea;
 use imports::rendering::overlay::OverlayLayer;
 use imports::rendering::query_box::{InputBadge, ModeIndicator, QueryBox};
 use imports::rendering::text_drawing::TextDrawing;
-use imports::text_rendering::{InkSlot, Overflow};
+use imports::text_rendering::Overflow;
 use imports::user_input::UserTextInput;
-
-/// How many separately tracked pieces of content (text, icons) a list row can have. Modes pick which index is which,
-/// e.g. the app name. Everything a row draws must be tracked, since only that is cleared, copied and damaged
-pub const NUM_ROW_INK_PARTS: usize = 3;
 
 /// Owns everything needed to draw a frame (the pixels, the fonts and the layout) and draws the parts
 /// that are shared by every mode. The fields are public so a mode can draw its own list area with
@@ -30,23 +27,9 @@ pub struct Renderer {
     pub text: TextDrawing,
     pub layout: Layout,
     pub icon_loader: IconLoader, // Shared by the modes, which each keep their own loaded icons
-    list_div_pixels: Vec<u8>,    // Re-used pixels for list entry dividers
     query_box: QueryBox,
     footer: Footer,
-    pub row_ink_slots: Vec<[InkSlot; NUM_ROW_INK_PARTS]>, /* Per visible list row, where each part of its
-                                                           * text is */
-    highlight_xy: Option<(i32, i32)>, // Where the highlight layer goes (it's drawn once, at startup, then only moved)
-}
-
-/// Draws one list divider gap (the hatched line inside the divider's inset, on a transparent background) into a small
-/// separate buffer and returns its pixels, so a divider can be drawn later by copying instead of hatching again
-/// Note: Hatching is relative to the divider's own rectangle, so this looks the same wherever it's copied to
-fn build_divider_strip(gap_w: i32) -> Vec<u8> {
-    let gap_wh = (gap_w, sconf::LIST_DIVIDER_THICKNESS);
-    let mut strip_pixels = vec![0; (gap_wh.0 * gap_wh.1) as usize * BYTES_PER_PIXEL]; // Starts out transparent
-    let div_rect = Rect::new((0, 0), gap_wh).inset_xy(sconf::LIST_DIVIDER_INSET_X, 0);
-    draw_hatched_pattern(&mut strip_pixels, gap_wh, div_rect, 5, 3, sconf::LIST_DIVIDER_BGRA);
-    strip_pixels
+    pub list: ListArea,
 }
 
 impl Renderer {
@@ -71,11 +54,9 @@ impl Renderer {
             text: TextDrawing::new(),
             layout,
             icon_loader: IconLoader::new(sconf::ICON_SIZE),
-            list_div_pixels: Vec::new(),
             query_box: QueryBox::new(),
             footer: Footer::new(),
-            row_ink_slots: vec![Default::default(); sconf::NUM_ROWS],
-            highlight_xy: None,
+            list: ListArea::new(),
         }
     }
 
@@ -174,162 +155,65 @@ impl Renderer {
 
     /// Where the selection highlight's top-left should be in the window, or None if there's no selected row
     pub fn get_highlight_xy(&self) -> Option<(i32, i32)> {
-        self.highlight_xy
+        self.list.get_highlight_xy()
     }
 
-    /// Prepares the background of a single list entry: clears it to transparent, and for the selected row also moves
-    /// the highlight (a separate layer, drawn under this one) to it
-    /// Note: The highlight also covers the dividers above & below the row, so those are cleared too. De-selecting a
-    /// row means re-drawing them with `redraw_list_gap`
+    /// Prepares the background of a single list entry (see `ListArea::draw_row_background`)
     pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
-        self.overlay.buffer.clear_rect(row_rect);
-        self.update_list_row_highlight(row_rect, is_selected);
+        self.list.draw_row_background(&mut self.overlay, row_rect, is_selected);
     }
 
-    /// Updates the selection highlight for a row whose selection state is now `is_selected`, without touching the
-    /// row's own pixels: a selected row gets the highlight moved to it (and the dividers on both sides cleared, as
-    /// it covers them), while a de-selected row that had it leaves no row highlighted (until another is)
-    /// Note: A de-selected row's dividers need re-drawing with `redraw_list_gap`
+    /// Updates the selection highlight for a row without touching its pixels (see `ListArea::update_row_highlight`)
     pub fn update_list_row_highlight(&mut self, row_rect: Rect, is_selected: bool) {
-        let div_thickness = sconf::LIST_DIVIDER_THICKNESS;
-        if is_selected && sconf::DRAW_SELECTION_HIGHLIGHT {
-            self.overlay
-                .buffer
-                .clear_rect(Rect { y: row_rect.y - div_thickness, h: div_thickness, ..row_rect });
-            self.overlay
-                .buffer
-                .clear_rect(Rect { y: row_rect.bottom(), h: div_thickness, ..row_rect });
-            self.highlight_xy = Some((row_rect.x, row_rect.y - div_thickness));
-        } else if self.highlight_xy.is_some_and(|(_, y)| y + div_thickness == row_rect.y) {
-            self.highlight_xy = None;
-        }
+        self.list.update_row_highlight(&mut self.overlay, row_rect, is_selected);
     }
 
-    /// Draws the dividers between the first `num_rows` rows (and below the last one, if there's space)
-    /// Note: Draw these before the rows, so the rows can clear the dividers around the selected one
+    /// Draws the dividers between the first `num_rows` rows (see `ListArea::draw_dividers`)
     pub fn draw_list_dividers(&mut self, regions: &ContentRegions, num_rows: usize) {
-        for gap_idx in 1..=num_rows {
-            if self.has_list_divider(regions, gap_idx) {
-                self.copy_list_divider(regions, gap_idx);
-            }
-        }
+        self.list
+            .draw_dividers(&mut self.overlay, &self.layout, regions, num_rows);
     }
 
-    /// Re-draws the gap above row `gap_idx` from scratch: its divider if it has one, otherwise nothing (cleared)
-    /// This is for gaps that a selection highlight was drawn over
+    /// Re-draws the gap above row `gap_idx` from scratch (see `ListArea::redraw_gap`)
     pub fn redraw_list_gap(&mut self, regions: &ContentRegions, gap_idx: usize, num_rows: usize) {
-        if (1..=num_rows).contains(&gap_idx) && self.has_list_divider(regions, gap_idx) {
-            self.copy_list_divider(regions, gap_idx);
-        } else {
-            self.overlay.buffer.clear_rect(regions.get_list_gap_rect(gap_idx));
-        }
+        self.list
+            .redraw_gap(&mut self.overlay, &self.layout, regions, gap_idx, num_rows);
     }
 
-    /// Whether the gap above row `gap_idx` should hold a divider line (there's space, e.g. it's not past the list's
-    /// end)
-    fn has_list_divider(&self, regions: &ContentRegions, gap_idx: usize) -> bool {
-        let draw_region_bot_y = self.layout.content.bottom() - sconf::LIST_INSET_Y - sconf::LIST_DIVIDER_THICKNESS;
-        regions.get_list_row_rect(gap_idx - 1).bottom() < draw_region_bot_y
-    }
-
-    /// Copies the pre-drawn divider (including the transparent space around its line) over the gap above row `gap_idx`
-    fn copy_list_divider(&mut self, regions: &ContentRegions, gap_idx: usize) {
-        let gap_rect = regions.get_list_gap_rect(gap_idx);
-        let expected_len = (gap_rect.w * gap_rect.h) as usize * BYTES_PER_PIXEL;
-        if self.list_div_pixels.len() != expected_len {
-            self.list_div_pixels = build_divider_strip(gap_rect.w);
-        }
-        self.overlay
-            .buffer
-            .copy_pixels_in(&self.list_div_pixels, gap_rect.w, (gap_rect.x, gap_rect.y));
-    }
-
-    /// Clears everything under the header (the list's rows, dividers and insets) back to the window background
+    /// Clears everything under the header back to the window background (see `ListArea::clear`)
     pub fn clear_list_area(&mut self, regions: &ContentRegions) {
-        let list_area = self.get_list_area_rect(regions);
-        self.overlay.buffer.clear_rect(list_area);
-        self.overlay.add_damage(list_area);
-        self.highlight_xy = None; // The rows that follow set it again if one is selected
-        self.forget_all_row_ink();
+        self.list.clear(&mut self.overlay, &self.layout, regions);
     }
 
-    /// Marks the text remembered for the row in visible slot `slot` as changed (for when it's about to be cleared)
+    /// Marks the ink remembered for the row in visible slot `slot` as changed (see `ListArea::damage_row_ink`)
     pub fn damage_row_ink(&mut self, slot: usize) {
-        for part in 0..NUM_ROW_INK_PARTS {
-            self.overlay
-                .add_damage_opt(self.row_ink_slots[slot][part].get_ink_rect());
-        }
+        self.list.damage_row_ink(&mut self.overlay, slot);
     }
 
-    /// Forgets the text remembered for the row in visible slot `slot`, for when its pixels were cleared some other way
+    /// Forgets the ink remembered for the row in visible slot `slot` (see `ListArea::forget_row_ink`)
     pub fn forget_row_ink(&mut self, slot: usize) {
-        self.row_ink_slots[slot] = Default::default();
+        self.list.forget_row_ink(slot);
     }
 
-    /// Forgets the text remembered for every row (e.g. after the whole list area was cleared)
+    /// Forgets the ink remembered for every row (see `ListArea::forget_all_row_ink`)
     pub fn forget_all_row_ink(&mut self) {
-        self.row_ink_slots.fill(Default::default());
+        self.list.forget_all_row_ink();
     }
 
-    /// Makes the row in slot `to_slot` look like the one in `from_slot`, by copying only the ink of each tracked
-    /// part of it (and clearing the ink the old row had), then moving the tracked parts over. Damages just those rects
-    /// Note: Everything a row draws must be in its slots, or it's left behind (see `NUM_ROW_INK_PARTS`)
+    /// Makes the row in slot `to_slot` look like the one in `from_slot` (see `ListArea::copy_row_content`)
     pub fn copy_row_content(&mut self, regions: &ContentRegions, from_slot: usize, to_slot: usize) {
-        let dy = regions.get_list_row_rect(to_slot).y - regions.get_list_row_rect(from_slot).y;
-
-        // Clear the destination's old content, then copy over the source's
-        for part in 0..NUM_ROW_INK_PARTS {
-            if let Some(old_ink) = self.row_ink_slots[to_slot][part].get_ink_rect() {
-                self.overlay.buffer.clear_rect(old_ink);
-                self.overlay.add_damage(old_ink);
-            }
-        }
-        for part in 0..NUM_ROW_INK_PARTS {
-            if let Some(ink) = self.row_ink_slots[from_slot][part].get_ink_rect() {
-                self.overlay
-                    .buffer
-                    .copy_rect_rows(ink.x, ink.w, ink.h, ink.y, ink.y + dy);
-                self.overlay.add_damage(Rect { y: ink.y + dy, ..ink });
-            }
-        }
-        self.move_row_ink(regions, from_slot, to_slot);
+        self.list
+            .copy_row_content(&mut self.overlay, regions, from_slot, to_slot);
     }
 
-    /// Moves the text remembered for the row in slot `from_slot` over to slot `to_slot`, for when the row's pixels
-    /// were copied there
-    pub fn move_row_ink(&mut self, regions: &ContentRegions, from_slot: usize, to_slot: usize) {
-        let dy = regions.get_list_row_rect(to_slot).y - regions.get_list_row_rect(from_slot).y;
-        self.row_ink_slots[to_slot] = self.row_ink_slots[from_slot].map(|text_slot| text_slot.get_shifted_y(dy));
-    }
-
-    /// Marks just the gaps above & below the row in visible slot `slot` as changed (for when a selection highlight
-    /// moved onto or off the row, but its own pixels weren't touched). Nothing changes there if there's no highlight
+    /// Marks the gaps above & below a row as changed (see `ListArea::add_gaps_damage`)
     pub fn add_list_gaps_damage(&mut self, regions: &ContentRegions, slot: usize) {
-        if sconf::DRAW_SELECTION_HIGHLIGHT {
-            self.overlay.add_damage(regions.get_list_gap_rect(slot));
-            self.overlay.add_damage(regions.get_list_gap_rect(slot + 1));
-        }
+        self.list.add_gaps_damage(&mut self.overlay, regions, slot);
     }
 
-    /// Marks the row in visible slot `slot` as changed, along with the gaps above & below it (which a selection
-    /// highlight reaches into)
+    /// Marks a row and the gaps around it as changed (see `ListArea::add_row_damage`)
     pub fn add_list_row_damage(&mut self, regions: &ContentRegions, slot: usize) {
-        let gap_above_rect = regions.get_list_gap_rect(slot);
-        let gap_below_rect = regions.get_list_gap_rect(slot + 1);
-        self.overlay.add_damage(Rect {
-            h: gap_below_rect.bottom() - gap_above_rect.y,
-            ..gap_above_rect
-        });
-    }
-
-    /// Everything under the header (the list's rows, dividers and insets)
-    fn get_list_area_rect(&self, regions: &ContentRegions) -> Rect {
-        let list_area_y = regions.header_rect.bottom();
-        Rect {
-            y: list_area_y,
-            h: self.layout.content.bottom() - list_area_y,
-            ..self.layout.content
-        }
+        self.list.add_row_damage(&mut self.overlay, regions, slot);
     }
 
     /// Clears the footer's text (just the pixels it drew) back to the plain background, ready for new footer text

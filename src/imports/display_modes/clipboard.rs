@@ -44,14 +44,15 @@ fn draw_clipboard_icon(
     // Note: The icon is centered in the same slot the app icons use, so the text lines up
     let kind_icon = ui_icons.get_kind_icon(kind);
     let icon_size_px = kind_icon.get_size_px();
-    let changed_rect = renderer.row_ink_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
-        Some(buffer.draw_icon_tinted(
-            kind_icon.get_pixels(),
-            icon_size_px,
-            row_regions.icon,
-            cbconf::KIND_ICON_TINT_BGR,
-        ))
-    });
+    let changed_rect =
+        renderer.list.row_ink_slots[row_slot][ICON_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
+            Some(buffer.draw_icon_tinted(
+                kind_icon.get_pixels(),
+                icon_size_px,
+                row_regions.icon,
+                cbconf::KIND_ICON_TINT_BGR,
+            ))
+        });
     renderer.overlay.add_damage_opt(changed_rect);
 }
 
@@ -75,7 +76,7 @@ fn draw_clipboard_text(
     // Draw entry text in selected/unselected color
     let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
     let changed_rect =
-        renderer.row_ink_slots[row_slot][PREVIEW_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
+        renderer.list.row_ink_slots[row_slot][PREVIEW_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer
                 .text
                 .list_small
