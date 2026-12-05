@@ -158,6 +158,22 @@ impl Mode for AppSearchMode {
         true
     }
 
+    /// Clears the selected app's pin and launch count, so it goes back to its regular (alphabetical) place
+    fn on_hide(&mut self, query_str: &str) -> bool {
+        let Some(usage) = &mut self.usage else {
+            return false;
+        };
+        let Some((_, details)) = self.apps_list.get_selection() else {
+            return false;
+        };
+        if !usage.forget(details.id) {
+            return false;
+        }
+        self.apps_list.set_usage(usage);
+        self.apps_list.order_by_query(query_str);
+        true
+    }
+
     /// Throws away the saved caches (and what was loaded from them), so everything is loaded again from scratch.
     /// Note: The app list itself isn't re-scanned until the next launch, only the icons are reloaded right away
     fn on_clear_caches(&mut self) -> bool {

@@ -113,16 +113,11 @@ impl AppUsage {
         self.next_pin_order += 1;
     }
 
-    /// Removes the app's pin (keeping its launch count)
-    #[allow(dead_code)] // Not hooked up to a key yet
-    pub fn unpin(&mut self, app_id: &str) {
-        if let Some(entry) = self.entries.get_mut(app_id) {
-            if entry.pin_order > 0 {
-                entry.pin_order = 0;
-                self.is_dirty = true;
-                self.forget_unused_entries();
-            }
-        }
+    /// Clears both the app's pin and its launch count. Returns false if there was nothing to clear
+    pub fn forget(&mut self, app_id: &str) -> bool {
+        let is_removed = self.entries.remove(app_id).is_some();
+        self.is_dirty |= is_removed;
+        is_removed
     }
 
     /// Drops the entries that are neither launched nor pinned, since they hold nothing
@@ -291,18 +286,19 @@ mod tests {
     }
 
     #[test]
-    fn unpinning_forgets_unused_apps_but_keeps_counts() {
+    fn forgetting_clears_both_the_pin_and_the_count() {
         let mut usage = AppUsage::new();
+        usage.record_launch("a.desktop", THRESHOLD);
         usage.pin("a.desktop");
-        usage.unpin("a.desktop");
-        assert!(usage.entries.is_empty());
-
-        // An app with launches keeps its count when unpinned
         usage.record_launch("b.desktop", THRESHOLD);
-        usage.pin("b.desktop");
-        usage.unpin("b.desktop");
-        assert_eq!(usage.get_rank("b.desktop").launch_count, 1);
-        assert!(!usage.get_rank("b.desktop").is_pinned());
+
+        assert!(usage.forget("a.desktop"));
+        assert_eq!(usage.get_rank("a.desktop"), UsageRank::default());
+        assert_eq!(usage.get_rank("b.desktop").launch_count, 1); // Others are untouched
+
+        // Nothing to clear the second time (or for unknown apps)
+        assert!(!usage.forget("a.desktop"));
+        assert!(!usage.forget("unknown.desktop"));
     }
 
     #[test]
