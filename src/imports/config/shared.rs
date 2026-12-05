@@ -10,6 +10,9 @@ pub const DEFAULT_REPEAT_DELAY: Duration = Duration::from_millis(400);
 pub const DEFAULT_REPEAT_INTERVAL: Duration = Duration::from_millis(100);
 pub const SCROLLWHEEL_SPEED_FACTOR: f32 = 1.0;
 
+// Search settings
+pub const FUZZY_MATCHING: bool = true;
+
 // Shared text colors
 pub const ACCENT_BGR: [u8; 3] = [100, 170, 225];
 pub const DIM_TXT_BGR: [u8; 3] = [150, 150, 150];
