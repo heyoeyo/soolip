@@ -1,6 +1,7 @@
 pub mod app_data_columns;
 pub mod app_list;
 mod launch;
+mod usage;
 
 use crate::imports;
 use app_list::{AppList, AppRow, AppRuntimeType, print_desktop_entry_info};
@@ -16,6 +17,7 @@ use imports::rendering::{ModeIndicator, Renderer};
 use imports::system_access::show_notification;
 use imports::text_rendering::{Overflow, pick_text_color};
 use launch::launch;
+use usage::AppUsage;
 
 const NAME_INK_PART: usize = 0; // The app name's index in a row's text slots (see `Renderer::row_text_slots`)
 const INDICATOR_INK_PART: usize = 1; // The type indicator's index in a row's text slots
@@ -87,21 +89,29 @@ pub struct AppSearchMode {
     apps_list: AppList, // Re-filtered whenever the query changes
     icons: IconAtlas,   // App icons (the slot of each is its app's index), loaded on first use
     content_region: ContentRegions,
+    usage: Option<AppUsage>, // None when usage filtering is disabled
 }
 
 impl AppSearchMode {
     pub fn new(renderer: &mut Renderer) -> Self {
-        let (apps_list, icon_slots) = AppList::read_system_entries(
+        let (mut apps_list, icon_slots) = AppList::read_system_entries(
             appconf::TERMINAL_EXEC.is_some(),
             &build_icon_key(sconf::ICON_SIZE),
             IconAtlas::get_bytes_per_icon(sconf::ICON_SIZE),
         );
+
+        let usage = appconf::USAGE_FILTER_ENABLED.then(AppUsage::load);
+        if let Some(usage) = &usage {
+            apps_list.set_usage(usage);
+            apps_list.order_by_query("");
+        }
 
         let icons = IconAtlas::new(sconf::ICON_SIZE, apps_list.get_num_apps(), icon_slots);
         Self {
             apps_list,
             icons,
             content_region: renderer.layout.get_content_regions(0),
+            usage,
         }
     }
 
@@ -125,9 +135,27 @@ impl AppSearchMode {
 }
 
 impl Mode for AppSearchMode {
-    /// Saves the icons that were newly loaded this run
+    /// Saves the icons that were newly loaded this run, and the usage if it changed
     fn save_caches(&self) {
         self.icons.save_cache_if_changed();
+        if let Some(usage) = &self.usage {
+            usage.save_if_changed();
+        }
+    }
+
+    /// Pins the selected app above all others (pinning an already pinned app moves it to the top of the pins), then
+    /// re-orders. The selection goes back to the top, which on an empty query is the newly pinned app
+    fn on_save(&mut self, query_str: &str) -> bool {
+        let Some(usage) = &mut self.usage else {
+            return false;
+        };
+        let Some((_, details)) = self.apps_list.get_selection() else {
+            return false;
+        };
+        usage.pin(details.id);
+        self.apps_list.set_usage(usage);
+        self.apps_list.order_by_query(query_str);
+        true
     }
 
     /// Throws away the saved caches (and what was loaded from them), so everything is loaded again from scratch.
@@ -177,7 +205,13 @@ impl Mode for AppSearchMode {
             return EnterAction::Stay;
         };
         match launch(details, app.runtime_type == AppRuntimeType::Terminal) {
-            Ok(()) => EnterAction::Exit,
+            Ok(()) => {
+                // Note: This is saved on exit (see `save_caches`)
+                if let Some(usage) = &mut self.usage {
+                    usage.record_launch(details.id, appconf::USAGE_FILTER_HALVING_THRESHOLD);
+                }
+                EnterAction::Exit
+            }
             // Stay open so a broken entry doesn't make the launcher vanish silently.
             Err(err) => {
                 eprintln!("Failed to launch {}: {err}", app.display_name);

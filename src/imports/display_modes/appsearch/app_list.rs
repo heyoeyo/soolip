@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
@@ -7,6 +8,7 @@ use crate::imports;
 use imports::caching::appsearch_cache::{self, IconSlots};
 use imports::config as conf;
 use imports::display_modes::appsearch::app_data_columns::AppDataColumns;
+use imports::display_modes::appsearch::usage::{AppUsage, UsageRank};
 use imports::list_selection::{ListSelection, SelectionChangeRequest};
 use imports::query_match::get_match_score;
 use imports::xdg_pathing as xdg;
@@ -14,6 +16,7 @@ use imports::xdg_pathing as xdg;
 // Offsets that keep name matches ahead of generic name matches, ahead of runtime keyword matches (e.g. "flatpak")
 const SCORE_GENERIC_NAME_BASE: u16 = 1_000;
 const SCORE_RUNTIME_KEYWORD_BASE: u16 = 2_000;
+const SCORE_PINNED_BONUS: u16 = 5;
 
 /// How an app is launched/packaged
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +311,7 @@ pub struct AppList {
     selection: ListSelection,        // Rows are positions in `order` (not app indices)
     scored_scratch: Vec<(u16, u16)>, // Reused by `order_by_query`: (score, app index) for each match
     query_lower_scratch: String,     // Reused by `order_by_query`: lowercase copy of the query
+    usage_ranks: Vec<UsageRank>,     // Indexed by app index. Empty when usage isn't used (all apps rank the same)
 }
 
 impl AppList {
@@ -366,9 +370,18 @@ impl AppList {
             selection: ListSelection::new(),
             scored_scratch: Vec::with_capacity(num_apps),
             query_lower_scratch: String::with_capacity(32),
+            usage_ranks: Vec::with_capacity(num_apps),
         };
         list.order_by_query("");
         list
+    }
+
+    /// Takes each app's rank from `usage`, for use by the next `order_by_query` (which has to be called by the
+    /// caller, since only it knows the current query)
+    pub fn set_usage(&mut self, usage: &AppUsage) {
+        self.usage_ranks.clear();
+        self.usage_ranks
+            .extend((0..self.app_data.get_len()).map(|app_idx| usage.get_rank(self.app_data.get_details(app_idx).id)));
     }
 
     /// Number of apps in the list, before filtering (also the number of per-app slots, e.g. for icons)
@@ -387,6 +400,10 @@ impl AppList {
     /// keyword (e.g. "flatpak"). Within a name or generic name, better scores come first (e.g. names
     /// starting with the query). Equal scores keep the apps' own order, so an alphabetical
     /// app list gives alphabetical results. An empty query matches all.
+    ///
+    /// Usage (see `set_usage`) decides what's left: with an empty query, pinned apps (newest pin first) come
+    /// first, then the most launched apps. With a query, pinned apps get a small score bonus (so they win close
+    /// calls), and equal scores go to the higher usage rank.
     ///
     /// Each app is scored once, by the best field it matches. `order`, the
     /// score buffer and the lowercase query are cleared first but keep their capacity, so this rarely reallocates.
@@ -409,10 +426,16 @@ impl AppList {
 
         self.order.clear();
 
-        // Empty query: everything matches, in the apps' own order
+        // Empty query: everything matches, with pinned and often used apps first, then the apps' own order
         if query.is_empty() {
             // Note: the count is at most MAX_APPS (checked in `AppDataColumns::from_parsed`), so this always fits
             self.order.extend(0..self.app_data.get_len() as u16);
+            if !self.usage_ranks.is_empty() {
+                // Note: The sort is stable, so apps with equal ranks keep the apps' own order
+                let usage_ranks = &self.usage_ranks;
+                self.order
+                    .sort_by_key(|&app_idx| Reverse(usage_ranks[app_idx as usize]));
+            }
             return;
         }
 
@@ -421,25 +444,34 @@ impl AppList {
         self.scored_scratch.clear();
         for i in 0..self.app_data.get_len() {
             let name_lower = self.app_data.get_name_lower(i);
-            let scored = if let Some(score) = get_match_score(name_lower, query, is_fuzzy) {
-                score
+            let (base_score, match_score) = if let Some(score) = get_match_score(name_lower, query, is_fuzzy) {
+                (0, score)
             } else if let Some(score) = get_match_score(self.app_data.get_generic_name_lower(i), query, is_fuzzy) {
-                SCORE_GENERIC_NAME_BASE + score
+                (SCORE_GENERIC_NAME_BASE, score)
             } else if self
                 .app_data
                 .get_runtime_type(i)
                 .get_search_keyword()
                 .is_some_and(|keyword| query.split_whitespace().all(|token| keyword.starts_with(token)))
             {
-                SCORE_RUNTIME_KEYWORD_BASE
+                (SCORE_RUNTIME_KEYWORD_BASE, 0)
             } else {
                 continue;
             };
-            self.scored_scratch.push((scored, i as u16));
+            // Note: The pin bonus only applies to the match part, so it can never move an app into a better match type
+            let is_pinned = self.usage_ranks.get(i).is_some_and(|rank| rank.is_pinned());
+            let pin_bonus = if is_pinned { SCORE_PINNED_BONUS } else { 0 };
+            self.scored_scratch
+                .push((base_score + match_score.saturating_sub(pin_bonus), i as u16));
         }
 
-        // Best score first. Note: The sort is stable, so ties keep the apps' own order
-        self.scored_scratch.sort_by_key(|&(score, _)| score);
+        // Best score first, then the higher usage rank. Note: The sort is stable, so remaining ties keep the apps'
+        // own order
+        let usage_ranks = &self.usage_ranks;
+        self.scored_scratch.sort_by_key(|&(score, app_idx)| {
+            let usage_rank = usage_ranks.get(app_idx as usize).copied().unwrap_or_default();
+            (score, Reverse(usage_rank))
+        });
         self.order
             .extend(self.scored_scratch.iter().map(|&(_, app_idx)| app_idx));
     }
@@ -497,7 +529,7 @@ impl AppList {
 #[cfg(test)]
 mod tests {
 
-    use super::{AppDataColumns, AppList, AppRuntimeType, ParsedEntry, parse_desktop_entry};
+    use super::{AppDataColumns, AppList, AppRuntimeType, AppUsage, ParsedEntry, parse_desktop_entry};
 
     fn app_with_icon(name: &str, icon: Option<&str>) -> ParsedEntry {
         let icon_line = icon.map(|i| format!("Icon={i}\n")).unwrap_or_default();
@@ -608,6 +640,66 @@ mod tests {
         assert_eq!(parse_desktop_entry("a", with, false).unwrap().comment, "Does things");
         assert_eq!(parse_desktop_entry("a", empty, false).unwrap().comment, "");
         assert_eq!(parse_desktop_entry("a", missing, false).unwrap().comment, "");
+    }
+
+    /// A list of apps (named as given, which are also their ids) with usage applied
+    fn list_with_usage(names: &[&str], usage: &AppUsage) -> AppList {
+        let mut list = list_of(names.iter().map(|name| app_named(name, None)).collect());
+        list.set_usage(usage);
+        list
+    }
+
+    #[test]
+    fn empty_query_lists_pinned_then_often_used_then_alphabetical() {
+        let mut usage = AppUsage::new();
+        usage.record_launch("Delta", 100);
+        usage.record_launch("Delta", 100);
+        usage.record_launch("Charlie", 100);
+        usage.pin("Echo");
+        usage.pin("Bravo"); // Pinned last, so it's first
+
+        let mut list = list_with_usage(&["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"], &usage);
+        assert_eq!(
+            matches(&mut list, ""),
+            ["Bravo", "Echo", "Delta", "Charlie", "Alpha", "Foxtrot"]
+        );
+    }
+
+    #[test]
+    fn without_usage_the_order_is_unchanged() {
+        let mut list = list_of(vec![app_named("B", None), app_named("A", None)]);
+        assert_eq!(matches(&mut list, ""), ["B", "A"]);
+        assert_eq!(matches(&mut list, "a"), ["A"]);
+    }
+
+    #[test]
+    fn usage_breaks_ties_between_equal_matches() {
+        let mut usage = AppUsage::new();
+        usage.record_launch("Firefox", 100);
+        let mut list = list_with_usage(&["Files", "Firefox", "Fire Tool"], &usage);
+        // All three start with "fi", and the more used one wins the tie
+        assert_eq!(matches(&mut list, "fi"), ["Firefox", "Files", "Fire Tool"]);
+    }
+
+    #[test]
+    fn a_pin_wins_close_calls_but_not_better_match_types() {
+        // "Alpha Term" matches at a word start (5), "Xterm" only contains it (10, or 5 with the pin bonus)
+        let names = ["Alpha Term", "Xterm", "Terminal"];
+        let mut list = list_with_usage(&names, &AppUsage::new());
+        assert_eq!(matches(&mut list, "term"), ["Terminal", "Alpha Term", "Xterm"]);
+
+        let mut usage = AppUsage::new();
+        usage.pin("Xterm");
+        let mut list = list_with_usage(&names, &usage);
+        // The bonus ties it with the word-start match (where the pin wins), but the prefix match (0) stays first
+        assert_eq!(matches(&mut list, "term"), ["Terminal", "Xterm", "Alpha Term"]);
+
+        // A pinned app that only matches by generic name still ranks after every name match
+        let mut usage = AppUsage::new();
+        usage.pin("Web");
+        let mut list = list_of(vec![app_named("Web", Some("Browser")), app_named("Browser Tool", None)]);
+        list.set_usage(&usage);
+        assert_eq!(matches(&mut list, "browser"), ["Browser Tool", "Web"]);
     }
 
     #[test]
