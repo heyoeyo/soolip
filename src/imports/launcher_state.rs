@@ -45,9 +45,10 @@ impl LauncherState {
         key_data: KeyData,
         layout: Layout,
         ui_kind: UiKind,
+        start_mode: ActiveMode,
     ) -> Self {
         let mut renderer = Renderer::new(bg_buffer, overlay_buffer, highlight_buffer, caret_buffer, layout);
-        let mode_data = DisplayModeData::new(ui_kind, &mut renderer);
+        let mode_data = DisplayModeData::new(ui_kind, start_mode, &mut renderer);
 
         Self {
             window,

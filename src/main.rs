@@ -14,7 +14,7 @@ use imports::caching::icon_theme_cache::clear_icon_theme_cache_file;
 use imports::caching::keymap_cache::clear_keymap_cache_file;
 use imports::config as conf;
 use imports::daemon::run_clipboard_daemon;
-use imports::display_modes::UiKind;
+use imports::display_modes::{ActiveMode, UiKind};
 use imports::instance_lock::{acquire_daemon_lock, acquire_window_lock, is_quit_requested};
 use imports::keyboard::KeyData;
 use imports::launcher_state::LauncherState;
@@ -25,7 +25,9 @@ use imports::wayland::window::WaylandWindow;
 /// Which part of the program this process runs, chosen by the command line argument
 #[derive(Clone, Copy, PartialEq)]
 enum RunMode {
-    Window(UiKind),  // Pops up the window, showing the app launcher (default) or the clipboard history
+    // Pops up the window: the launcher (default) starting in the given mode, or the clipboard history (which has
+    // no switchable modes, so the mode is ignored)
+    Window(UiKind, ActiveMode),
     ClipboardDaemon, // Headless, records clipboard history in the background
     ClearCache,      // Deletes the saved caches and exits
 }
@@ -36,13 +38,15 @@ impl RunMode {
         let run_mode = match arg_iter.next().as_deref() {
             None => {
                 if conf::debug::OPEN_CLIPBOARD_BY_DEFAULT {
-                    RunMode::Window(UiKind::Clipboard)
+                    RunMode::Window(UiKind::Clipboard, ActiveMode::AppSearch)
                 } else {
-                    RunMode::Window(UiKind::Launcher)
+                    RunMode::Window(UiKind::Launcher, ActiveMode::AppSearch)
                 }
             }
-            Some(conf::shared::OPEN_AS_LAUNCHER_ARG) => RunMode::Window(UiKind::Launcher),
-            Some(conf::shared::OPEN_AS_CLIPBOARD_ARG) => RunMode::Window(UiKind::Clipboard),
+            Some(conf::shared::OPEN_AS_APPSEARCH_ARG) => RunMode::Window(UiKind::Launcher, ActiveMode::AppSearch),
+            Some(conf::shared::OPEN_AS_SPELLCHECK_ARG) => RunMode::Window(UiKind::Launcher, ActiveMode::Spellcheck),
+            Some(conf::shared::OPEN_AS_CALCULATOR_ARG) => RunMode::Window(UiKind::Launcher, ActiveMode::Calculator),
+            Some(conf::shared::OPEN_AS_CLIPBOARD_ARG) => RunMode::Window(UiKind::Clipboard, ActiveMode::AppSearch),
             Some(conf::shared::OPEN_AS_DAEMON_ARG) => RunMode::ClipboardDaemon,
             Some(conf::shared::CLEAR_CACHE_ARG) => RunMode::ClearCache,
             Some(unknown_arg) => return Err(format!("Unknown argument '{unknown_arg}'")),
@@ -56,18 +60,20 @@ impl RunMode {
 
 fn main() {
     let run_mode = RunMode::from_args().unwrap_or_else(|err_msg| {
-        eprintln!("{err_msg}\nUsage: launcher [--launcher | --clipboard | --daemon | --clear-cache]");
+        eprintln!(
+            "{err_msg}\nUsage: launcher [--apps | --spellcheck | --calculator | --clipboard | --daemon | --clear-cache]"
+        );
         std::process::exit(2);
     });
 
     // Prevent multiple instances of the same kind of process
     // Note: The locks must be kept alive to the end of the program!
-    let (ui_kind, lock) = match run_mode {
-        RunMode::Window(ui_kind) => {
+    let (ui_kind, start_mode, lock) = match run_mode {
+        RunMode::Window(ui_kind, start_mode) => {
             let Some(lock) = acquire_window_lock(ui_kind) else {
                 return;
             };
-            (ui_kind, lock)
+            (ui_kind, start_mode, lock)
         }
         RunMode::ClipboardDaemon => {
             let Some(lock) = acquire_daemon_lock() else {
@@ -119,6 +125,7 @@ fn main() {
         KeyData::new(),
         layout,
         ui_kind,
+        start_mode,
     );
 
     // The first frame is drawn from the layer surface's `configure` handler.

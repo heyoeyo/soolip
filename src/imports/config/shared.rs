@@ -23,7 +23,9 @@ pub const CARET_WIDTH: i32 = 1;
 pub const CARET_HEIGHT: i32 = 32; // Centered vertically in the input band
 
 // Cli args
-pub const OPEN_AS_LAUNCHER_ARG: &str = "--launcher";
+pub const OPEN_AS_APPSEARCH_ARG: &str = "--appsearch";
+pub const OPEN_AS_SPELLCHECK_ARG: &str = "--spellcheck";
+pub const OPEN_AS_CALCULATOR_ARG: &str = "--calculator";
 pub const OPEN_AS_CLIPBOARD_ARG: &str = "--clipboard";
 pub const OPEN_AS_DAEMON_ARG: &str = "--daemon";
 pub const CLEAR_CACHE_ARG: &str = "--clear-cache";

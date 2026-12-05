@@ -25,7 +25,7 @@ impl UiKind {
     /// The command line argument that starts this UI (the launcher is the default, so it needs none)
     pub fn get_cli_arg(self) -> Option<&'static str> {
         match self {
-            UiKind::Launcher => Some(conf::shared::OPEN_AS_LAUNCHER_ARG),
+            UiKind::Launcher => Some(conf::shared::OPEN_AS_APPSEARCH_ARG),
             UiKind::Clipboard => Some(conf::shared::OPEN_AS_CLIPBOARD_ARG),
         }
     }
@@ -80,14 +80,20 @@ pub enum DisplayModeData {
 }
 
 impl DisplayModeData {
-    pub fn new(ui_kind: UiKind, renderer: &mut Renderer) -> Self {
+    /// `start_mode` is the launcher UI's first mode (ignored by the clipboard UI). It's treated like a mode switch,
+    /// so it gets `on_mode_selected` too
+    pub fn new(ui_kind: UiKind, start_mode: ActiveMode, renderer: &mut Renderer) -> Self {
         match ui_kind {
-            UiKind::Launcher => DisplayModeData::Launcher(LauncherModes {
-                appsearch: AppSearchMode::new(renderer),
-                spellcheck: SpellcheckMode::new(&renderer.layout),
-                calculator: CalculatorMode::new(&renderer.layout),
-                active_mode: ActiveMode::AppSearch,
-            }),
+            UiKind::Launcher => {
+                let mut mode_data = DisplayModeData::Launcher(LauncherModes {
+                    appsearch: AppSearchMode::new(renderer),
+                    spellcheck: SpellcheckMode::new(&renderer.layout),
+                    calculator: CalculatorMode::new(&renderer.layout),
+                    active_mode: start_mode,
+                });
+                mode_data.get_mut().on_mode_selected();
+                mode_data
+            }
             UiKind::Clipboard => DisplayModeData::Clipboard { mode: ClipboardMode::new(renderer) },
         }
     }

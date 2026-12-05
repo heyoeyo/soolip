@@ -18,8 +18,8 @@ pub enum EnterAction {
 /// own data, how it reacts to keys and how its list area is drawn. `AppState` owns the shared parts
 /// (window, input text, shared background) and forwards to the active mode.
 pub trait Mode {
-    /// This mode was just switched to, before `on_query_changed`. A place for lazy init work. By default nothing
-    /// happens. Note: Not called for the mode a window starts in, and may be called many times, so keep it idempotent
+    /// This mode was just switched to (or started in), before `on_query_changed`. A place for lazy init work. By
+    /// default nothing happens. Note: May be called many times, so keep it idempotent
     fn on_mode_selected(&mut self) {}
 
     /// Happens when the input query text is changed, or this mode was just switched to
