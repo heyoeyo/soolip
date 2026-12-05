@@ -14,6 +14,7 @@ use imports::instance_lock::check_is_daemon_running;
 use imports::layout::{ContentRegions, ListRowRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::packed_string::PackedString;
+use imports::query_match::get_match_score;
 use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::copy_to_clipboard;
@@ -456,8 +457,9 @@ impl ClipboardMode {
         }
     }
 
-    /// Recomputes which entries are in the active tab and contain `query_str` (case-insensitive), keeping their
-    /// newest-first order. The selection goes back to the top match, since the old row may now hold a different entry.
+    /// Recomputes which entries are in the active tab and match `query_str` (case-insensitive, see `query_match`),
+    /// keeping their newest-first order (matches aren't ranked by score). The selection goes back to the top match,
+    /// since the old row may now hold a different entry.
     fn order_by_query(&mut self, query_str: &str) {
         self.rebuild_order(query_str);
         self.selection.reset_selection(self.order.len());
@@ -488,7 +490,7 @@ impl ClipboardMode {
                     continue;
                 }
                 write_lowercase(&mut self.entry_lower_buf, preview_str);
-                if self.entry_lower_buf.contains(self.query_lower_buf.as_str()) {
+                if get_match_score(&self.entry_lower_buf, &self.query_lower_buf, sconf::FUZZY_MATCHING).is_some() {
                     self.order.push(entry_idx as u32);
                 }
             }
@@ -1013,13 +1015,14 @@ mod tests {
     #[test]
     fn query_matches_preview_text_only() {
         let mut mode = mode_with_entries(&["   indented", "one\ntwo"]);
-        mode.order_by_query("\\n");
+        // Note: Queries are picked so they give the same result in exact and fuzzy modes
+        mode.order_by_query("e\\nt");
         assert_eq!(mode.order, [1]);
         mode.order_by_query("\\s");
         assert_eq!(mode.order, [0]);
-        // Note: The replaced run of spaces can't be matched as spaces
+        // Note: The replaced run of spaces can't be matched as spaces (and spaces in the query are ignored)
         mode.order_by_query("   indented");
-        assert!(mode.order.is_empty());
+        assert_eq!(mode.order, [0]);
     }
 
     #[test]

@@ -8,7 +8,12 @@ use imports::caching::appsearch_cache::{self, IconSlots};
 use imports::config as conf;
 use imports::display_modes::appsearch::app_data_columns::AppDataColumns;
 use imports::list_selection::{ListSelection, SelectionChangeRequest};
+use imports::query_match::get_match_score;
 use imports::xdg_pathing as xdg;
+
+// Offsets that keep name matches ahead of generic name matches, ahead of runtime keyword matches (e.g. "flatpak")
+const SCORE_GENERIC_NAME_BASE: u16 = 1_000;
+const SCORE_RUNTIME_KEYWORD_BASE: u16 = 2_000;
 
 /// How an app is launched/packaged
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,10 +304,10 @@ fn load_from_app_directories(has_terminal: bool, app_dirs: &[PathBuf]) -> Vec<Pa
 /// all of these fields are private and only changed through these methods.
 pub struct AppList {
     app_data: AppDataColumns,
-    order: Vec<u16>,             // App indices matching the query, best match first
-    selection: ListSelection,    // Rows are positions in `order` (not app indices)
-    tier_scratch: [Vec<u16>; 4], // Reused by `order_by_query`: matches grouped by how well they match
-    query_lower_scratch: String, // Reused by `order_by_query`: lowercase copy of the query
+    order: Vec<u16>,                 // App indices matching the query, best match first
+    selection: ListSelection,        // Rows are positions in `order` (not app indices)
+    scored_scratch: Vec<(u16, u16)>, // Reused by `order_by_query`: (score, app index) for each match
+    query_lower_scratch: String,     // Reused by `order_by_query`: lowercase copy of the query
 }
 
 impl AppList {
@@ -359,7 +364,7 @@ impl AppList {
             app_data: data,
             order: Vec::with_capacity(num_apps),
             selection: ListSelection::new(),
-            tier_scratch: Default::default(),
+            scored_scratch: Vec::with_capacity(num_apps),
             query_lower_scratch: String::with_capacity(32),
         };
         list.order_by_query("");
@@ -376,15 +381,15 @@ impl AppList {
         return self.order.len();
     }
 
-    /// Recomputes which apps match `query` (case-insensitive substring) and
-    /// their order, best first: names starting with the query come before names
-    /// that merely contain it, which come before apps matched only by their generic
-    /// name, which come before apps matched only by the start of their runtime type
-    /// keyword (e.g. "flatpak"). Each group keeps the apps' own order, so an alphabetical
+    /// Recomputes which apps match `query` (case-insensitive, see `query_match`) and
+    /// their order, best first: apps matched by name come before apps matched only by their
+    /// generic name, which come before apps matched only by the start of their runtime type
+    /// keyword (e.g. "flatpak"). Within a name or generic name, better scores come first (e.g. names
+    /// starting with the query). Equal scores keep the apps' own order, so an alphabetical
     /// app list gives alphabetical results. An empty query matches all.
     ///
-    /// Each app is checked once and put in the best group it qualifies for. `order`, the
-    /// group buffers and the lowercase query are cleared first but keep their capacity, so this rarely reallocates.
+    /// Each app is scored once, by the best field it matches. `order`, the
+    /// score buffer and the lowercase query are cleared first but keep their capacity, so this rarely reallocates.
     /// The selection and scroll go back to the top match, since the old row may
     /// now hold a different app or not exist.
     pub fn order_by_query(&mut self, query: &str) {
@@ -411,35 +416,32 @@ impl AppList {
             return;
         }
 
-        // Sort each app into its best group, in a single scan
-        for group in &mut self.tier_scratch {
-            group.clear();
-        }
+        // Score each app by the best field it matches, in a single scan
+        let is_fuzzy = conf::shared::FUZZY_MATCHING;
+        self.scored_scratch.clear();
         for i in 0..self.app_data.get_len() {
             let name_lower = self.app_data.get_name_lower(i);
-            let tier = if name_lower.starts_with(query) {
-                0
-            } else if name_lower.contains(query) {
-                1
-            } else if self.app_data.get_generic_name_lower(i).contains(query) {
-                2
+            let scored = if let Some(score) = get_match_score(name_lower, query, is_fuzzy) {
+                score
+            } else if let Some(score) = get_match_score(self.app_data.get_generic_name_lower(i), query, is_fuzzy) {
+                SCORE_GENERIC_NAME_BASE + score
             } else if self
                 .app_data
                 .get_runtime_type(i)
                 .get_search_keyword()
-                .is_some_and(|keyword| keyword.starts_with(query))
+                .is_some_and(|keyword| query.split_whitespace().all(|token| keyword.starts_with(token)))
             {
-                3
+                SCORE_RUNTIME_KEYWORD_BASE
             } else {
                 continue;
             };
-            self.tier_scratch[tier].push(i as u16);
+            self.scored_scratch.push((scored, i as u16));
         }
 
-        // Best group first
-        for group in &self.tier_scratch {
-            self.order.extend_from_slice(group);
-        }
+        // Best score first. Note: The sort is stable, so ties keep the apps' own order
+        self.scored_scratch.sort_by_key(|&(score, _)| score);
+        self.order
+            .extend(self.scored_scratch.iter().map(|&(_, app_idx)| app_idx));
     }
 
     /// The currently highlighted app (its drawing data, then its launching data), or `None` when
