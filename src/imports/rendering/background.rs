@@ -102,8 +102,12 @@ impl Background {
 
         // Note: Without a focus ring, the border is just the one background ring
         let used_rings = if focus_thickness > 0 { &rings[..] } else { &rings[..1] };
-        self.buffer
-            .draw_rounded_corners(radius, used_rings, sconf::WINDOW_CORNER_AA);
+        self.buffer.draw_rounded_corners(
+            radius,
+            used_rings,
+            sconf::WINDOW_CORNER_AA,
+            sconf::WINDOW_CORNER_EXPONENT,
+        );
     }
 
     fn get_focus_border_color(&self) -> [u8; 4] {

@@ -59,6 +59,7 @@ pub const BORDER_FG_FOCUSED_BGRA: [u8; 4] = [ACCENT_BGR[0], ACCENT_BGR[1], ACCEN
 pub const BORDER_FG_UNFOCUSED_BGRA: [u8; 4] = [125, 125, 125, 255];
 pub const WINDOW_CORNER_RADIUS: i32 = 8; // 0 to disable
 pub const WINDOW_CORNER_AA: bool = true;
+pub const WINDOW_CORNER_EXPONENT: f32 = 3.0;
 
 // Section dividers
 pub const DIVIDER_HEIGHT: i32 = 1;

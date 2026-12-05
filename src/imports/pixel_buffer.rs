@@ -258,7 +258,14 @@ impl PixelBuffer {
     /// Note: If the rings are thicker than `radius`, the innermost ones are cut short (the corner is all ring)
     /// Note: Only meant for a buffer that covers the whole window (the corners are the window's corners)
     /// Note: With `is_anti_aliased` false, ring boundaries and the curve's edge are hard (whole pixels, by center)
-    pub fn draw_rounded_corners(&mut self, radius: i32, rings: &[(i32, [u8; BYTES_PER_PIXEL])], is_anti_aliased: bool) {
+    /// Note: `corner_exponent` shapes the curve (2.0 is a circle, larger values give a squircle-like corner)
+    pub fn draw_rounded_corners(
+        &mut self,
+        radius: i32,
+        rings: &[(i32, [u8; BYTES_PER_PIXEL])],
+        is_anti_aliased: bool,
+        corner_exponent: f32,
+    ) {
         debug_assert_eq!(
             self.origin_xy,
             (0, 0),
@@ -269,39 +276,70 @@ impl PixelBuffer {
         }
         let (w, h) = (self.width, self.height);
 
-        // Work in doubled coordinates, so pixel centers are integers and only edge pixels need a square root
-        let outer_in_sq = (2 * radius - 1).pow(2); // Squared distances at or below this are fully inside the curve
-        let outer_out_sq = (2 * radius + 1).pow(2); // ...and at or above this are fully outside it
+        // Distances are measured from the arc's center to the pixel's center, in a generalized norm where each ring
+        // boundary is the shape scaled to that ring's radius (exponent 2 is the circle, larger is more squircle-like)
+        // To avoid a root per pixel, comparisons are done on the "power sum" (dx^n + dy^n) against each boundary's
+        // distance raised to n. The real distance is only found for the few pixels that need it (the AA bands)
+        let radius_f = radius as f32;
+        let is_circle = corner_exponent == 2.0;
+        let to_pow = |dist: f32| {
+            let dist = dist.max(0.0);
+            if is_circle {
+                dist * dist
+            } else {
+                dist.powf(corner_exponent)
+            }
+        };
+        let to_dist = |pow_sum: f32| {
+            if is_circle {
+                pow_sum.sqrt()
+            } else {
+                pow_sum.powf(1.0 / corner_exponent)
+            }
+        };
+
+        // The x and y offsets take the same values, so each one's power is only computed once
+        let offset_pows: Vec<f32> = (0..radius).map(|i| to_pow(radius_f - (i as f32 + 0.5))).collect();
+
+        // Each ring's boundaries, in power space: (outer radius, inner radius, inner boundary, near-inner, near-outer)
+        let mut ring_bounds = Vec::with_capacity(rings.len());
+        let mut outer_radius = radius;
+        for &(thickness, _) in rings {
+            let inner_radius = (outer_radius - thickness).max(0);
+            let (outer_f, inner_f) = (outer_radius as f32, inner_radius as f32);
+            ring_bounds.push((
+                outer_radius,
+                inner_radius,
+                to_pow(inner_f),
+                to_pow(inner_f + 0.5),
+                to_pow(outer_f - 0.5),
+            ));
+            outer_radius = inner_radius;
+        }
+        let (curve_in_pow, curve_pow, curve_out_pow) =
+            (to_pow(radius_f - 0.5), to_pow(radius_f), to_pow(radius_f + 0.5));
 
         // Compute the top-left quadrant, and mirror each pixel into the other three corners
         for py in 0..radius {
             for px in 0..radius {
-                let (dx2, dy2) = (2 * radius - (2 * px + 1), 2 * radius - (2 * py + 1));
-                let dist_sq = dx2 * dx2 + dy2 * dy2;
+                let pow_sum = offset_pows[px as usize] + offset_pows[py as usize];
 
                 // Find the ring this pixel is in (none means it's inside the border, so it's content)
-                let mut outer_radius = radius;
-                let mut found_ring = None;
-                for (ring_idx, &(thickness, _)) in rings.iter().enumerate() {
-                    let inner_radius = (outer_radius - thickness).max(0);
-                    if dist_sq > (2 * inner_radius).pow(2) {
-                        found_ring = Some((ring_idx, outer_radius, inner_radius));
-                        break;
-                    }
-                    outer_radius = inner_radius;
-                }
-                let Some((ring_idx, outer_radius, inner_radius)) = found_ring else {
-                    continue;
+                let found_ring = ring_bounds
+                    .iter()
+                    .position(|&(_, _, inner_pow, _, _)| pow_sum > inner_pow);
+                let Some(ring_idx) = found_ring else {
+                    break; // Pixels get closer to the center along the row, so the rest of the row is content too
                 };
+                let (outer_radius, inner_radius, _, near_inner_pow, near_outer_pow) = ring_bounds[ring_idx];
                 let mut pixel = rings[ring_idx].1;
 
                 // Smooth the boundaries shared with the neighboring rings by mixing in their color near the boundary
                 // Note: The innermost ring's inner edge (against the content, whose color we don't know) stays hard
-                let near_inner =
-                    ring_idx + 1 < rings.len() && inner_radius > 0 && dist_sq < (2 * inner_radius + 1).pow(2);
-                let near_outer = ring_idx > 0 && dist_sq > (2 * outer_radius - 1).pow(2);
+                let near_inner = ring_idx + 1 < rings.len() && inner_radius > 0 && pow_sum < near_inner_pow;
+                let near_outer = ring_idx > 0 && pow_sum > near_outer_pow;
                 if is_anti_aliased && (near_inner || near_outer) {
-                    let dist = (dist_sq as f32).sqrt() / 2.0;
+                    let dist = to_dist(pow_sum);
                     if near_inner {
                         pixel = mix_colors(rings[ring_idx + 1].1, pixel, dist - inner_radius as f32 + 0.5);
                     }
@@ -312,14 +350,13 @@ impl PixelBuffer {
 
                 // Scale by coverage (premultiplied alpha), which is only partial on the curve's edge pixels
                 let alpha = if !is_anti_aliased {
-                    if dist_sq <= (2 * radius).pow(2) { 255 } else { 0 }
-                } else if dist_sq >= outer_out_sq {
+                    if pow_sum <= curve_pow { 255 } else { 0 }
+                } else if pow_sum >= curve_out_pow {
                     0
-                } else if dist_sq <= outer_in_sq {
+                } else if pow_sum <= curve_in_pow {
                     255
                 } else {
-                    let dist = (dist_sq as f32).sqrt() / 2.0;
-                    ((radius as f32 + 0.5 - dist) * 255.0 + 0.5) as u32
+                    ((radius_f + 0.5 - to_dist(pow_sum)).clamp(0.0, 1.0) * 255.0 + 0.5) as u32
                 };
                 if alpha < 255 {
                     for channel in pixel.iter_mut() {
