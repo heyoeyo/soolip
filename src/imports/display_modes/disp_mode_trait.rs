@@ -199,7 +199,7 @@ pub trait Mode {
     /// Draws the dividers and all visible rows
     /// Note: Expects the list area to already be cleared (e.g. the shared background, or `clear_list_area`)
     fn draw_list(&mut self, renderer: &mut Renderer) {
-        // Note: Dividers go first, so rows' selection highlights are drawn over the dividers next to them
+        renderer.clear_list_highlight();
         renderer.draw_list_dividers(&self.get_content_regions(), self.get_num_visible_rows());
 
         let mut row_timer = DebugRowRenderTimer::default();

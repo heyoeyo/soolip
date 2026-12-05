@@ -45,6 +45,11 @@ impl ListArea {
         self.highlight_xy
     }
 
+    /// Forgets where the highlight was, so nothing is highlighted until a selected row is drawn
+    pub fn clear_highlight(&mut self) {
+        self.highlight_xy = None;
+    }
+
     /// Prepares the background of a single list entry: clears it to transparent, and for the selected row also moves
     /// the highlight (a separate layer, drawn under this one) to it
     /// Note: The highlight also covers the dividers above & below the row, so those are cleared too. De-selecting a

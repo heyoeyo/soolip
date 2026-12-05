@@ -158,6 +158,11 @@ impl Renderer {
         self.list.get_highlight_xy()
     }
 
+    /// Hides the selection highlight until a selected row is drawn (see `ListArea::clear_highlight`)
+    pub fn clear_list_highlight(&mut self) {
+        self.list.clear_highlight();
+    }
+
     /// Prepares the background of a single list entry (see `ListArea::draw_row_background`)
     pub fn draw_list_row_background(&mut self, row_rect: Rect, is_selected: bool) {
         self.list.draw_row_background(&mut self.overlay, row_rect, is_selected);
