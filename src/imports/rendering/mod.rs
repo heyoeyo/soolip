@@ -1,4 +1,5 @@
 mod background;
+mod corners;
 mod footer;
 mod list_area;
 mod overlay;

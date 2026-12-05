@@ -3,6 +3,8 @@ use imports::config::shared as sconf;
 use imports::layout::{Layout, Rect, get_total_border_thickness};
 use imports::pixel_buffer::PixelBuffer;
 
+use super::corners::{CornerStyle, draw_rounded_corners};
+
 /// The window-sized layer under everything else. It holds what never changes (window and band fills, dividers and
 /// the border), is drawn once, and is afterwards only touched when the border's focus color changes
 pub struct Background {
@@ -102,12 +104,12 @@ impl Background {
 
         // Note: Without a focus ring, the border is just the one background ring
         let used_rings = if focus_thickness > 0 { &rings[..] } else { &rings[..1] };
-        self.buffer.draw_rounded_corners(
+        let style = CornerStyle {
             radius,
-            used_rings,
-            sconf::WINDOW_CORNER_AA,
-            sconf::WINDOW_CORNER_EXPONENT,
-        );
+            is_anti_aliased: sconf::WINDOW_CORNER_AA,
+            exponent: sconf::WINDOW_CORNER_EXPONENT,
+        };
+        draw_rounded_corners(&mut self.buffer, style, used_rings);
     }
 
     fn get_focus_border_color(&self) -> [u8; 4] {

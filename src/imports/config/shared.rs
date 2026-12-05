@@ -57,7 +57,7 @@ pub const BORDER_BG_THICKNESS: u8 = 2;
 pub const BORDER_BG_BGRA: [u8; 4] = [0, 0, 0, 255];
 pub const BORDER_FG_FOCUSED_BGRA: [u8; 4] = [ACCENT_BGR[0], ACCENT_BGR[1], ACCENT_BGR[2], 255];
 pub const BORDER_FG_UNFOCUSED_BGRA: [u8; 4] = [125, 125, 125, 255];
-pub const WINDOW_CORNER_RADIUS: i32 = 8; // 0 to disable
+pub const WINDOW_CORNER_RADIUS: i32 = 12; // 0 to disable
 pub const WINDOW_CORNER_AA: bool = true;
 pub const WINDOW_CORNER_EXPONENT: f32 = 3.0;
 
