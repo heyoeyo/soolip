@@ -257,7 +257,8 @@ impl PixelBuffer {
     /// inside the innermost ring are left untouched (so its inner edge is not anti-aliased)
     /// Note: If the rings are thicker than `radius`, the innermost ones are cut short (the corner is all ring)
     /// Note: Only meant for a buffer that covers the whole window (the corners are the window's corners)
-    pub fn draw_rounded_corners(&mut self, radius: i32, rings: &[(i32, [u8; BYTES_PER_PIXEL])]) {
+    /// Note: With `is_anti_aliased` false, ring boundaries and the curve's edge are hard (whole pixels, by center)
+    pub fn draw_rounded_corners(&mut self, radius: i32, rings: &[(i32, [u8; BYTES_PER_PIXEL])], is_anti_aliased: bool) {
         debug_assert_eq!(
             self.origin_xy,
             (0, 0),
@@ -299,7 +300,7 @@ impl PixelBuffer {
                 let near_inner =
                     ring_idx + 1 < rings.len() && inner_radius > 0 && dist_sq < (2 * inner_radius + 1).pow(2);
                 let near_outer = ring_idx > 0 && dist_sq > (2 * outer_radius - 1).pow(2);
-                if near_inner || near_outer {
+                if is_anti_aliased && (near_inner || near_outer) {
                     let dist = (dist_sq as f32).sqrt() / 2.0;
                     if near_inner {
                         pixel = mix_colors(rings[ring_idx + 1].1, pixel, dist - inner_radius as f32 + 0.5);
@@ -310,7 +311,9 @@ impl PixelBuffer {
                 }
 
                 // Scale by coverage (premultiplied alpha), which is only partial on the curve's edge pixels
-                let alpha = if dist_sq >= outer_out_sq {
+                let alpha = if !is_anti_aliased {
+                    if dist_sq <= (2 * radius).pow(2) { 255 } else { 0 }
+                } else if dist_sq >= outer_out_sq {
                     0
                 } else if dist_sq <= outer_in_sq {
                     255

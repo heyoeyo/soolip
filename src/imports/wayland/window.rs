@@ -208,7 +208,6 @@ impl WaylandWindow {
 
         // Opaque regions: the background is opaque everywhere except the (possibly rounded) top/bottom corner rows, and
         // the highlight and caret are solid rectangles
-        // Note: The renderer can only shrink the corner radius from the configured one, so this band is always opaque
         let corner_rows = sconf::WINDOW_CORNER_RADIUS.clamp(0, size.1 / 2);
         let bg_opaque_rect = Rect::new((0, corner_rows), (size.0, size.1 - 2 * corner_rows));
         protocol::set_opaque_region(&mut conn, compositor_id, surface_id, bg_opaque_rect);

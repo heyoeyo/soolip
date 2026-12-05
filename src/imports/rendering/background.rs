@@ -21,24 +21,6 @@ pub(super) fn get_valid_corner_radius(window_wh: (i32, i32)) -> i32 {
         eprintln!("Warning: WINDOW_CORNER_RADIUS ({radius}) doesn't fit the window, so corners won't be rounded");
         return 0;
     }
-
-    // The square input box & footer sit right inside the border and aren't clipped to the curve, so their corner
-    // pixels (at distance sqrt(2) * (radius - border - 0.5) from the arc's center) cover part of the border's inside.
-    // Limit the radius so that only reaches the innermost ring, rather than eating into the focus ring
-    let border_thickness = get_total_border_thickness() as f32;
-    let innermost_ring_thickness = if sconf::BORDER_FOCUS_WIDTH > 0 {
-        sconf::BORDER_BG_THICKNESS as f32
-    } else {
-        border_thickness
-    };
-    let sqrt_2 = std::f32::consts::SQRT_2;
-    let max_radius = ((sqrt_2 * (border_thickness + 0.5) - (border_thickness - innermost_ring_thickness))
-        / (sqrt_2 - 1.0))
-        .floor() as i32;
-    if radius > max_radius {
-        eprintln!("Warning: WINDOW_CORNER_RADIUS ({radius}) is too big for the border, using {max_radius} instead");
-        return max_radius;
-    }
     radius
 }
 
@@ -120,7 +102,8 @@ impl Background {
 
         // Note: Without a focus ring, the border is just the one background ring
         let used_rings = if focus_thickness > 0 { &rings[..] } else { &rings[..1] };
-        self.buffer.draw_rounded_corners(radius, used_rings);
+        self.buffer
+            .draw_rounded_corners(radius, used_rings, sconf::WINDOW_CORNER_AA);
     }
 
     fn get_focus_border_color(&self) -> [u8; 4] {
