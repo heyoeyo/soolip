@@ -4,7 +4,7 @@ mod launch;
 mod usage;
 
 use crate::imports;
-use app_list::{AppList, AppRow, AppRuntimeType, print_desktop_entry_info};
+use app_list::{AppList, AppRow, AppRuntimeType, find_desktop_file};
 use imports::caching::{appsearch_cache, icon_theme_cache};
 use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
@@ -14,7 +14,7 @@ use imports::layout::{ContentRegions, ListRowRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{ModeIndicator, Renderer};
-use imports::system_access::show_notification;
+use imports::system_access::{copy_to_clipboard, show_in_file_manager, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
 use launch::launch;
 use usage::AppUsage;
@@ -120,16 +120,39 @@ impl AppSearchMode {
         self.apps_list.get_num_queried()
     }
 
-    /// Prints (and shows a notification of) where the selected app's desktop file is
-    pub fn debug_desktop_entry(&self, icon_loader: &mut IconLoader) {
-        if let Some((app, details)) = self.apps_list.get_selection() {
-            println!();
-            println!("--- {} ---", app.display_name);
-            let desktop_path = print_desktop_entry_info(details.id);
-            self.icons.print_info(app.icon_name, icon_loader);
-            let path_text =
-                desktop_path.map_or_else(|| "desktop file not found".to_string(), |p| p.display().to_string());
-            show_notification(app.display_name, &path_text, 15000);
+    /// Prints (and shows a notification of) where the selected app's icon is
+    pub fn debug_icon_path(&self, icon_loader: &mut IconLoader) {
+        if let Some((app, _)) = self.apps_list.get_selection() {
+            let icon_text = self.icons.get_icon_path(app.icon_name, icon_loader);
+            println!("{} icon:\n{}", app.display_name, icon_text);
+            show_notification(&format!("{} - Icon:", app.display_name), &icon_text, 15000);
+        }
+    }
+
+    /// Opens the file manager at the selected app's desktop file. Returns true if it was opened
+    pub fn show_desktop_file(&self) -> bool {
+        let Some((app, details)) = self.apps_list.get_selection() else {
+            return false;
+        };
+        let Some(desktop_path) = find_desktop_file(details.id) else {
+            show_notification(app.display_name, "desktop file not found", 5000);
+            return false;
+        };
+        if let Err(err) = show_in_file_manager(&desktop_path) {
+            eprintln!("Failed to show {}: {err}", desktop_path.display());
+            return false;
+        }
+        true
+    }
+
+    /// Copies the selected app's exec command to the clipboard (and notifies)
+    pub fn copy_selected_exec(&self) {
+        let Some((_, details)) = self.apps_list.get_selection() else {
+            return;
+        };
+        match copy_to_clipboard(details.exec) {
+            Ok(()) => show_notification("Copied exec:", details.exec, 5000),
+            Err(err) => eprintln!("Failed to copy exec to clipboard: {err}"),
         }
     }
 }

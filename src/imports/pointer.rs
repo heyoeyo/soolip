@@ -50,6 +50,7 @@ pub enum PointerAction {
     ClickQuery(i32),         // Carries the click's x position
     ClickHeader((i32, i32)), // Carries the click's position
     ClickVisibleRow(usize),
+    CopyRowExec(usize),
     HoverVisibleRow(usize),
 }
 

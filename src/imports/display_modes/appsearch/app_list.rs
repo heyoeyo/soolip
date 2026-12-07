@@ -107,48 +107,12 @@ fn application_dirs() -> Vec<PathBuf> {
 
 /// Finds the `.desktop` file that the entry `id` was loaded from. The loader keeps
 /// the first file with a given name in priority order, so the first match here is it.
-fn find_desktop_file(id: &str) -> Option<PathBuf> {
+pub fn find_desktop_file(id: &str) -> Option<PathBuf> {
     let file_name = format!("{id}.desktop");
     application_dirs()
         .into_iter()
         .map(|dir| dir.join(&file_name))
         .find(|path| path.is_file())
-}
-
-/// Debugging aid: prints where the entry `id` came from and every plain key of
-/// its `[Desktop Entry]` group, re-reading the file rather than storing the data.
-/// Returns the file's path, if it was found.
-pub fn print_desktop_entry_info(id: &str) -> Option<PathBuf> {
-    let Some(path) = find_desktop_file(id) else {
-        println!("Desktop file: not found for id '{id}'");
-        return None;
-    };
-    println!("Desktop file: {}", path.display());
-    let Ok(contents) = fs::read_to_string(&path) else {
-        println!("  (couldn't read file)");
-        return Some(path);
-    };
-
-    let mut in_main_group = false;
-    for line in contents.lines().map(str::trim) {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') {
-            in_main_group = line == "[Desktop Entry]";
-            continue;
-        }
-        if !in_main_group {
-            continue;
-        }
-        // Localized keys like `Name[de]` are skipped to keep the output short.
-        if let Some((key, value)) = line.split_once('=')
-            && !key.contains('[')
-        {
-            println!("  {} = {}", key.trim(), value.trim());
-        }
-    }
-    Some(path)
 }
 
 /// Parses the `[Desktop Entry]` group of a `.desktop` file. Returns `None` for

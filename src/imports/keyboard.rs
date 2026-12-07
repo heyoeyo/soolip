@@ -238,7 +238,8 @@ pub enum KeyAction {
     MoveWordRight,
     MoveToStart,
     MoveToEnd,
-    DebugDesktopEntry,
+    DebugIconPath,
+    ShowDesktopFile,
     ClearCaches,
     SwitchUi,         // Closes this UI and opens the other one (launcher <-> clipboard)
     CycleMode(isize), // Varies by mode, used as an alternate 'left/right' input
@@ -258,6 +259,8 @@ impl KeyAction {
                 | KeyAction::Enter
                 | KeyAction::AltEnter
                 | KeyAction::ClearCaches
+                | KeyAction::DebugIconPath
+                | KeyAction::ShowDesktopFile
         )
     }
 }
@@ -290,7 +293,8 @@ fn action_from_keypress(sym: Keysym, ctrl: bool, alt: bool) -> Option<KeyAction>
         (syms::End, false) => Some(KeyAction::MoveToEnd),
         (syms::Home, true) => Some(KeyAction::ScrollToStart),
         (syms::End, true) => Some(KeyAction::ScrollToEnd),
-        (syms::i | syms::I, true) => Some(KeyAction::DebugDesktopEntry),
+        (syms::i | syms::I, true) => Some(KeyAction::DebugIconPath),
+        (syms::o | syms::O, true) => Some(KeyAction::ShowDesktopFile),
         (syms::r | syms::R, true) => Some(KeyAction::ClearCaches),
         (syms::grave, true) => Some(KeyAction::SwitchUi),
         (syms::v | syms::V, true) => Some(KeyAction::Paste),

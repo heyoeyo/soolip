@@ -165,15 +165,16 @@ impl IconAtlas {
         self.state.fill(IconState::NotLoaded);
     }
 
-    /// Debugging aid: prints the icon's name and the file it resolves to.
-    pub fn print_info(&self, icon_name: Option<&str>, loader: &mut IconLoader) {
+    /// Mostly for debugging: returns the actual file path being used for the given icon
+    pub fn get_icon_path(&self, icon_name: Option<&str>, loader: &mut IconLoader) -> String {
         let Some(name) = icon_name else {
-            println!("No icon info (missing)");
-            return;
+            return "Icon is missing from .desktop entry!".to_string();
         };
         match loader.resolve_path(name) {
-            Some(path) => println!("Using icon: {}", path.display()),
-            None => println!("Icon path: not found in theme '{}'", sconf::ICON_THEME),
+            Some(path) => path.display().to_string(),
+            None => {
+                format!("Icon not found in theme ({})", sconf::ICON_THEME)
+            }
         }
     }
 }

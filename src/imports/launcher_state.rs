@@ -350,9 +350,17 @@ impl LauncherState {
             KeyAction::Hide => needs_full_redraw = self.mode_data.get_mut().on_hide(user_input.as_str()),
             KeyAction::SwitchUi => self.request_ui_switch(),
             KeyAction::ClearCaches => needs_full_redraw = self.mode_data.get_mut().on_clear_caches(),
-            KeyAction::DebugDesktopEntry => {
+            KeyAction::DebugIconPath => {
                 if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
-                    appsearch.debug_desktop_entry(&mut self.renderer.icon_loader);
+                    appsearch.debug_icon_path(&mut self.renderer.icon_loader);
+                }
+            }
+            KeyAction::ShowDesktopFile => {
+                if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
+                    if appsearch.show_desktop_file() {
+                        // We're opening a file manager, so close the launcher to get out of the way
+                        self.quit();
+                    }
                 }
             }
         }
@@ -406,6 +414,17 @@ impl LauncherState {
                     .get_mut()
                     .change_selection(SelectionChangeRequest::ToVisibleRow(slot));
                 self.apply_key_action(&KeyAction::Enter);
+                flags
+            }
+            PointerAction::CopyRowExec(slot) => {
+                // Note: Select the row first so the copied exec matches what's highlighted
+                let flags = self
+                    .mode_data
+                    .get_mut()
+                    .change_selection(SelectionChangeRequest::ToVisibleRow(slot));
+                if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
+                    appsearch.copy_selected_exec();
+                }
                 flags
             }
             PointerAction::HoverVisibleRow(slot) => self
@@ -468,6 +487,8 @@ impl LauncherState {
             // Clicking a row that has something in it acts like pressing Enter on it
             // Note: Empty slots are a separate target, or Enter would act on whatever was already selected
             (wl_pointer::BTN_LEFT, PointerTarget::Row(slot)) => PointerAction::ClickVisibleRow(slot),
+            // Right clicking a row copies its exec (only does something in app search)
+            (wl_pointer::BTN_RIGHT, PointerTarget::Row(slot)) => PointerAction::CopyRowExec(slot),
             _ => return,
         };
         self.apply_pointer_action(action);
