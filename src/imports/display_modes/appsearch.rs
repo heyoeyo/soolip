@@ -230,6 +230,10 @@ impl Mode for AppSearchMode {
     /// Tab switches which field the query is matched against (name, exec, ...)
     fn on_tab(&mut self, query_str: &str) -> RedrawFlags {
         let next_field = self.apps_list.get_search_field().get_next();
+        if next_field.needs_extras() {
+            // Note: Keywords & categories are only read from the cache file the first time they're needed
+            self.apps_list.ensure_extras(self.icons.get_cache_slots());
+        }
         self.apps_list.set_search_field(next_field);
 
         // Note: QUERY is what redraws the badge. With an empty query every field gives the same list, so it's left

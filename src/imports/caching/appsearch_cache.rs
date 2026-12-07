@@ -10,12 +10,16 @@
 //!
 //! Layout (all numbers little-endian):
 //! - Header (`HEADER_LEN` bytes): magic, format version (u32), bytes per icon (u32), entry count (u32), key length
-//!   (u32), app section length (u32), then the text length in bytes (u32) of each string column
+//!   (u32), app section length (u32), extras section length (u32), then the text length in bytes (u32) of each string
+//!   column, then the same for each extras column
 //! - Key: the text described above
 //! - Slot states: one byte per entry (`STATE_NOT_LOADED`, `STATE_LOADED` or `STATE_MISSING`)
 //! - Apps: the app data as columns (see `AppDataColumns`). First each string column in turn: its offsets (entry count +
 //!   1 u32s, starting at 0) then its text. After those, one byte per entry for the runtime type. A missing comment or
 //!   icon name is an empty string
+//! - Extras: the keywords column then the categories column (see `AppExtras`), stored like the string columns. These
+//!   are rarely searched, so they're skipped (not read or checked) when the file is opened, and only read on request
+//!   (see `IconSlots::read_extras`)
 //! - Pixels: `bytes per icon` for each entry, in entry order (the pixels of slots that aren't loaded are zeros)
 //!
 //! The columns are stored the way they are in memory, so loading them is a few bulk copies (plus checking them)
@@ -34,14 +38,16 @@ use imports::caching::binary_io::{
     write_u32,
 };
 use imports::config::appsearch as appconf;
-use imports::display_modes::appsearch::app_data_columns::{AppDataColumns, NUM_STRING_COLUMNS};
+use imports::display_modes::appsearch::app_data_columns::{
+    AppDataColumns, AppExtras, NUM_EXTRA_COLUMNS, NUM_STRING_COLUMNS,
+};
 use imports::display_modes::appsearch::app_list::AppRuntimeType;
 use imports::packed_string::PackedString;
 
 const MAGIC: [u8; 5] = *b"LOIP\n";
-const FORMAT_VERSION: u32 = 5; // Increase whenever the layout of the file changes
-const PARSER_VERSION: u32 = 2; // Increase whenever `parse_desktop_entry` changes what it produces from a file
-const HEADER_LEN: usize = MAGIC.len() + (5 + NUM_STRING_COLUMNS) * size_of::<u32>();
+const FORMAT_VERSION: u32 = 6; // Increase whenever the layout of the file changes
+const PARSER_VERSION: u32 = 3; // Increase whenever `parse_desktop_entry` changes what it produces from a file
+const HEADER_LEN: usize = MAGIC.len() + (6 + NUM_STRING_COLUMNS + NUM_EXTRA_COLUMNS) * size_of::<u32>();
 const STATE_NOT_LOADED: u8 = 0;
 const STATE_LOADED: u8 = 1;
 const STATE_MISSING: u8 = 2;
@@ -112,6 +118,7 @@ pub struct IconSlots {
     num_icons: usize,
     state_byte_offset: usize, // Offset into cache file, where icon load state storage begins
     pixel_byte_offset: usize, // Offset into cache file, where icon pixel data storage begins
+    extras_layout: ExtrasLayout,
 }
 
 impl IconSlots {
@@ -123,7 +130,14 @@ impl IconSlots {
             num_icons: layout.num_icons,
             state_byte_offset: layout.state_byte_offset,
             pixel_byte_offset: layout.pixel_byte_offset,
+            extras_layout: layout.extras,
         }
+    }
+
+    /// Reads the apps' keywords and categories from the file's extras section (they're skipped when the file is
+    /// opened). Returns None if the section is damaged.
+    pub fn read_extras(&self) -> Option<AppExtras> {
+        read_extras(&self.file_bytes, &self.extras_layout, self.num_icons)
     }
 
     pub fn get_num_icons(&self) -> usize {
@@ -229,23 +243,52 @@ fn map_file(file: &File) -> io::Result<Mmap> {
     unsafe { Mmap::map(file) }
 }
 
+/// Where the extras section of a file is, and how long the text of each of its columns is
+#[derive(Clone, Copy)]
+struct ExtrasLayout {
+    byte_offset: usize,
+    byte_len: usize,
+    text_lens: [usize; NUM_EXTRA_COLUMNS],
+}
+
 /// Where the slot sections of a file are, worked out from its header
 struct SlotLayout {
     num_icons: usize,
     state_byte_offset: usize,
     pixel_byte_offset: usize,
+    extras: ExtrasLayout,
 }
 
 impl SlotLayout {
-    fn new(key_len: usize, entry_count: usize, apps_len: usize) -> Option<Self> {
-        let states_start = HEADER_LEN.checked_add(key_len)?;
-        let pixels_start = states_start.checked_add(entry_count)?.checked_add(apps_len)?;
+    fn new(header: &Header) -> Option<Self> {
+        let states_start = HEADER_LEN.checked_add(header.key_len)?;
+        let extras_start = states_start
+            .checked_add(header.entry_count)?
+            .checked_add(header.apps_len)?;
+        let pixels_start = extras_start.checked_add(header.extras_len)?;
         Some(Self {
-            num_icons: entry_count,
+            num_icons: header.entry_count,
             state_byte_offset: states_start,
             pixel_byte_offset: pixels_start,
+            extras: ExtrasLayout {
+                byte_offset: extras_start,
+                byte_len: header.extras_len,
+                text_lens: header.extras_text_lens,
+            },
         })
     }
+}
+
+/// Reads the extras section of a file's bytes. Returns None if it's cut off or damaged (it has to be used up exactly)
+fn read_extras(file_bytes: &[u8], extras_layout: &ExtrasLayout, num_apps: usize) -> Option<AppExtras> {
+    let end_offset = extras_layout.byte_offset.checked_add(extras_layout.byte_len)?;
+    let mut reader = ByteReader::new(file_bytes.get(extras_layout.byte_offset..end_offset)?);
+    let keywords_lower = read_column(&mut reader, num_apps, extras_layout.text_lens[0])?;
+    let categories_lower = read_column(&mut reader, num_apps, extras_layout.text_lens[1])?;
+    if reader.get_remaining_len() != 0 {
+        return None;
+    }
+    Some(AppExtras { keywords_lower, categories_lower })
 }
 
 /// Builds everything in a new file except the pixels: the header, key, slot states (all not loaded) and apps
@@ -270,21 +313,39 @@ fn build_head_bytes(key_str: &str, bytes_per_icon: usize, columns: &AppDataColum
             .map(|runtime_type| runtime_type.to_u8()),
     );
 
-    let mut head_bytes = Vec::with_capacity(HEADER_LEN + key_str.len() + num_apps + apps_bytes.len());
+    // Extras: the keywords and categories. Note: A fresh scan always has them, so the empty fallback is just a guard
+    let empty_extras;
+    let extras = match columns.get_extras() {
+        Some(extras) => extras,
+        None => {
+            empty_extras = AppExtras::empty(num_apps);
+            &empty_extras
+        }
+    };
+    let extra_columns = extras.get_columns();
+    let mut extras_bytes = Vec::new();
+    for column in extra_columns {
+        write_column(&mut extras_bytes, column);
+    }
+
+    let mut head_bytes =
+        Vec::with_capacity(HEADER_LEN + key_str.len() + num_apps + apps_bytes.len() + extras_bytes.len());
     let header = Header {
         bytes_per_icon,
         entry_count: num_apps,
         key_len: key_str.len(),
         apps_len: apps_bytes.len(),
+        extras_len: extras_bytes.len(),
         text_lens: std::array::from_fn(|i| string_columns[i].get_num_string_bytes()),
+        extras_text_lens: std::array::from_fn(|i| extra_columns[i].get_num_string_bytes()),
     };
     header.write(&mut head_bytes);
     head_bytes.extend_from_slice(key_str.as_bytes());
     head_bytes.resize(head_bytes.len() + num_apps, STATE_NOT_LOADED);
     head_bytes.extend_from_slice(&apps_bytes);
+    head_bytes.extend_from_slice(&extras_bytes);
 
-    let layout = SlotLayout::new(key_str.len(), num_apps, apps_bytes.len())
-        .expect("a file that's held in memory can't have sections too big for usize");
+    let layout = SlotLayout::new(&header).expect("a file that's held in memory can't have sections too big for usize");
     (head_bytes, layout)
 }
 
@@ -294,8 +355,10 @@ struct Header {
     bytes_per_icon: usize,
     entry_count: usize,
     key_len: usize,
-    apps_len: usize,                        // Length of the whole app section
-    text_lens: [usize; NUM_STRING_COLUMNS], // Text length in bytes of each string column
+    apps_len: usize,                              // Length of the whole app section
+    extras_len: usize,                            // Length of the whole extras section
+    text_lens: [usize; NUM_STRING_COLUMNS],       // Text length in bytes of each string column
+    extras_text_lens: [usize; NUM_EXTRA_COLUMNS], // Text length in bytes of each extras column
 }
 
 impl Header {
@@ -306,7 +369,8 @@ impl Header {
         write_u32(out_bytes, self.entry_count as u32);
         write_u32(out_bytes, self.key_len as u32);
         write_u32(out_bytes, self.apps_len as u32);
-        for &text_len in &self.text_lens {
+        write_u32(out_bytes, self.extras_len as u32);
+        for &text_len in self.text_lens.iter().chain(&self.extras_text_lens) {
             write_u32(out_bytes, text_len as u32);
         }
     }
@@ -320,11 +384,24 @@ impl Header {
         let entry_count = reader.read_u32()? as usize;
         let key_len = reader.read_u32()? as usize;
         let apps_len = reader.read_u32()? as usize;
+        let extras_len = reader.read_u32()? as usize;
         let mut text_lens = [0usize; NUM_STRING_COLUMNS];
         for text_len in &mut text_lens {
             *text_len = reader.read_u32()? as usize;
         }
-        Some(Self { bytes_per_icon, entry_count, key_len, apps_len, text_lens })
+        let mut extras_text_lens = [0usize; NUM_EXTRA_COLUMNS];
+        for text_len in &mut extras_text_lens {
+            *text_len = reader.read_u32()? as usize;
+        }
+        Some(Self {
+            bytes_per_icon,
+            entry_count,
+            key_len,
+            apps_len,
+            extras_len,
+            text_lens,
+            extras_text_lens,
+        })
     }
 }
 
@@ -360,7 +437,7 @@ fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> 
     if reader.read_bytes(header.key_len)? != key_str.as_bytes() {
         return None;
     }
-    let layout = SlotLayout::new(header.key_len, header.entry_count, header.apps_len)?;
+    let layout = SlotLayout::new(&header)?;
 
     // Slot states: every one has to be a known value
     let state_bytes = reader.read_bytes(header.entry_count)?;
@@ -373,6 +450,9 @@ fn parse_file_bytes(file_bytes: &[u8], key_str: &str, bytes_per_icon: usize) -> 
 
     // Apps
     let columns = read_apps(reader.read_bytes(header.apps_len)?, &header)?;
+
+    // Extras: skipped, they're only read if the user searches by them (see `IconSlots::read_extras`)
+    reader.read_bytes(header.extras_len)?;
 
     // Pixels: exactly one slot for each entry, and nothing after them
     if reader.get_remaining_len() != header.entry_count.checked_mul(bytes_per_icon)? {
@@ -387,7 +467,7 @@ mod tests {
 
     use super::{
         FORMAT_VERSION, HEADER_LEN, MAGIC, SlotState, build_app_key, build_head_bytes, create_app_cache,
-        open_app_cache, parse_file_bytes,
+        open_app_cache, parse_file_bytes, read_extras,
     };
     use crate::imports::display_modes::appsearch::app_data_columns::AppDataColumns;
     use crate::imports::display_modes::appsearch::app_list::{AppRuntimeType, ParsedEntry};
@@ -409,6 +489,12 @@ mod tests {
             } else {
                 AppRuntimeType::Normal
             },
+            keywords_lower: if is_full {
+                "browser web".to_string()
+            } else {
+                String::new()
+            },
+            categories_lower: format!("network {}", name.to_lowercase()),
             id: format!("org.example.{name}"),
             exec: format!("{name} --flag"),
             comment: if is_full {
@@ -448,6 +534,26 @@ mod tests {
         let (mut file_bytes, _) = build_head_bytes(KEY_STR, BYTES_PER_ICON, columns);
         file_bytes.resize(file_bytes.len() + columns.get_len() * BYTES_PER_ICON, 0);
         file_bytes
+    }
+
+    #[test]
+    fn extras_are_skipped_on_open_and_read_on_request() {
+        let columns = make_test_columns();
+        let file_bytes = make_test_file_bytes(&columns);
+        let (parsed, layout) = parse_file_bytes(&file_bytes, KEY_STR, BYTES_PER_ICON).unwrap();
+        assert!(parsed.get_extras().is_none());
+
+        let extras = read_extras(&file_bytes, &layout.extras, parsed.get_len()).unwrap();
+        assert_eq!(extras.keywords_lower.get(0), "browser web");
+        assert_eq!(extras.keywords_lower.get(1), "");
+        assert_eq!(extras.categories_lower.get(2), "network gamma");
+
+        // A damaged extras section only loses the extras, the file itself is still used
+        let mut damaged_bytes = file_bytes.clone();
+        let damaged_idx = layout.extras.byte_offset + layout.extras.byte_len - 1;
+        damaged_bytes[damaged_idx] = 0xFF; // Not valid UTF-8
+        assert!(parse_file_bytes(&damaged_bytes, KEY_STR, BYTES_PER_ICON).is_some());
+        assert!(read_extras(&damaged_bytes, &layout.extras, parsed.get_len()).is_none());
     }
 
     #[test]
@@ -544,7 +650,7 @@ mod tests {
         let file_bytes = make_test_file_bytes(&make_test_columns());
         let (_, layout) = parse_file_bytes(&file_bytes, KEY_STR, BYTES_PER_ICON).unwrap();
         let apps_start = layout.state_byte_offset + layout.num_icons;
-        let text_len_pos = MAGIC.len() + 5 * 4; // The first string column's text length, in the header
+        let text_len_pos = MAGIC.len() + 6 * 4; // The first string column's text length, in the header
 
         // A text length that doesn't match the column's offsets (or the rest of the section)
         for new_len in [0u32, 1, 9999] {
@@ -560,7 +666,7 @@ mod tests {
 
         // The runtime types (the last bytes of the apps section) have to be known values
         let mut bad_type_bytes = file_bytes.clone();
-        bad_type_bytes[layout.pixel_byte_offset - 1] = 99;
+        bad_type_bytes[layout.extras.byte_offset - 1] = 99;
         assert!(parse_file_bytes(&bad_type_bytes, KEY_STR, BYTES_PER_ICON).is_none());
 
         // Text that isn't valid utf8 (the first byte of the first column's text)

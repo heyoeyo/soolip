@@ -8,6 +8,39 @@ pub const MAX_APPS: usize = u16::MAX as usize;
 /// How many of the columns hold text (everything except the runtime types)
 pub const NUM_STRING_COLUMNS: usize = 7;
 
+/// The rarely searched text of every app (see `SearchField`). It's kept apart from the main columns because it's
+/// stored in its own section of the app cache file, which is only read when the user first searches by one of these.
+/// Both columns are lowercase, with their `;` separated values turned into spaces (empty for apps without any).
+pub struct AppExtras {
+    pub keywords_lower: PackedString,
+    pub categories_lower: PackedString,
+}
+
+/// How many columns `AppExtras` holds
+pub const NUM_EXTRA_COLUMNS: usize = 2;
+
+impl AppExtras {
+    /// Extras for `num_apps` apps that have no keywords or categories at all
+    pub fn empty(num_apps: usize) -> Self {
+        let make_empty_column = || {
+            let mut column = PackedString::with_capacity(num_apps, 0);
+            for _ in 0..num_apps {
+                column.push("");
+            }
+            column
+        };
+        Self {
+            keywords_lower: make_empty_column(),
+            categories_lower: make_empty_column(),
+        }
+    }
+
+    /// The columns in a fixed order (the order the cache file stores them in)
+    pub fn get_columns(&self) -> [&PackedString; NUM_EXTRA_COLUMNS] {
+        [&self.keywords_lower, &self.categories_lower]
+    }
+}
+
 /// The data of every installed app, stored as parallel columns (index `i` is the same app in all of them).
 /// Each column is only read by the code that needs it: drawing uses `display_names`, `runtime_types` & `icon_names`,
 /// filtering uses `names_lower`, `generics_lower` & `runtime_types`, and launching uses `ids` & `execs`
@@ -21,8 +54,9 @@ pub struct AppDataColumns {
     runtime_types: Vec<AppRuntimeType>,
     ids: PackedString,
     execs: PackedString,
-    comments: PackedString,   // Empty for apps without a comment
-    icon_names: PackedString, // Empty for apps without an icon
+    comments: PackedString,    // Empty for apps without a comment
+    icon_names: PackedString,  // Empty for apps without an icon
+    extras: Option<AppExtras>, // None until loaded (they're only kept in memory right after a scan, or once needed)
 }
 
 impl AppDataColumns {
@@ -36,7 +70,10 @@ impl AppDataColumns {
         let (mut display_bytes, mut name_bytes, mut generic_bytes) = (0, 0, 0);
         let (mut id_bytes, mut exec_bytes, mut comment_bytes) = (0, 0, 0);
         let mut icon_bytes = 0;
+        let (mut keyword_bytes, mut category_bytes) = (0, 0);
         for p in &parsed {
+            keyword_bytes += p.keywords_lower.len();
+            category_bytes += p.categories_lower.len();
             display_bytes += p.display_name.len();
             name_bytes += p.name_lower.len();
             generic_bytes += p.generic_name_lower.len();
@@ -55,8 +92,15 @@ impl AppDataColumns {
             execs: PackedString::with_capacity(num_apps, exec_bytes),
             comments: PackedString::with_capacity(num_apps, comment_bytes),
             icon_names: PackedString::with_capacity(num_apps, icon_bytes),
+            extras: None,
+        };
+        let mut extras = AppExtras {
+            keywords_lower: PackedString::with_capacity(num_apps, keyword_bytes),
+            categories_lower: PackedString::with_capacity(num_apps, category_bytes),
         };
         for p in parsed {
+            extras.keywords_lower.push(&p.keywords_lower);
+            extras.categories_lower.push(&p.categories_lower);
             columns.display_names.push(&p.display_name);
             columns.names_lower.push(&p.name_lower);
             columns.generics_lower.push(&p.generic_name_lower);
@@ -67,6 +111,7 @@ impl AppDataColumns {
             // Note: A missing icon is stored as empty text (the parser never keeps an empty `Icon=` value)
             columns.icon_names.push(p.icon_name.as_deref().unwrap_or(""));
         }
+        columns.extras = Some(extras);
         columns
     }
 
@@ -98,7 +143,26 @@ impl AppDataColumns {
             execs,
             comments,
             icon_names,
+            extras: None,
         })
+    }
+
+    /// The keywords and categories, or None if they haven't been loaded (see `set_extras`)
+    pub fn get_extras(&self) -> Option<&AppExtras> {
+        self.extras.as_ref()
+    }
+
+    /// Provides the keywords and categories. Ignored (returns false) unless they're for the same number of apps
+    pub fn set_extras(&mut self, extras: AppExtras) -> bool {
+        let num_apps = self.get_len();
+        let is_matching = extras
+            .get_columns()
+            .iter()
+            .all(|column| column.get_num_strings() == num_apps);
+        if is_matching {
+            self.extras = Some(extras);
+        }
+        is_matching
     }
 
     /// The string columns, in a fixed order (the order `from_columns` takes them in)

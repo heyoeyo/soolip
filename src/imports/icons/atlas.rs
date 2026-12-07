@@ -126,6 +126,11 @@ impl IconAtlas {
         };
     }
 
+    /// The app cache file's slots, if there's a usable cache file (also used to read the file's other sections)
+    pub fn get_cache_slots(&self) -> Option<&IconSlots> {
+        self.cache_slots.as_ref()
+    }
+
     /// Saves the icons that were loaded this run into the cache file (in place, only their own slots are written)
     pub fn save_cache_if_changed(&self) {
         let Some(slots) = &self.cache_slots else {

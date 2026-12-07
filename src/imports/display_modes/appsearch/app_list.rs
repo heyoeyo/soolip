@@ -7,7 +7,7 @@ use std::time::Instant;
 use crate::imports;
 use imports::caching::appsearch_cache::{self, IconSlots};
 use imports::config as conf;
-use imports::display_modes::appsearch::app_data_columns::AppDataColumns;
+use imports::display_modes::appsearch::app_data_columns::{AppDataColumns, AppExtras};
 use imports::display_modes::appsearch::usage::{AppUsage, UsageRank};
 use imports::list_selection::{ListSelection, SelectionChangeRequest};
 use imports::query_match::get_match_score;
@@ -90,6 +90,8 @@ pub struct AppDetails<'a> {
 pub enum SearchField {
     Name,
     Exec,
+    Keywords,
+    Categories,
 }
 
 impl SearchField {
@@ -97,7 +99,9 @@ impl SearchField {
     pub fn get_next(self) -> Self {
         match self {
             Self::Name => Self::Exec,
-            Self::Exec => Self::Name,
+            Self::Exec => Self::Keywords,
+            Self::Keywords => Self::Categories,
+            Self::Categories => Self::Name,
         }
     }
 
@@ -106,7 +110,14 @@ impl SearchField {
         match self {
             Self::Name => "name",
             Self::Exec => "exec",
+            Self::Keywords => "keys",
+            Self::Categories => "cate",
         }
+    }
+
+    /// True if searching this field needs the app's `AppExtras`
+    pub fn needs_extras(self) -> bool {
+        matches!(self, Self::Keywords | Self::Categories)
     }
 }
 
@@ -117,6 +128,8 @@ pub struct ParsedEntry {
     pub display_name: String,       // Name that appears in menu
     pub name_lower: String,         // Lowercase copy of name, for filtering by keystroke
     pub generic_name_lower: String, // Empty if there is none
+    pub keywords_lower: String,     // Lowercase, space separated (see `parse_list_lower`). Empty if there are none
+    pub categories_lower: String,   // Same format as the keywords
     pub runtime_type: AppRuntimeType,
     pub id: String,
     pub exec: String,
@@ -151,6 +164,8 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
     let mut exec = None;
     let mut comment = String::new();
     let mut generic_name_lower = String::new();
+    let mut keywords_lower = String::new();
+    let mut categories_lower = String::new();
     let mut icon_str = None;
     let mut is_application = false;
     let mut needs_terminal = false;
@@ -178,6 +193,8 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
             "Name" => name = Some(value.trim().to_string()),
             "Exec" => exec = Some(strip_field_codes(value.trim())),
             "GenericName" => generic_name_lower = value.trim().to_lowercase(),
+            "Keywords" => keywords_lower = parse_semicolon_list_lower(value),
+            "Categories" => categories_lower = parse_semicolon_list_lower(value),
             "Comment" => comment = parse_comment(value),
             "Icon" => icon_str = Some(value.trim().to_string()).filter(|v| !v.is_empty()),
             "NoDisplay" | "Hidden" if value.trim() == "true" => return None,
@@ -218,12 +235,27 @@ fn parse_desktop_entry(id: &str, contents: &str, has_terminal: bool) -> Option<P
         display_name,
         name_lower,
         generic_name_lower,
+        keywords_lower,
+        categories_lower,
         runtime_type,
         id: id.to_string(),
         exec,
         comment,
         icon_name: icon_str,
     })
+}
+
+/// Turns a `;` separated list value (`Keywords=` or `Categories=`) into lowercase text with the values separated by
+/// single spaces, so it can be matched like any other text. Empty values are dropped.
+fn parse_semicolon_list_lower(value: &str) -> String {
+    let mut list_lower = String::with_capacity(value.len());
+    for item_str in value.split(';').map(str::trim).filter(|item_str| !item_str.is_empty()) {
+        if !list_lower.is_empty() {
+            list_lower.push(' ');
+        }
+        list_lower.extend(item_str.chars().flat_map(char::to_lowercase));
+    }
+    list_lower
 }
 
 /// Cleans up a `Comment=` value (trimmed, no trailing '.') and caps it at `MAX_COMMENT_CHARS`.
@@ -373,6 +405,18 @@ impl AppList {
         list
     }
 
+    /// Makes sure the keywords and categories are loaded, reading them from the cache file's slots
+    /// If they can't be read, every app is treated as having none, so those fields just match nothing.
+    pub fn ensure_extras(&mut self, cache_slots: Option<&IconSlots>) {
+        if self.app_data.get_extras().is_some() {
+            return;
+        }
+        let extras = cache_slots
+            .and_then(|slots| slots.read_extras())
+            .unwrap_or_else(|| AppExtras::empty(self.app_data.get_len()));
+        self.app_data.set_extras(extras);
+    }
+
     pub fn get_search_field(&self) -> SearchField {
         self.search_field
     }
@@ -446,22 +490,38 @@ impl AppList {
         }
 
         // Score each app by the best field it matches, in a single scan
-        let is_fuzzy = conf::shared::FUZZY_MATCHING;
+        let use_fuzzy_on_names = conf::shared::FUZZY_MATCHING;
+        let use_fuzzy_on_non_names = conf::appsearch::USE_FUZZY_ON_NON_NAMES;
         self.scored_scratch.clear();
         for i in 0..self.app_data.get_len() {
             let (base_score, match_score) = if self.search_field != SearchField::Name {
                 // Other fields are matched on their own, with no generic name or runtime keyword fallbacks
-                // Note: Execs aren't stored lowercase, so lowercase into the reused buffer (fine for a rare fallback)
-                self.field_lower_scratch.clear();
-                self.field_lower_scratch
-                    .extend(self.app_data.get_exec(i).chars().flat_map(char::to_lowercase));
-                match get_match_score(&self.field_lower_scratch, query, is_fuzzy) {
+                // Note: Keywords and categories that aren't loaded (see `ensure_extras`) match nothing
+                let field_score = match self.search_field {
+                    SearchField::Exec => {
+                        // Note: Execs aren't stored lowercase, so lowercase into the reused buffer
+                        self.field_lower_scratch.clear();
+                        self.field_lower_scratch
+                            .extend(self.app_data.get_exec(i).chars().flat_map(char::to_lowercase));
+                        get_match_score(&self.field_lower_scratch, query, use_fuzzy_on_non_names)
+                    }
+                    SearchField::Keywords => self.app_data.get_extras().and_then(|extras| {
+                        get_match_score(extras.keywords_lower.get(i), query, use_fuzzy_on_non_names)
+                    }),
+                    SearchField::Categories => self.app_data.get_extras().and_then(|extras| {
+                        get_match_score(extras.categories_lower.get(i), query, use_fuzzy_on_non_names)
+                    }),
+                    SearchField::Name => None,
+                };
+                match field_score {
                     Some(score) => (0, score),
                     None => continue,
                 }
-            } else if let Some(score) = get_match_score(self.app_data.get_name_lower(i), query, is_fuzzy) {
+            } else if let Some(score) = get_match_score(self.app_data.get_name_lower(i), query, use_fuzzy_on_names) {
                 (0, score)
-            } else if let Some(score) = get_match_score(self.app_data.get_generic_name_lower(i), query, is_fuzzy) {
+            } else if let Some(score) =
+                get_match_score(self.app_data.get_generic_name_lower(i), query, use_fuzzy_on_names)
+            {
                 (SCORE_GENERIC_NAME_BASE, score)
             } else if self
                 .app_data
@@ -545,7 +605,7 @@ impl AppList {
 #[cfg(test)]
 mod tests {
 
-    use super::{AppDataColumns, AppList, AppRuntimeType, AppUsage, ParsedEntry, parse_desktop_entry};
+    use super::{AppDataColumns, AppList, AppRuntimeType, AppUsage, ParsedEntry, SearchField, parse_desktop_entry};
 
     fn app_with_icon(name: &str, icon: Option<&str>) -> ParsedEntry {
         let icon_line = icon.map(|i| format!("Icon={i}\n")).unwrap_or_default();
@@ -607,6 +667,45 @@ mod tests {
         let generic_line = generic.map(|g| format!("GenericName={g}\n")).unwrap_or_default();
         let contents = format!("[Desktop Entry]\nType=Application\nName={name}\nExec=app\n{generic_line}");
         parse_desktop_entry(name, &contents, false).unwrap()
+    }
+
+    #[test]
+    fn keyword_and_category_lists_are_lowercased_and_space_separated() {
+        let contents = "[Desktop Entry]\nType=Application\nName=Files\nExec=nautilus\n\
+                        Keywords=Folder;Manager;;Explore;\nCategories=GNOME;Utility;FileManager;\n\
+                        Keywords[de]=Ordner;\n";
+        let app = parse_desktop_entry("files", contents, false).unwrap();
+        assert_eq!(app.keywords_lower, "folder manager explore"); // Localized keys are ignored
+        assert_eq!(app.categories_lower, "gnome utility filemanager");
+    }
+
+    #[test]
+    fn exec_keywords_and_categories_can_be_searched() {
+        let files = "[Desktop Entry]\nType=Application\nName=Files\nExec=nautilus --new-window %U\n\
+                     Keywords=Folder;Manager;\nCategories=Utility;FileManager;\n";
+        let plain = "[Desktop Entry]\nType=Application\nName=Plain\nExec=plain\n";
+        let mut list = list_of(vec![
+            parse_desktop_entry("files", files, false).unwrap(),
+            parse_desktop_entry("plain", plain, false).unwrap(),
+        ]);
+
+        // The name field doesn't find these
+        assert!(matches(&mut list, "nautilus").is_empty());
+        assert!(matches(&mut list, "folder").is_empty());
+
+        list.set_search_field(SearchField::Exec);
+        assert_eq!(matches(&mut list, "nautilus"), ["Files"]);
+
+        list.set_search_field(SearchField::Keywords);
+        assert_eq!(matches(&mut list, "folder"), ["Files"]);
+        assert_eq!(matches(&mut list, "manager folder"), ["Files"]);
+        assert!(matches(&mut list, "utility").is_empty());
+
+        list.set_search_field(SearchField::Categories);
+        assert_eq!(matches(&mut list, "filemanager"), ["Files"]);
+
+        // An empty query still lists every app, whichever field is searched
+        assert_eq!(matches(&mut list, ""), ["Files", "Plain"]);
     }
 
     fn matches(list: &mut AppList, query: &str) -> Vec<String> {
