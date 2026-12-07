@@ -122,6 +122,22 @@ pub mod zwlr_layer_surface_v1 {
     pub const KEYBOARD_INTERACTIVITY_ON_DEMAND: u32 = 2; // Needs layer-shell v4 (none is 0, exclusive is 1)
 }
 
+// xdg-activation-v1 (staging/xdg-activation/xdg-activation-v1.xml)
+
+pub mod xdg_activation_v1 {
+    pub const NAME: &str = "xdg_activation_v1";
+    pub const REQ_GET_ACTIVATION_TOKEN: u16 = 1; // (id: new_id). destroy is 0, activate is 2
+}
+
+pub mod xdg_activation_token_v1 {
+    pub const REQ_SET_SERIAL: u16 = 0; // (serial: uint, seat: object)
+    pub const REQ_SET_APP_ID: u16 = 1; // (app_id: string)
+    pub const REQ_SET_SURFACE: u16 = 2; // (surface: object)
+    pub const REQ_COMMIT: u16 = 3; // ()
+    pub const REQ_DESTROY: u16 = 4; // ()
+    pub const EVT_DONE: u16 = 0; // (token: string)
+}
+
 // ext-data-control-v1 (staging/ext-data-control/ext-data-control-v1.xml)
 
 pub mod ext_data_control_manager_v1 {
@@ -327,6 +343,34 @@ pub fn set_layer_surface_size(conn: &mut Connection, layer_surface_id: u32, widt
 pub fn set_keyboard_on_demand(conn: &mut Connection, layer_surface_id: u32) {
     let request = conn.request(layer_surface_id, zwlr_layer_surface_v1::REQ_SET_KEYBOARD_INTERACTIVITY);
     request.uint(zwlr_layer_surface_v1::KEYBOARD_INTERACTIVITY_ON_DEMAND);
+}
+
+/// Asks the compositor for an activation token on behalf of `surface_id`, which we got permission for through the input
+/// event with `serial` on `seat_id`. The token arrives as `xdg_activation_token_v1.done` (on the returned id)
+pub fn request_activation_token(
+    conn: &mut Connection,
+    activation_id: u32,
+    serial: u32,
+    seat_id: u32,
+    app_id: &str,
+    surface_id: u32,
+) -> u32 {
+    let token_id = conn.alloc_id();
+    conn.request(activation_id, xdg_activation_v1::REQ_GET_ACTIVATION_TOKEN)
+        .object(token_id);
+    conn.request(token_id, xdg_activation_token_v1::REQ_SET_SERIAL)
+        .uint(serial)
+        .object(seat_id);
+    conn.request(token_id, xdg_activation_token_v1::REQ_SET_APP_ID)
+        .string(app_id);
+    conn.request(token_id, xdg_activation_token_v1::REQ_SET_SURFACE)
+        .object(surface_id);
+    conn.request(token_id, xdg_activation_token_v1::REQ_COMMIT);
+    token_id
+}
+
+pub fn destroy_activation_token(conn: &mut Connection, token_id: u32) {
+    conn.request(token_id, xdg_activation_token_v1::REQ_DESTROY);
 }
 
 pub fn ack_configure(conn: &mut Connection, layer_surface_id: u32, serial: u32) {

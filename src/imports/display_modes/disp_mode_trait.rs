@@ -1,4 +1,5 @@
 use crate::imports;
+use imports::display_modes::appsearch::launch::LaunchRequest;
 use imports::layout::ContentRegions;
 use imports::list_selection::ListSelection;
 use imports::redraw::{RedrawFlags, RowKeys, RowParts};
@@ -11,6 +12,7 @@ pub use imports::list_selection::SelectionChangeRequest;
 pub enum EnterAction {
     Stay,
     Exit,
+    LaunchApp(LaunchRequest),
     UpdateInput { text_str: String },
 }
 

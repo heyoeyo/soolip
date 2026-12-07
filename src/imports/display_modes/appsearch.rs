@@ -1,6 +1,6 @@
 pub mod app_data_columns;
 pub mod app_list;
-mod launch;
+pub mod launch;
 mod usage;
 
 use crate::imports;
@@ -16,7 +16,7 @@ use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_in_file_manager, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
-use launch::launch;
+use launch::LaunchRequest;
 use usage::AppUsage;
 
 const NAME_INK_PART: usize = 0; // The app name's index in a row's text slots (see `Renderer::row_text_slots`)
@@ -244,20 +244,18 @@ impl Mode for AppSearchMode {
         let Some((app, details)) = self.apps_list.get_selection() else {
             return EnterAction::Stay;
         };
-        match launch(details, app.runtime_type == AppRuntimeType::Terminal) {
-            Ok(()) => {
-                // Note: This is saved on exit (see `save_caches`)
-                if let Some(usage) = &mut self.usage {
-                    usage.record_launch(details.id, appconf::USAGE_FILTER_HALVING_THRESHOLD);
-                }
-                EnterAction::Exit
-            }
-            // Stay open so a broken entry doesn't make the launcher vanish silently.
-            Err(err) => {
-                eprintln!("Failed to launch {}: {err}", app.display_name);
-                EnterAction::Stay
-            }
+        let request = LaunchRequest {
+            app_id: details.id.to_string(),
+            display_name: app.display_name.to_string(),
+            exec: details.exec.to_string(),
+            needs_terminal: app.runtime_type == AppRuntimeType::Terminal,
+        };
+        // Note: Counted before the launcher runs the request (which may fail, rarely). Saved on exit (see
+        // `save_caches`)
+        if let Some(usage) = &mut self.usage {
+            usage.record_launch(details.id, appconf::USAGE_FILTER_HALVING_THRESHOLD);
         }
+        EnterAction::LaunchApp(request)
     }
 
     fn get_mode_indicator(&self) -> ModeIndicator<'_> {

@@ -17,14 +17,15 @@ use imports::config::{debug, shared as sconf};
 use imports::layout::Rect;
 use imports::pixel_buffer::{self, BPP_I32, PixelBuffer};
 use imports::system_access::show_notification;
-use imports::wayland::connection::{Connection, Event};
+use imports::wayland::connection::{Connection, Event, wait_readable};
 use imports::wayland::protocol::{
     self, BindError, Globals, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_seat, wl_shm, wl_subcompositor,
-    zwlr_layer_shell_v1, zwlr_layer_surface_v1,
+    xdg_activation_token_v1, xdg_activation_v1, zwlr_layer_shell_v1, zwlr_layer_surface_v1,
 };
 
 const NO_LAYER_SHELL_MSG: &str = "Cannot open launcher! Compositor doesn't support wlr-layer-shell";
-const SETUP_TIMEOUT: Duration = Duration::from_secs(1); // For the compositor to list its globals
+const SETUP_TIMEOUT: Duration = Duration::from_millis(250); // Typically needs ~500us
+const ACTIVATION_TOKEN_TIMEOUT: Duration = Duration::from_millis(10); // Typically needs ~100us
 const DRAWN_REGION_TINT_BGRA: [u8; 4] = [55, 60, 10, 70]; // Premultiplied translucent red, for `SHOW_DRAWN_REGIONS`
 
 // Versions to bind. The minimums are what the requests we send need, the maximums are the newest ones we know about
@@ -34,6 +35,7 @@ const SHM_VERSIONS: (u32, u32) = (1, 1);
 const SUBCOMPOSITOR_VERSIONS: (u32, u32) = (1, 1);
 const SEAT_VERSIONS: (u32, u32) = (4, 5); // The keyboard's repeat_info needs v4
 const LAYER_SHELL_VERSIONS: (u32, u32) = (4, 4); // on_demand keyboard interactivity needs v4
+const ACTIVATION_VERSIONS: (u32, u32) = (1, 1);
 
 /// What the app needs to react to. Everything else the compositor sends is dealt with (or ignored) inside the window
 pub enum WaylandEvent {
@@ -163,6 +165,8 @@ pub struct WaylandWindow {
     pointer_pos: (i32, i32), // Last known pointer position, in buffer pixels
     scroll_rows: f32,        // Fractional rows scrolled but not yet applied
     frame_callback_id: u32,  // 0 unless a frame is pending (from `present()` until the compositor's frame callback)
+    activation_id: u32,      // 0 if the compositor doesn't support xdg-activation
+    last_key_serial: u32,    // Serial of the latest key press (0 if none yet), which proves user input for activation
     /// Set once the first `configure` is acked; before that, attaching a buffer is a protocol error.
     configured: bool,
 }
@@ -183,15 +187,35 @@ impl WaylandWindow {
         let mut conn = Connection::connect().unwrap_or_else(|err| exit_with_error(&format!("Can't connect: {err}")));
         wayland_log!("Connected to Wayland server!");
 
-        let globals = protocol::discover_globals(&mut conn, Instant::now() + SETUP_TIMEOUT)
+        // Check what 'globals' (e.g. features) the compositor supports
+        let mut timer = Instant::now();
+        let globals = protocol::discover_globals(&mut conn, timer + SETUP_TIMEOUT)
             .unwrap_or_else(|err| exit_with_error(&format!("Can't get the compositor's globals: {err}")));
+        wayland_log!("Globals discovery took: {} us", timer.elapsed().as_micros());
+
+        // Request required features from compositor
+        timer = Instant::now();
         let compositor_id = bind_global(&mut conn, &globals, wl_compositor::NAME, COMPOSITOR_VERSIONS);
         let shm_id = bind_global(&mut conn, &globals, wl_shm::NAME, SHM_VERSIONS);
         let subcompositor_id = bind_global(&mut conn, &globals, wl_subcompositor::NAME, SUBCOMPOSITOR_VERSIONS);
         // Note: Binding the seat is what makes the compositor send its capabilities (and so lets us get the keyboard)
         let seat_id = bind_global(&mut conn, &globals, wl_seat::NAME, SEAT_VERSIONS);
         let layer_shell_id = bind_global(&mut conn, &globals, zwlr_layer_shell_v1::NAME, LAYER_SHELL_VERSIONS);
+        wayland_log!("Bindings took: {} ns", timer.elapsed().as_nanos());
 
+        // Note: Optional, without it launched apps just aren't given permission to take focus
+        timer = Instant::now();
+        let activation_id = globals
+            .bind(&mut conn, xdg_activation_v1::NAME, ACTIVATION_VERSIONS)
+            .unwrap_or(0);
+        wayland_log!(
+            "Got activation ID: {}. Took {} ns",
+            activation_id,
+            timer.elapsed().as_nanos()
+        );
+
+        // Set up image buffers
+        let buffer_time = Instant::now();
         let (
             [bg_buffer_id, overlay_buffer_id, highlight_buffer_id, caret_buffer_id],
             [bg_pixels, overlay_pixels, highlight_pixels, caret_pixels],
@@ -200,6 +224,7 @@ impl WaylandWindow {
             shm_id,
             [size, (overlay.w, overlay.h), highlight_wh, caret_wh],
         );
+        wayland_log!("Buffer creation took: {} us", buffer_time.elapsed().as_micros());
 
         let surface_id = protocol::create_surface(&mut conn, compositor_id);
         let layer_surface_id = protocol::get_overlay_layer_surface(&mut conn, layer_shell_id, surface_id, "launcher");
@@ -269,6 +294,8 @@ impl WaylandWindow {
             pointer_pos: (0, 0),
             scroll_rows: 0.0,
             frame_callback_id: 0,
+            activation_id,
+            last_key_serial: 0,
             configured: false,
         };
         // The overlay's pixels know where they sit in the window, so drawing takes window coordinates
@@ -414,14 +441,17 @@ impl WaylandWindow {
             wl_keyboard::EVT_ENTER => Some(WaylandEvent::FocusIn),
             wl_keyboard::EVT_LEAVE => Some(WaylandEvent::FocusOut),
             wl_keyboard::EVT_KEY => {
-                let (_serial, _time, key, state) = (
+                let (serial, _time, key, state) = (
                     event.read_uint(),
                     event.read_uint(),
                     event.read_uint(),
                     event.read_uint(),
                 );
                 match state {
-                    wl_keyboard::KEY_STATE_PRESSED => Some(WaylandEvent::KeyPressed(key)),
+                    wl_keyboard::KEY_STATE_PRESSED => {
+                        self.last_key_serial = serial;
+                        Some(WaylandEvent::KeyPressed(key))
+                    }
                     wl_keyboard::KEY_STATE_RELEASED => Some(WaylandEvent::KeyReleased(key)),
                     _ => None,
                 }
@@ -446,6 +476,46 @@ impl WaylandWindow {
 
     // -----------------------------------------------------------------------------------------------------------------
     // Used by the app
+
+    /// Asks the compositor for an xdg-activation token (based on the latest key press) to hand to an app we're about to
+    /// launch, so it's allowed to take focus. Waits briefly for the answer. Returns `None` if the compositor doesn't
+    /// support it, there's been no key press, or it didn't answer in time (the app then just launches without one)
+    /// Note: Other events that arrive while waiting are handled but not passed on, so only use this right before
+    /// exiting
+    pub fn request_activation_token(&mut self, app_id: &str) -> Option<String> {
+        if self.activation_id == 0 || self.last_key_serial == 0 {
+            return None;
+        }
+        wayland_log!("Requesting activation token for: {}", app_id);
+        let token_id = protocol::request_activation_token(
+            &mut self.conn,
+            self.activation_id,
+            self.last_key_serial,
+            self.seat_id,
+            app_id,
+            self.background.surface_id,
+        );
+        self.conn.flush().ok()?;
+
+        let token_time = Instant::now();
+        let deadline = token_time + ACTIVATION_TOKEN_TIMEOUT;
+        let token_str = 'wait: loop {
+            while let Some(mut event) = self.conn.next_event().ok()? {
+                if event.is(token_id, xdg_activation_token_v1::EVT_DONE) {
+                    break 'wait Some(event.read_string().to_owned());
+                }
+                self.translate(event);
+            }
+            if !wait_readable(self.conn.get_fd(), Some(deadline)).ok()? {
+                break None;
+            }
+            self.conn.fill().ok()?;
+        };
+        protocol::destroy_activation_token(&mut self.conn, token_id);
+        self.conn.flush().ok()?;
+        wayland_log!("Activation token request took: {} us", token_time.elapsed().as_micros());
+        token_str
+    }
 
     /// Records an acked `configure`. Returns true only for the first one, which is
     /// the cue to draw the first frame.

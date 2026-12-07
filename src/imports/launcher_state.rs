@@ -245,6 +245,14 @@ impl LauncherState {
             KeyAction::Enter => match self.mode_data.on_enter(user_input.as_str()) {
                 EnterAction::Stay => {}
                 EnterAction::Exit => self.quit(),
+                EnterAction::LaunchApp(request) => {
+                    let token_str = self.window.request_activation_token(&request.app_id);
+                    match request.run(token_str.as_deref()) {
+                        Ok(()) => self.quit(),
+                        // Stay open so a broken entry doesn't make the launcher vanish silently
+                        Err(err) => eprintln!("Failed to launch {}: {err}", request.display_name),
+                    }
+                }
                 EnterAction::UpdateInput { text_str } => {
                     user_input.set_text(&text_str);
                     query_changed = true;

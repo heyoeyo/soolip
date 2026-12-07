@@ -5,8 +5,6 @@ use std::process::{Command, Stdio};
 use crate::imports;
 use imports::config as conf;
 
-use super::app_list::AppDetails;
-
 /// Splits an `Exec` string into arguments using the Desktop Entry quoting
 /// rules: arguments are separated by unquoted whitespace, and a double-quoted
 /// section is one piece of an argument. Inside quotes, a backslash makes the
@@ -65,10 +63,10 @@ fn sanitize_unit_part(part: &str) -> String {
 /// The `systemd-run` arguments that put the app in its own transient scope
 /// (cgroup), named per the XDG convention `app-<launcher>-<appid>-<random>.scope`.
 /// An empty prefix would launch the app directly instead.
-fn systemd_prefix(app: AppDetails) -> Vec<String> {
+fn systemd_prefix(app_id: &str) -> Vec<String> {
     let unit = format!(
         "app-launcher-{}-{}.scope",
-        sanitize_unit_part(app.id),
+        sanitize_unit_part(app_id),
         std::process::id()
     );
     vec![
@@ -83,31 +81,49 @@ fn systemd_prefix(app: AppDetails) -> Vec<String> {
     ]
 }
 
-/// Starts `app` detached from the launcher and returns without waiting for it.
-/// `Ok` only means the process was spawned; if the app itself fails later, we
-/// won't see it. (Spawning is where a missing `systemd-run`/binary shows up.)
-pub fn launch(app: AppDetails, needs_terminal: bool) -> io::Result<()> {
-    let mut argv = systemd_prefix(app);
-    if needs_terminal {
-        // Note: terminal apps are only loaded when a terminal is configured, so this is normally `Some`
-        let terminal_exec = conf::appsearch::TERMINAL_EXEC
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no terminal command configured"))?;
-        argv.extend(split_exec(terminal_exec));
+/// Everything needed to start one app (owned, so a mode can hand it to the launcher to run)
+pub struct LaunchRequest {
+    pub app_id: String,
+    pub display_name: String,
+    pub exec: String,
+    pub needs_terminal: bool,
+}
+
+impl LaunchRequest {
+    /// Starts the app detached from the launcher and returns without waiting for it.
+    /// `Ok` only means the process was spawned; if the app itself fails later, we
+    /// won't see it. (Spawning is where a missing `systemd-run`/binary shows up.)
+    /// An `activation_token` (xdg-activation) lets the app take focus, e.g. if it's already open elsewhere
+    pub fn run(&self, activation_token: Option<&str>) -> io::Result<()> {
+        let mut argv = systemd_prefix(&self.app_id);
+        if self.needs_terminal {
+            // Note: terminal apps are only loaded when a terminal is configured, so this is normally `Some`
+            let terminal_exec = conf::appsearch::TERMINAL_EXEC
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no terminal command configured"))?;
+            argv.extend(split_exec(terminal_exec));
+        }
+        argv.extend(split_exec(&self.exec));
+
+        let (program, args) = argv
+            .split_first()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty command"))?;
+
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0); // Own process group, so signals aimed at us don't reach the app
+        if let Some(token) = activation_token {
+            // Note: systemd-run (as a scope) passes its environment on to the app. The old startup id variable is
+            // for apps that don't know the newer one
+            command.env("XDG_ACTIVATION_TOKEN", token);
+            command.env("DESKTOP_STARTUP_ID", token);
+        }
+        command.spawn()?;
+        Ok(())
     }
-    argv.extend(split_exec(app.exec));
-
-    let (program, args) = argv
-        .split_first()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty command"))?;
-
-    Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0) // Own process group, so signals aimed at us don't reach the app
-        .spawn()?;
-    Ok(())
 }
 
 #[cfg(test)]
