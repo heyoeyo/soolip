@@ -126,6 +126,17 @@ impl Mode for SpellcheckMode {
         RedrawFlags::PARTIAL_LIST_ROWS.when(is_moved)
     }
 
+    /// Copies the selected word to the clipboard (and notifies)
+    fn on_copy(&mut self) {
+        let Some(word_str) = self.results.get_selection() else {
+            return;
+        };
+        match copy_to_clipboard(word_str) {
+            Ok(()) => show_notification("Copied to clipboard", word_str, 3000),
+            Err(err) => eprintln!("Failed to copy '{word_str}': {err}"),
+        }
+    }
+
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
         let Some(word_str) = self.results.get_selection() else {
             return EnterAction::Stay;

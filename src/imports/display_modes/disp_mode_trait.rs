@@ -31,6 +31,10 @@ pub trait Mode {
         EnterAction::Stay
     }
 
+    /// Copy the selected row to the clipboard and notify the user, without changing anything else (the launcher stays
+    /// open). Does nothing by default
+    fn on_copy(&mut self) {}
+
     /// Alternate enter command. Returns true if a redraw is needed. Does nothing by default
     fn on_alt_enter(&mut self, _query_str: &str) -> bool {
         false

@@ -144,9 +144,11 @@ impl AppSearchMode {
         }
         true
     }
+}
 
+impl Mode for AppSearchMode {
     /// Copies the selected app's exec command to the clipboard (and notifies)
-    pub fn copy_selected_exec(&self) {
+    fn on_copy(&mut self) {
         let Some((_, details)) = self.apps_list.get_selection() else {
             return;
         };
@@ -155,9 +157,7 @@ impl AppSearchMode {
             Err(err) => eprintln!("Failed to copy exec to clipboard: {err}"),
         }
     }
-}
 
-impl Mode for AppSearchMode {
     /// Saves the icons that were newly loaded this run, and the usage if it changed
     fn save_caches(&self) {
         self.icons.save_cache_if_changed();

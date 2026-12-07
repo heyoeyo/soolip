@@ -17,7 +17,7 @@ use imports::packed_string::PackedString;
 use imports::query_match::get_match_score;
 use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{InputBadge, ModeIndicator, Renderer};
-use imports::system_access::copy_to_clipboard;
+use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
 use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
 use ui_icons::{CBUiIcons, UiIconData};
@@ -772,6 +772,17 @@ impl Mode for ClipboardMode {
         let is_selection_changed = self.selection.apply(request, num_query_results, num_list_rows);
         RedrawFlags::HEADER.when(is_focus_changed)
             | (RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER).when(is_selection_changed)
+    }
+
+    /// Copies the selected entry's text to the clipboard (and notifies)
+    fn on_copy(&mut self) {
+        let Some(entry) = self.get_selected_entry() else {
+            return;
+        };
+        match copy_to_clipboard(&entry.text_str) {
+            Ok(()) => show_notification("Copied to clipboard", &entry.text_str, 3000),
+            Err(err) => eprintln!("Failed to copy clipboard entry: {err}"),
+        }
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {

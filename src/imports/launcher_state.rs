@@ -416,15 +416,11 @@ impl LauncherState {
                 self.apply_key_action(&KeyAction::Enter);
                 flags
             }
-            PointerAction::CopyRowExec(slot) => {
-                // Note: Select the row first so the copied exec matches what's highlighted
-                let flags = self
-                    .mode_data
-                    .get_mut()
-                    .change_selection(SelectionChangeRequest::ToVisibleRow(slot));
-                if let Some(appsearch) = self.mode_data.get_active_appsearch_mut() {
-                    appsearch.copy_selected_exec();
-                }
+            PointerAction::CopyVisibleRow(slot) => {
+                // Note: Select the row first so the copied text matches what's highlighted
+                let mode = self.mode_data.get_mut();
+                let flags = mode.change_selection(SelectionChangeRequest::ToVisibleRow(slot));
+                mode.on_copy();
                 flags
             }
             PointerAction::HoverVisibleRow(slot) => self
@@ -488,7 +484,7 @@ impl LauncherState {
             // Note: Empty slots are a separate target, or Enter would act on whatever was already selected
             (wl_pointer::BTN_LEFT, PointerTarget::Row(slot)) => PointerAction::ClickVisibleRow(slot),
             // Right clicking a row copies its exec (only does something in app search)
-            (wl_pointer::BTN_RIGHT, PointerTarget::Row(slot)) => PointerAction::CopyRowExec(slot),
+            (wl_pointer::BTN_RIGHT, PointerTarget::Row(slot)) => PointerAction::CopyVisibleRow(slot),
             _ => return,
         };
         self.apply_pointer_action(action);

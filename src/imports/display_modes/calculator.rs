@@ -10,7 +10,7 @@ use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
 use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{ModeIndicator, Renderer};
-use imports::system_access::copy_to_clipboard;
+use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
 use parser::evaluate;
 use preview::CalcPreviewState;
@@ -186,6 +186,17 @@ impl Mode for CalculatorMode {
         let num_rows = self.layout.content_region.num_list_rows;
         let is_moved = self.history.apply_selection_request(request, num_rows);
         RedrawFlags::PARTIAL_LIST_ROWS.when(is_moved)
+    }
+
+    /// Copies the selected history row's result to the clipboard (and notifies). Does nothing without a selected row
+    fn on_copy(&mut self) {
+        let Some(result_str) = self.history.get_selected_result() else {
+            return;
+        };
+        match copy_to_clipboard(result_str) {
+            Ok(()) => show_notification("Copied to clipboard", result_str, 3000),
+            Err(err) => eprintln!("Failed to copy calculator result: {err}"),
+        }
     }
 
     /// A selected history row is recalled; otherwise the live expression is saved.
