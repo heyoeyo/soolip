@@ -85,6 +85,31 @@ pub struct AppDetails<'a> {
     pub comment: &'a str, // Empty if the app has none
 }
 
+/// Which part of each app the query is matched against (switched with Tab)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchField {
+    Name,
+    Exec,
+}
+
+impl SearchField {
+    /// The next field in the Tab cycle (wraps around)
+    pub fn get_next(self) -> Self {
+        match self {
+            Self::Name => Self::Exec,
+            Self::Exec => Self::Name,
+        }
+    }
+
+    /// Short label for the input badge
+    pub fn get_badge_label(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Exec => "exec",
+        }
+    }
+}
+
 /// Everything parsed from one `.desktop` file. Only used while scanning: the apps are kept whole so they can be
 /// sorted, then split into the `AppDataColumns` (which is what the list and the cache file actually hold).
 #[derive(Debug)]
@@ -280,6 +305,8 @@ pub struct AppList {
     scored_scratch: Vec<(u16, u16)>, // Reused by `order_by_query`: (score, app index) for each match
     query_lower_scratch: String,     // Reused by `order_by_query`: lowercase copy of the query
     usage_ranks: Vec<UsageRank>,     // Indexed by app index. Empty when usage isn't used (all apps rank the same)
+    search_field: SearchField,       // What the query is matched against
+    field_lower_scratch: String,     // Reused by `fill_order`: lowercase copy of a field that isn't stored lowercase
 }
 
 impl AppList {
@@ -339,9 +366,20 @@ impl AppList {
             scored_scratch: Vec::with_capacity(num_apps),
             query_lower_scratch: String::with_capacity(32),
             usage_ranks: Vec::with_capacity(num_apps),
+            search_field: SearchField::Name,
+            field_lower_scratch: String::new(),
         };
         list.order_by_query("");
         list
+    }
+
+    pub fn get_search_field(&self) -> SearchField {
+        self.search_field
+    }
+
+    /// Changes what the query is matched against. Call `order_by_query` afterwards to apply it
+    pub fn set_search_field(&mut self, search_field: SearchField) {
+        self.search_field = search_field;
     }
 
     /// Takes each app's rank from `usage`, for use by the next `order_by_query` (which has to be called by the
@@ -411,8 +449,17 @@ impl AppList {
         let is_fuzzy = conf::shared::FUZZY_MATCHING;
         self.scored_scratch.clear();
         for i in 0..self.app_data.get_len() {
-            let name_lower = self.app_data.get_name_lower(i);
-            let (base_score, match_score) = if let Some(score) = get_match_score(name_lower, query, is_fuzzy) {
+            let (base_score, match_score) = if self.search_field != SearchField::Name {
+                // Other fields are matched on their own, with no generic name or runtime keyword fallbacks
+                // Note: Execs aren't stored lowercase, so lowercase into the reused buffer (fine for a rare fallback)
+                self.field_lower_scratch.clear();
+                self.field_lower_scratch
+                    .extend(self.app_data.get_exec(i).chars().flat_map(char::to_lowercase));
+                match get_match_score(&self.field_lower_scratch, query, is_fuzzy) {
+                    Some(score) => (0, score),
+                    None => continue,
+                }
+            } else if let Some(score) = get_match_score(self.app_data.get_name_lower(i), query, is_fuzzy) {
                 (0, score)
             } else if let Some(score) = get_match_score(self.app_data.get_generic_name_lower(i), query, is_fuzzy) {
                 (SCORE_GENERIC_NAME_BASE, score)

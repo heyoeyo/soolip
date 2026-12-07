@@ -4,7 +4,7 @@ pub mod launch;
 mod usage;
 
 use crate::imports;
-use app_list::{AppList, AppRow, AppRuntimeType, find_desktop_file};
+use app_list::{AppList, AppRow, AppRuntimeType, SearchField, find_desktop_file};
 use imports::caching::{appsearch_cache, icon_theme_cache};
 use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
@@ -13,7 +13,7 @@ use imports::icons::loader::IconLoader;
 use imports::layout::{ContentRegions, ListRowRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::redraw::{RedrawFlags, RowParts};
-use imports::rendering::{ModeIndicator, Renderer};
+use imports::rendering::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_in_file_manager, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
 use launch::LaunchRequest;
@@ -225,6 +225,32 @@ impl Mode for AppSearchMode {
     fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
         self.apps_list.order_by_query(query_str);
         RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER
+    }
+
+    /// Tab switches which field the query is matched against (name, exec, ...)
+    fn on_tab(&mut self, query_str: &str) -> RedrawFlags {
+        let next_field = self.apps_list.get_search_field().get_next();
+        self.apps_list.set_search_field(next_field);
+
+        // Note: QUERY is what redraws the badge. With an empty query every field gives the same list, so it's left
+        // alone (which also keeps the selection where it is)
+        if query_str.is_empty() {
+            return RedrawFlags::QUERY;
+        }
+        self.apps_list.order_by_query(query_str);
+        RedrawFlags::QUERY | RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER
+    }
+
+    fn get_input_badge(&self) -> Option<InputBadge> {
+        let search_field = self.apps_list.get_search_field();
+        if search_field == SearchField::Name && !appconf::SHOW_DEFAULT_BADGE {
+            return None;
+        }
+        Some(InputBadge {
+            text_str: search_field.get_badge_label(),
+            bg_color_bgra: appconf::SEARCH_FIELD_BADGE_BG_BGRA,
+            txt_color_bgr: sconf::INPUT_BADGE_TXT_BGR,
+        })
     }
 
     fn get_row_key(&self, slot: usize) -> Option<u32> {

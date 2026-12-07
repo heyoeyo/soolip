@@ -130,6 +130,11 @@ impl AppDataColumns {
         self.generics_lower.get(app_idx)
     }
 
+    /// The launch command of the app (without field codes), in its original case
+    pub fn get_exec(&self, app_idx: usize) -> &str {
+        self.execs.get(app_idx)
+    }
+
     pub fn get_runtime_type(&self, app_idx: usize) -> AppRuntimeType {
         self.runtime_types[app_idx]
     }
