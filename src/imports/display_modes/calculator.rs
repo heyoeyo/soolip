@@ -199,24 +199,25 @@ impl Mode for CalculatorMode {
         }
     }
 
-    /// A selected history row is recalled; otherwise the live expression is saved.
-    /// Either way the result replaces the input. Incomplete expressions do nothing.
-    /// The result is copied to the clipboard, except when the live input was just a number (nothing was calculated)
+    /// A selected history row is moved to the top and its result fills the input. Otherwise the live expression is
+    /// saved and its result fills the input. Incomplete expressions do nothing.
+    /// Nothing is copied, except when the live expression's result is already the newest history entry (e.g. Enter
+    /// pressed twice). Then it's copied to the clipboard and the launcher closes
     fn on_enter(&mut self, query_str: &str) -> EnterAction {
-        // First check if we're reading a history entry into the query. Otherwise, write the query into history
-        let (result_str, need_copy_to_clipboard) = match self.history.get_selected_result() {
-            Some(history_result_str) => (history_result_str.to_string(), true),
-            None => match self.history.commit(query_str.trim()) {
-                Some(outcome) => (outcome.result_str, !outcome.is_result_computed),
-                None => return EnterAction::Stay,
-            },
-        };
-        if need_copy_to_clipboard {
-            if let Err(err) = copy_to_clipboard(&result_str) {
-                eprintln!("Failed to copy calculator result: {err}");
-            }
+        if let Some(result_str) = self.history.move_selected_to_top() {
+            return EnterAction::UpdateInput { text_str: result_str };
         }
-        EnterAction::UpdateInput { text_str: result_str }
+        let Some(outcome) = self.history.commit(query_str.trim()) else {
+            return EnterAction::Stay;
+        };
+        if outcome.is_new_result {
+            return EnterAction::UpdateInput { text_str: outcome.result_str };
+        }
+        match copy_to_clipboard(&outcome.result_str) {
+            Ok(()) => show_notification("Copied to clipboard", &outcome.result_str, 3000),
+            Err(err) => eprintln!("Failed to copy calculator result: {err}"),
+        }
+        EnterAction::Exit
     }
 
     /// Removes the selected history entry (the change is saved on exit)

@@ -14,7 +14,7 @@ struct HistoryEntry {
 /// What `CalcHistory::commit` produced from an expression
 pub struct CommitOutcome {
     pub result_str: String,
-    pub is_result_computed: bool,
+    pub is_new_result: bool, // False if the newest entry already had this result (so nothing was saved)
 }
 
 /// Past results plus the selection over them
@@ -87,7 +87,19 @@ impl CalcHistory {
             self.entries.truncate(conf::calculator::NUM_HISTORY);
             self.is_changed = true;
         }
-        Some(CommitOutcome { result_str, is_result_computed: expr_matches_result })
+        Some(CommitOutcome { result_str, is_new_result })
+    }
+
+    /// Moves the selected history row to the top (newest) and returns its result, or `None` if no history row is
+    /// selected. Note: The selection is left alone, so the caller should reset it
+    pub fn move_selected_to_top(&mut self) -> Option<String> {
+        let row_idx = self.selection.get_selected().filter(|&idx| idx < self.entries.len())?;
+        if row_idx != 0 {
+            let entry = self.entries.remove(row_idx);
+            self.entries.insert(0, entry);
+            self.is_changed = true;
+        }
+        Some(self.entries[0].result_str.clone())
     }
 
     /// The result of the selected history row, or `None` if the live input row is selected.
