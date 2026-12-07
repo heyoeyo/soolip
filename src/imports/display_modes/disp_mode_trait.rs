@@ -72,9 +72,8 @@ pub trait Mode {
         RedrawFlags::NONE
     }
 
-    /// Ctrl+S was pressed (save the selected entry, e.g. as a clipboard favorite). Returns true if anything changed
-    /// (so a redraw is needed). The query is passed along because this may change what the list shows. By default
-    /// nothing happens
+    /// Ctrl+S was pressed (save the selected entry, e.g. as a clipboard favorite). Returns true if anything changed.
+    /// Note: When it returns true the launcher clears the query and re-orders the list, so the mode doesn't need to
     fn on_save(&mut self, _query_str: &str) -> bool {
         false
     }

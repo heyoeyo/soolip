@@ -143,18 +143,19 @@ impl Mode for AppSearchMode {
         }
     }
 
-    /// Pins the selected app above all others (pinning an already pinned app moves it to the top of the pins), then
-    /// re-orders. The selection goes back to the top, which on an empty query is the newly pinned app
-    fn on_save(&mut self, query_str: &str) -> bool {
+    /// 'Save' the currently highlighted app entry. This pins it to the top of the list on empty queries
+    fn on_save(&mut self, _query_str: &str) -> bool {
+        // Bail if usage is not being used (we can't record which apps are saved)
         let Some(usage) = &mut self.usage else {
             return false;
         };
+
+        // Bail if there's no selected app (this can happen with a bad query input, for example)
         let Some((_, details)) = self.apps_list.get_selection() else {
             return false;
         };
         usage.pin(details.id);
         self.apps_list.set_usage(usage);
-        self.apps_list.order_by_query(query_str);
         true
     }
 

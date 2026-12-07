@@ -703,7 +703,7 @@ impl Mode for ClipboardMode {
     /// Saves the selected entry as the newest favorite (saving the favorites to file), then shows the Favorite tab
     /// with it on top, which also confirms that it worked. On the Favorite tab itself this just refreshes the
     /// selected favorite's timestamp, which moves it to the top (a simple way to re-order favorites)
-    fn on_save(&mut self, query_str: &str) -> bool {
+    fn on_save(&mut self, _query_str: &str) -> bool {
         let Some(entry_idx) = self.get_selected_entry_idx() else {
             return false;
         };
@@ -722,7 +722,6 @@ impl Mode for ClipboardMode {
         self.active_tab = ClipboardTab::Favorite;
         self.tab_generation = self.tab_generation.wrapping_add(1);
         self.is_query_focused = false;
-        self.order_by_query(query_str);
         true
     }
 
@@ -1065,6 +1064,15 @@ mod tests {
         Layout::new().get_content_regions(cbconf::HEADER_HEIGHT_NROWS)
     }
 
+    /// Used to mimic real launcher behavior, which clears the query on save
+    fn save_and_clear_query(mode: &mut ClipboardMode, query_str: &str) -> bool {
+        let is_saved = mode.on_save(query_str);
+        if is_saved {
+            mode.on_query_changed("");
+        }
+        is_saved
+    }
+
     /// A mode with no favorites, which (having no path to save to) never touches the file system
     fn mode_with_entries(text_strs: &[&str]) -> ClipboardMode {
         ClipboardMode::from_stores(
@@ -1090,7 +1098,7 @@ mod tests {
 
         // Select the second history entry and favorite it
         mode.change_selection(super::SelectionChangeRequest::JumpRows(1));
-        assert!(mode.on_save(""));
+        assert!(save_and_clear_query(&mut mode, ""));
         assert_eq!(mode.active_tab, super::ClipboardTab::Favorite);
         assert!(!mode.is_query_focused);
         assert_eq!(mode.order, [0]);
@@ -1103,12 +1111,12 @@ mod tests {
         assert_eq!(saved_store.get_entries()[0].text_str, "plain a");
 
         // Saving from the Favorite tab keeps the single favorite (as the only/top entry)
-        assert!(mode.on_save(""));
+        assert!(save_and_clear_query(&mut mode, ""));
         assert_eq!(mode.favorites_list.store.get_entries().len(), 1);
 
         // Another favorite goes on top of the first (and previews follow the new order)
         mode.on_horizontal_arrow(1, ""); // -> All
-        mode.on_save("");
+        save_and_clear_query(&mut mode, "");
         assert_eq!(mode.order, [0, 1]);
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "https://b.example");
         assert_eq!(
@@ -1119,7 +1127,7 @@ mod tests {
         // Saving the second favorite (while on the Favorite tab) moves it back to the top, and the file follows
         mode.change_selection(super::SelectionChangeRequest::JumpRows(1));
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "plain a");
-        assert!(mode.on_save(""));
+        assert!(save_and_clear_query(&mut mode, ""));
         assert_eq!(mode.active_tab, super::ClipboardTab::Favorite);
         assert_eq!(mode.order, [0, 1]);
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "plain a");
@@ -1203,15 +1211,18 @@ mod tests {
     }
 
     #[test]
-    fn saving_respects_the_query_and_an_empty_selection() {
+    fn saving_saves_the_filtered_selection_and_clears_the_query_ordering() {
         let mut mode = mode_with_entries(&["alpha", "beta"]);
         mode.on_query_changed("beta");
-        assert!(mode.on_save("beta"));
+        assert_eq!(mode.order.len(), 1);
+        assert!(save_and_clear_query(&mut mode, "beta"));
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "beta");
+        assert_eq!(mode.active_tab, super::ClipboardTab::Favorite);
+        assert_eq!(mode.order, [0]); // The (one) favorite, now listed for the empty query
 
         // Nothing selected: nothing to save
         let mut empty_mode = mode_with_entries(&[]);
-        assert!(!empty_mode.on_save(""));
+        assert!(!save_and_clear_query(&mut empty_mode, ""));
         assert_eq!(empty_mode.active_tab, super::ClipboardTab::All);
     }
 

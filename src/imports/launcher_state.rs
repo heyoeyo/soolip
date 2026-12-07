@@ -339,7 +339,14 @@ impl LauncherState {
             KeyAction::MoveToStart => is_caret_moved = user_input.home(),
             KeyAction::MoveToEnd => is_caret_moved = user_input.end(),
             KeyAction::Tab => mode_redraw_flags = self.mode_data.get_mut().on_tab(user_input.as_str()),
-            KeyAction::Save => needs_full_redraw = self.mode_data.get_mut().on_save(user_input.as_str()),
+            KeyAction::Save => {
+                // Note: A save clears the query, so the saved entry is shown (at the top) as confirmation
+                if self.mode_data.get_mut().on_save(user_input.as_str()) {
+                    user_input.set_text("");
+                    query_changed = true;
+                    needs_full_redraw = true;
+                }
+            }
             KeyAction::Hide => needs_full_redraw = self.mode_data.get_mut().on_hide(user_input.as_str()),
             KeyAction::SwitchUi => self.request_ui_switch(),
             KeyAction::ClearCaches => needs_full_redraw = self.mode_data.get_mut().on_clear_caches(),
