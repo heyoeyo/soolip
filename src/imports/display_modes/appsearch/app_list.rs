@@ -16,7 +16,11 @@ use imports::xdg_pathing as xdg;
 // Offsets that keep name matches ahead of generic name matches, ahead of runtime keyword matches (e.g. "flatpak")
 const SCORE_GENERIC_NAME_BASE: u16 = 1_000;
 const SCORE_RUNTIME_KEYWORD_BASE: u16 = 2_000;
-const SCORE_PINNED_BONUS: u16 = 5;
+
+// Launched apps get a score bonus (lower is better) while filtering, which is capped at the gap between a prefix match
+// and a "contains" match, so heavy use can't lift a scattered fuzzy match over a contiguous one
+const SCORE_BONUS_PER_LAUNCH: u32 = 1;
+const SCORE_BONUS_MAX: u32 = 10;
 
 /// How an app is launched/packaged
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -402,8 +406,8 @@ impl AppList {
     /// app list gives alphabetical results. An empty query matches all.
     ///
     /// Usage (see `set_usage`) decides what's left: with an empty query, pinned apps (newest pin first) come
-    /// first, then the most launched apps. With a query, pinned apps get a small score bonus (so they win close
-    /// calls), and equal scores go to the higher usage rank.
+    /// first, then the rest in the apps' own order. With a query, pins are ignored, and launched apps get a score
+    /// bonus (capped, so heavy use only wins close calls), then equal scores go to the more launched app.
     ///
     /// Each app is scored once, by the best field it matches. `order`, the
     /// score buffer and the lowercase query are cleared first but keep their capacity, so this rarely reallocates.
@@ -426,15 +430,15 @@ impl AppList {
 
         self.order.clear();
 
-        // Empty query: everything matches, with pinned and often used apps first, then the apps' own order
+        // Empty query: everything matches, with pinned apps first, then the apps' own order
         if query.is_empty() {
             // Note: the count is at most MAX_APPS (checked in `AppDataColumns::from_parsed`), so this always fits
             self.order.extend(0..self.app_data.get_len() as u16);
             if !self.usage_ranks.is_empty() {
-                // Note: The sort is stable, so apps with equal ranks keep the apps' own order
+                // Note: The sort is stable, so unpinned apps (which all have pin order 0) keep the apps' own order
                 let usage_ranks = &self.usage_ranks;
                 self.order
-                    .sort_by_key(|&app_idx| Reverse(usage_ranks[app_idx as usize]));
+                    .sort_by_key(|&app_idx| Reverse(usage_ranks[app_idx as usize].pin_order));
             }
             return;
         }
@@ -458,19 +462,20 @@ impl AppList {
             } else {
                 continue;
             };
-            // Note: The pin bonus only applies to the match part, so it can never move an app into a better match type
-            let is_pinned = self.usage_ranks.get(i).is_some_and(|rank| rank.is_pinned());
-            let pin_bonus = if is_pinned { SCORE_PINNED_BONUS } else { 0 };
+            // Note: The usage bonus only applies to the match part, so it can never move an app into a better match
+            // type
+            let launch_count = self.usage_ranks.get(i).map_or(0, |rank| rank.launch_count);
+            let usage_bonus = launch_count.saturating_mul(SCORE_BONUS_PER_LAUNCH).min(SCORE_BONUS_MAX) as u16;
             self.scored_scratch
-                .push((base_score + match_score.saturating_sub(pin_bonus), i as u16));
+                .push((base_score + match_score.saturating_sub(usage_bonus), i as u16));
         }
 
-        // Best score first, then the higher usage rank. Note: The sort is stable, so remaining ties keep the apps'
+        // Best score first, then the more launched app. Note: The sort is stable, so remaining ties keep the apps'
         // own order
         let usage_ranks = &self.usage_ranks;
         self.scored_scratch.sort_by_key(|&(score, app_idx)| {
-            let usage_rank = usage_ranks.get(app_idx as usize).copied().unwrap_or_default();
-            (score, Reverse(usage_rank))
+            let launch_count = usage_ranks.get(app_idx as usize).map_or(0, |rank| rank.launch_count);
+            (score, Reverse(launch_count))
         });
         self.order
             .extend(self.scored_scratch.iter().map(|&(_, app_idx)| app_idx));
@@ -650,7 +655,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_query_lists_pinned_then_often_used_then_alphabetical() {
+    fn empty_query_lists_pinned_then_alphabetical_ignoring_launches() {
         let mut usage = AppUsage::new();
         usage.record_launch("Delta", 100);
         usage.record_launch("Delta", 100);
@@ -661,7 +666,7 @@ mod tests {
         let mut list = list_with_usage(&["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"], &usage);
         assert_eq!(
             matches(&mut list, ""),
-            ["Bravo", "Echo", "Delta", "Charlie", "Alpha", "Foxtrot"]
+            ["Bravo", "Echo", "Alpha", "Charlie", "Delta", "Foxtrot"]
         );
     }
 
@@ -682,24 +687,57 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_wins_close_calls_but_not_better_match_types() {
-        // "Alpha Term" matches at a word start (5), "Xterm" only contains it (10, or 5 with the pin bonus)
+    fn launches_win_close_calls_but_not_better_match_types() {
+        // "Alpha Term" matches at a word start (5), "Xterm" only contains it (10)
         let names = ["Alpha Term", "Xterm", "Terminal"];
         let mut list = list_with_usage(&names, &AppUsage::new());
         assert_eq!(matches(&mut list, "term"), ["Terminal", "Alpha Term", "Xterm"]);
 
+        // 5 launches take 5 off Xterm's score, which ties the word-start match (and the launches win the tie)
         let mut usage = AppUsage::new();
-        usage.pin("Xterm");
+        for _ in 0..5 {
+            usage.record_launch("Xterm", 1000);
+        }
         let mut list = list_with_usage(&names, &usage);
-        // The bonus ties it with the word-start match (where the pin wins), but the prefix match (0) stays first
         assert_eq!(matches(&mut list, "term"), ["Terminal", "Xterm", "Alpha Term"]);
 
-        // A pinned app that only matches by generic name still ranks after every name match
+        // Heavy use reaches the cap (10), tying the prefix match, and wins that tie on launches
+        for _ in 0..100 {
+            usage.record_launch("Xterm", 1000);
+        }
+        let mut list = list_with_usage(&names, &usage);
+        assert_eq!(matches(&mut list, "term"), ["Xterm", "Terminal", "Alpha Term"]);
+
+        // A heavily used app that only matches by generic name still ranks after every name match
         let mut usage = AppUsage::new();
-        usage.pin("Web");
+        for _ in 0..100 {
+            usage.record_launch("Web", 1000);
+        }
         let mut list = list_of(vec![app_named("Web", Some("Browser")), app_named("Browser Tool", None)]);
         list.set_usage(&usage);
         assert_eq!(matches(&mut list, "browser"), ["Browser Tool", "Web"]);
+    }
+
+    #[test]
+    fn heavy_use_cannot_lift_a_scattered_fuzzy_match_over_a_prefix_match() {
+        // "The Red Mango" only matches "term" as scattered letters (20 or more)
+        let names = ["Terminal", "The Red Mango"];
+        let mut usage = AppUsage::new();
+        for _ in 0..100 {
+            usage.record_launch("The Red Mango", 1000);
+        }
+        let mut list = list_with_usage(&names, &usage);
+        assert_eq!(matches(&mut list, "term"), ["Terminal", "The Red Mango"]);
+    }
+
+    #[test]
+    fn pins_do_not_affect_filtering() {
+        let names = ["Alpha Term", "Xterm", "Terminal"];
+        let mut usage = AppUsage::new();
+        usage.pin("Xterm");
+        usage.pin("Alpha Term");
+        let mut list = list_with_usage(&names, &usage);
+        assert_eq!(matches(&mut list, "term"), ["Terminal", "Alpha Term", "Xterm"]);
     }
 
     #[test]

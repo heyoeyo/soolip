@@ -40,18 +40,12 @@ struct UsageEntry {
     pin_order: u32, // 0 if not pinned, otherwise higher numbers were pinned more recently
 }
 
-/// How apps rank in the unfiltered list: compared as a pair, so pinned apps (newest pin first) come before apps with
-/// a higher launch count, and the highest rank is listed first
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+/// What the list uses to order apps. The two parts are used separately: `pin_order` decides the unfiltered list's
+/// order (pinned apps first), and `launch_count` boosts matches when filtering
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UsageRank {
-    pub pin_order: u32,    // 0 if not pinned
-    pub launch_count: u32, // Used as the tiebreaker between apps with the same pin order (so, between unpinned apps)
-}
-
-impl UsageRank {
-    pub fn is_pinned(self) -> bool {
-        self.pin_order > 0
-    }
+    pub pin_order: u32,    // 0 if not pinned, otherwise higher numbers were pinned more recently
+    pub launch_count: u32, // How often the app was launched (decays over time)
 }
 
 pub struct AppUsage {
@@ -229,7 +223,6 @@ mod tests {
     fn unknown_apps_have_the_lowest_rank() {
         let usage = AppUsage::new();
         assert_eq!(usage.get_rank("nothing.desktop"), UsageRank::default());
-        assert!(!usage.get_rank("nothing.desktop").is_pinned());
     }
 
     #[test]
@@ -239,8 +232,8 @@ mod tests {
         usage.record_launch("a.desktop", THRESHOLD);
         usage.record_launch("b.desktop", THRESHOLD);
         assert_eq!(usage.get_rank("a.desktop").launch_count, 2);
-        assert!(usage.get_rank("a.desktop") > usage.get_rank("b.desktop"));
-        assert!(usage.get_rank("b.desktop") > usage.get_rank("c.desktop"));
+        assert_eq!(usage.get_rank("b.desktop").launch_count, 1);
+        assert_eq!(usage.get_rank("c.desktop").launch_count, 0);
     }
 
     #[test]
@@ -264,25 +257,19 @@ mod tests {
         for _ in 0..11 {
             usage.record_launch("other.desktop", 10);
         }
-        assert!(usage.get_rank("pinned.desktop").is_pinned());
+        assert!(usage.get_rank("pinned.desktop").pin_order > 0);
     }
 
     #[test]
-    fn the_newest_pin_ranks_above_older_pins_whatever_their_counts() {
+    fn the_newest_pin_has_the_highest_pin_order_whatever_the_counts() {
         let mut usage = AppUsage::new();
         for _ in 0..50 {
             usage.record_launch("old.desktop", 1000);
         }
         usage.pin("old.desktop");
         usage.pin("new.desktop");
-        assert!(usage.get_rank("new.desktop") > usage.get_rank("old.desktop"));
-        assert!(usage.get_rank("old.desktop") > usage.get_rank("popular.desktop"));
-
-        usage.record_launch("popular.desktop", 1000);
-        for _ in 0..100 {
-            usage.record_launch("popular.desktop", 1000);
-        }
-        assert!(usage.get_rank("old.desktop") > usage.get_rank("popular.desktop"));
+        assert!(usage.get_rank("new.desktop").pin_order > usage.get_rank("old.desktop").pin_order);
+        assert!(usage.get_rank("old.desktop").pin_order > usage.get_rank("popular.desktop").pin_order);
     }
 
     #[test]
@@ -306,9 +293,9 @@ mod tests {
         let mut usage = AppUsage::new();
         usage.pin("a.desktop");
         usage.pin("b.desktop");
-        assert!(usage.get_rank("b.desktop") > usage.get_rank("a.desktop"));
+        assert!(usage.get_rank("b.desktop").pin_order > usage.get_rank("a.desktop").pin_order);
         usage.pin("a.desktop");
-        assert!(usage.get_rank("a.desktop") > usage.get_rank("b.desktop"));
+        assert!(usage.get_rank("a.desktop").pin_order > usage.get_rank("b.desktop").pin_order);
     }
 
     #[test]
@@ -337,14 +324,14 @@ mod tests {
         for id in ["a.desktop", "b.desktop", "c.desktop"] {
             assert_eq!(loaded.get_rank(id).launch_count, usage.get_rank(id).launch_count);
         }
-        assert!(loaded.get_rank("c.desktop") > loaded.get_rank("b.desktop"));
-        assert!(loaded.get_rank("b.desktop") > loaded.get_rank("a.desktop"));
-        assert!(!loaded.get_rank("a.desktop").is_pinned());
+        assert!(loaded.get_rank("c.desktop").pin_order > loaded.get_rank("b.desktop").pin_order);
+        assert!(loaded.get_rank("b.desktop").pin_order > 0);
+        assert_eq!(loaded.get_rank("a.desktop").pin_order, 0);
 
         // A newly pinned app goes above the loaded pins
         let mut loaded = loaded;
         loaded.pin("a.desktop");
-        assert!(loaded.get_rank("a.desktop") > loaded.get_rank("c.desktop"));
+        assert!(loaded.get_rank("a.desktop").pin_order > loaded.get_rank("c.desktop").pin_order);
     }
 
     #[test]
@@ -367,6 +354,6 @@ mod tests {
 
         let loaded = AppUsage::from_text(&fs::read_to_string(&usage_path).unwrap());
         assert_eq!(loaded.get_rank("a.desktop").launch_count, 1);
-        assert!(loaded.get_rank("b.desktop").is_pinned());
+        assert!(loaded.get_rank("b.desktop").pin_order > 0);
     }
 }
