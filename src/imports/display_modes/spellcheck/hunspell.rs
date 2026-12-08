@@ -1,9 +1,6 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use crate::imports;
-use imports::config as conf;
-
 /// A long-lived `hunspell -a` process, so the dictionary is only loaded once.
 pub(super) struct HunspellProcess {
     child: Child,
@@ -14,9 +11,9 @@ pub(super) struct HunspellProcess {
 
 impl HunspellProcess {
     /// Starts hunspell without waiting for it. It loads its dictionary in the background.
-    pub fn spawn() -> io::Result<Self> {
+    pub fn spawn(locale_str: &str) -> io::Result<Self> {
         let mut child = Command::new("hunspell")
-            .args(["-a", "-d", conf::spellcheck::LOCALE])
+            .args(["-a", "-d", locale_str])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

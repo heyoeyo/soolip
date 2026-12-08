@@ -40,6 +40,7 @@ pub struct SpellcheckMode {
     hunspell_proc: Option<HunspellProcess>, // Background process used to handle actual spellchecking
     spawn_failed: bool,                     // Set when hunspell couldn't be started, so we stop retrying
     results_generation: u16,                // Changes whenever the results are replaced (see `get_row_key`)
+    locale_idx: usize,                      // Index used to select a spellcheck locale
 }
 
 impl SpellcheckMode {
@@ -50,19 +51,26 @@ impl SpellcheckMode {
             hunspell_proc: None,
             spawn_failed: false,
             results_generation: 0,
+            locale_idx: 0,
         }
+    }
+
+    /// The locale of the dictionary currently in use (e.g. "en_US")
+    fn get_locale_str(&self) -> &'static str {
+        conf::spellcheck::LOCALES[self.locale_idx]
     }
 
     /// Asks the persistent hunspell process about `word`, starting it if needed, and fills `self.results` with the
     /// answer. Blocks until it answers. Expects the results to have been cleared first.
     fn check_word(&mut self, word: &str) {
+        let locale_str = self.get_locale_str();
         let process = match &mut self.hunspell_proc {
             Some(process) => process,
             None if self.spawn_failed => {
                 self.results.set_spawn_failed_note();
                 return;
             }
-            None => match HunspellProcess::spawn() {
+            None => match HunspellProcess::spawn(locale_str) {
                 Ok(process) => self.hunspell_proc.insert(process),
                 Err(_) => {
                     self.spawn_failed = true;
@@ -74,13 +82,13 @@ impl SpellcheckMode {
         match process.query(word) {
             Ok(output_str) => {
                 if !self.results.load_hunspell_output(word, output_str) {
-                    self.results.set_unavailable_note();
+                    self.results.set_unavailable_note(locale_str);
                 }
             }
             Err(_) => {
                 // Dead process: drop it so the next query starts a fresh one
                 self.hunspell_proc = None;
-                self.results.set_unavailable_note();
+                self.results.set_unavailable_note(locale_str);
             }
         }
     }
@@ -95,9 +103,29 @@ impl Mode for SpellcheckMode {
     fn on_mode_selected(&mut self) {
         // Note: Spawning doesn't block, so hunspell loads its dictionary while the user types
         if self.hunspell_proc.is_none() && !self.spawn_failed {
-            self.hunspell_proc = HunspellProcess::spawn().ok();
+            self.hunspell_proc = HunspellProcess::spawn(self.get_locale_str()).ok();
             self.spawn_failed = self.hunspell_proc.is_none();
         }
+    }
+
+    /// Tab switches locales, restarting hunspell with it
+    fn on_tab(&mut self, query_str: &str) -> RedrawFlags {
+        if conf::spellcheck::LOCALES.len() < 2 {
+            return RedrawFlags::NONE;
+        }
+        self.locale_idx = (self.locale_idx + 1) % conf::spellcheck::LOCALES.len();
+
+        // Note: Dropping the old process kills it. The new one loads its dictionary in the background
+        self.hunspell_proc = None;
+        self.spawn_failed = false;
+        self.on_mode_selected();
+
+        // Note: QUERY is what redraws the badge. With no word to check the list is unchanged
+        let had_note = self.results.get_note().is_some();
+        if spell_query_word(query_str).is_none() && !had_note {
+            return RedrawFlags::QUERY;
+        }
+        self.on_query_changed(query_str) | RedrawFlags::QUERY | RedrawFlags::FOOTER
     }
 
     fn on_query_changed(&mut self, query_str: &str) -> RedrawFlags {
@@ -164,7 +192,7 @@ impl Mode for SpellcheckMode {
 
     fn get_input_badge(&self) -> Option<InputBadge> {
         Some(InputBadge {
-            text_str: conf::spellcheck::LOCALE,
+            text_str: self.get_locale_str(),
             bg_color_bgra: conf::spellcheck::LOCALE_BADGE_BG_BGRA,
             txt_color_bgr: sconf::INPUT_BADGE_TXT_BGR,
         })
@@ -293,10 +321,9 @@ impl SpellcheckResults {
         let _ = self.results_note.write_fmt(note_args);
     }
 
-    fn set_unavailable_note(&mut self) {
+    fn set_unavailable_note(&mut self, locale_str: &str) {
         self.set_note(format_args!(
-            "No answer from hunspell (is the {} dictionary installed?)",
-            conf::spellcheck::LOCALE
+            "No answer from hunspell (is the {locale_str} dictionary installed?)"
         ));
     }
 
@@ -425,7 +452,7 @@ mod tests {
         let mut list = SpellcheckResults::new();
         assert!(!list.load_hunspell_output("teh", "garbage\n"));
         assert_eq!(list.get_num_rows(), 0);
-        list.set_unavailable_note();
+        list.set_unavailable_note("en_US");
         assert!(list.get_note().is_some());
     }
 

@@ -1,7 +1,7 @@
 // ---- Data / behavior ----
 
-// Dictionary hunspell uses when the query starts or ends with '?' (see `/usr/share/hunspell`).
-pub const LOCALE: &str = "en_US";
+// Dictionaries available for spellcheck (must be installed on system, see: /usr/share/hunspell)
+pub const LOCALES: &[&str] = &["en_US", "en_CA"];
 
 // ---- Visuals ----
 
