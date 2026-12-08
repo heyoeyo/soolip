@@ -38,10 +38,10 @@ pub const DIR_SAVE_NAME: &str = "loip_launcher"; // Folder naming for data saved
 
 // Font settings
 pub const FONT_BYTES: &[u8] = include_bytes!("../../resources/SourceCodePro-Regular.ttf");
-pub const INPUT_FONT_SIZE: f32 = 28.0;
-pub const LIST_FONT_SIZE_REGULAR: f32 = 20.0;
-pub const LIST_FONT_SIZE_SMALL: f32 = 14.0;
-pub const FOOTER_FONT_SIZE: f32 = 12.0;
+pub const LARGE_FONT_SIZE: f32 = 28.0;
+pub const MEDIUM_FONT_SIZE: f32 = 20.0;
+pub const SMALL_FONT_SIZE: f32 = 14.0;
+pub const EXTRA_SMALL_FONT_SIZE: f32 = 12.0;
 
 // Icon themeing
 pub const ICON_THEME_CACHE_FILE_NAME: &str = "icon_theme_cache";
@@ -97,5 +97,5 @@ pub const DRAW_SELECTION_HIGHLIGHT: bool = true;
 // Shared footer settings
 pub const FOOTER_HEIGHT: i32 = 32;
 pub const FOOTER_PADDING_X: i32 = LIST_INSET_X + LIST_ROW_PADDING_X;
-pub const FOOTER_DIAG_WIDTH: i32 = 6 * FOOTER_FONT_SIZE as i32;
+pub const FOOTER_STATS_WIDTH: i32 = 6 * EXTRA_SMALL_FONT_SIZE as i32;
 pub const FOOTER_BG_BGRA: [u8; 4] = [55, 55, 55, 255];

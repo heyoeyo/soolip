@@ -668,7 +668,7 @@ mod tests {
         use crate::imports::layout::Rect;
         use crate::imports::pixel_buffer::PixelBuffer;
 
-        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
+        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::MEDIUM_FONT_SIZE);
         let rect = Rect::new((20, 10), (300, 30));
         let text_str = "jgy|(Té) WAVy";
 
@@ -717,7 +717,7 @@ mod tests {
     fn ink_covers_every_drawn_pixel() {
         use crate::imports::pixel_buffer::PixelBuffer;
 
-        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
+        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::MEDIUM_FONT_SIZE);
         let rect = Rect::new((20, 10), (150, 30)); // Narrower than the long text, so clipping & ellipses kick in
         let white = [255; 3];
         let long_str = "jgy|(Té) WAVy and some more text that is too long";
@@ -753,7 +753,7 @@ mod tests {
     fn slot_redraws_match_fresh_draws() {
         use crate::imports::pixel_buffer::PixelBuffer;
 
-        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
+        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::MEDIUM_FONT_SIZE);
         let rect = Rect::new((20, 10), (300, 30));
         let mut slot = InkSlot::default();
         let mut buffer = PixelBuffer::new_anon((400, 60));
@@ -812,7 +812,7 @@ mod tests {
 
     #[test]
     fn truncating_the_start_keeps_the_end() {
-        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::LIST_FONT_SIZE_REGULAR);
+        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::MEDIUM_FONT_SIZE);
         let path_str = "/some/path/to/folder/filename.txt";
         let full_w = drawer.text_width(path_str).ceil() as i32;
 

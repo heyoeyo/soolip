@@ -55,7 +55,7 @@ fn draw_app_name(renderer: &mut Renderer, row_slot: usize, text_cell: Rect, app:
         renderer.list.row_ink_slots[row_slot][NAME_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer
                 .text
-                .list
+                .medium
                 .draw_text(buffer, app.display_name, text_cell, txt_color, Overflow::Clip)
         });
     renderer.overlay.add_damage_opt(changed_rect);
@@ -70,10 +70,13 @@ fn draw_app_indicator(renderer: &mut Renderer, row_slot: usize, indicator_cell: 
     if let Some(app_type) = app.runtime_type.get_indicator_label() {
         let changed_rect =
             renderer.list.row_ink_slots[row_slot][INDICATOR_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
-                renderer
-                    .text
-                    .list
-                    .draw_text_right(buffer, app_type, indicator_cell, sconf::DIM_TXT_BGR, Overflow::Clip)
+                renderer.text.medium.draw_text_right(
+                    buffer,
+                    app_type,
+                    indicator_cell,
+                    sconf::DIM_TXT_BGR,
+                    Overflow::Clip,
+                )
             });
         renderer.overlay.add_damage_opt(changed_rect);
     }

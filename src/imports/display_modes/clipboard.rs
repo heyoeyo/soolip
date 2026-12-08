@@ -80,7 +80,7 @@ fn draw_clipboard_text(
         renderer.list.row_ink_slots[row_slot][PREVIEW_INK_PART].redraw(&mut renderer.overlay.buffer, |buffer| {
             renderer
                 .text
-                .list_small
+                .small
                 .draw_text(buffer, preview_str, text_rect, txt_color, overflow)
         });
     renderer.overlay.add_damage_opt(changed_rect);
@@ -596,10 +596,12 @@ impl ClipboardMode {
                     .draw_icon_tinted(icon.get_pixels(), icon_size_px, tab_rect, txt_color);
             }
             None => {
-                renderer
-                    .text
-                    .list
-                    .draw_text_center(&mut renderer.overlay.buffer, tab.get_label(), tab_rect, txt_color);
+                renderer.text.medium.draw_text_center(
+                    &mut renderer.overlay.buffer,
+                    tab.get_label(),
+                    tab_rect,
+                    txt_color,
+                );
             }
         }
     }

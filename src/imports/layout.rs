@@ -238,7 +238,7 @@ impl Layout {
 
         // Split the footer (inside its padding) into the text area and the diagnostic area
         let footer_inner = footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
-        let (footer_left, footer_right) = footer_inner.split_horizontal(footer_inner.w - sconf::FOOTER_DIAG_WIDTH);
+        let (footer_left, footer_right) = footer_inner.split_horizontal(footer_inner.w - sconf::FOOTER_STATS_WIDTH);
 
         Self {
             size: (sconf::DISPLAY_WIDTH, footer.bottom() + border_thick),

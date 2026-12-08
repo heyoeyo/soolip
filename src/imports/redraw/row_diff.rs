@@ -304,7 +304,7 @@ mod tests {
             let text_rect = row_rect.inset_xy(sconf::LIST_ROW_PADDING_X, 0);
             let txt_color = pick_text_color(sconf::SELECTED_TXT_BGR, sconf::UNSELECTED_TXT_BGR, is_selected);
             let changed_rect = renderer.list.row_ink_slots[slot][0].redraw(&mut renderer.overlay.buffer, |buffer| {
-                renderer.text.list.draw_text(
+                renderer.text.medium.draw_text(
                     buffer,
                     &format!("test row {}", self.row_ids[row_idx]),
                     text_rect,

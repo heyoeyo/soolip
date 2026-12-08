@@ -50,7 +50,7 @@ impl Footer {
         let footer_rect = layout.footer_left;
         let changed_rect = self.left_slot.redraw(&mut overlay.buffer, |buffer| {
             text_drawing
-                .footer
+                .extra_small
                 .draw_text(buffer, text, footer_rect, color_bgr, overflow)
         });
         overlay.add_damage_opt(changed_rect);
@@ -82,7 +82,7 @@ impl Footer {
         }
         let stat_rect = layout.footer_right;
         let changed_rect = self.right_slot.redraw(&mut overlay.buffer, |buffer| {
-            text_drawing.footer.draw_text_right(
+            text_drawing.extra_small.draw_text_right(
                 buffer,
                 &self.scratch_string,
                 stat_rect,

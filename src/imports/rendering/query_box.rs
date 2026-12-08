@@ -82,7 +82,7 @@ impl QueryBox {
         let icon_rect = layout.input_regions.icon;
         match mode_indicator {
             ModeIndicator::Glyph(glyph_str) => {
-                text.input
+                text.large
                     .draw_text_center(&mut overlay.buffer, glyph_str, icon_rect, sconf::MODE_INDICATOR_BGR);
             }
             ModeIndicator::Icon { pixels, size_px, tint_bgr } => {
@@ -99,7 +99,7 @@ impl QueryBox {
     /// The byte index in the query `query_str` where the caret goes for a click at screen x-coord `click_x`
     pub fn get_caret_idx_at(&self, text: &mut TextDrawing, layout: &Layout, query_str: &str, click_x: i32) -> usize {
         let query_txt_rect = layout.input_regions.text;
-        text.input
+        text.large
             .get_char_boundary_at_x(query_str, (click_x - query_txt_rect.x) as f32)
     }
 
@@ -134,7 +134,7 @@ impl QueryBox {
     /// Moves the caret layer to where `user_input`'s cursor is (hiding it if that's past the text region's right edge)
     fn update_caret(&mut self, text: &mut TextDrawing, layout: &Layout, user_input: &UserTextInput) {
         let text_rect = layout.input_regions.text;
-        let caret_x = text.input.caret_x(text_rect, user_input.before_cursor());
+        let caret_x = text.large.caret_x(text_rect, user_input.before_cursor());
         let caret_y = layout.input.y + (layout.input.h - layout.caret_size.1) / 2;
         self.caret_xy = (caret_x < text_rect.right() && !dbgconf::HIDE_QUERY_CARET).then_some((caret_x, caret_y));
     }
@@ -157,7 +157,7 @@ impl QueryBox {
 
         let query_txt_rect = layout.input_regions.text;
         let changed_rect = self.query_slot.redraw(&mut overlay.buffer, |buffer| {
-            text.input
+            text.large
                 .draw_text(buffer, shown_str, query_txt_rect, txt_color, Overflow::ClipToRect)
         });
         overlay.add_damage_opt(changed_rect);
@@ -182,7 +182,7 @@ impl QueryBox {
 
         if let Some(badge) = input_badge {
             overlay.buffer.fill_rect(badge_rect, badge.bg_color_bgra);
-            text.footer
+            text.extra_small
                 .draw_text_center(&mut overlay.buffer, badge.text_str, badge_rect, badge.txt_color_bgr);
         }
 
