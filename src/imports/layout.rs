@@ -176,9 +176,9 @@ impl ListRowRegions {
 /// How the input band divides up (inside its side padding): mode icon | gap | user text | gap | badge
 #[derive(Clone, Copy, Debug)]
 pub struct InputRegions {
-    pub icon: Rect,  // Mode icon slot
-    pub text: Rect,  // Where the user's text goes, between the icon & badge slots (with a gap on each side)
-    pub badge: Rect, // Badge slot, always reserved (so the text's width doesn't change with the badge)
+    pub icon: Rect,      // Mode icon slot
+    pub text: Rect,      // Where the user's text goes, between the icon & badge slots (with a gap on each side)
+    pub badge_box: Rect, // Badge's box, always reserved (so the text's width doesn't change with the badge)
 }
 
 /// Where each part of the window goes. Built once from the config constants:
@@ -229,7 +229,12 @@ impl Layout {
             .split_horizontal(sconf::ICON_SIZE);
         let (text_gapped, badge) = input_rest.split_horizontal(input_rest.w - sconf::INPUT_BADGE_SLOT_W);
         let text = text_gapped.inset_tblr(0, 0, sconf::MODE_ICON_GAP, sconf::MODE_ICON_GAP);
-        let input_regions = InputRegions { icon, text, badge };
+        let badge_box = Rect {
+            y: badge.y + (badge.h - sconf::INPUT_BADGE_HEIGHT) / 2,
+            h: sconf::INPUT_BADGE_HEIGHT,
+            ..badge
+        };
+        let input_regions = InputRegions { icon, text, badge_box };
 
         // Split the footer (inside its padding) into the text area and the diagnostic area
         let footer_inner = footer.inset_xy(sconf::FOOTER_PADDING_X, 0);
