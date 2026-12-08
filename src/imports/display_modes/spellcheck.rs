@@ -12,7 +12,7 @@ use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
 use imports::packed_string::PackedString;
 use imports::redraw::{RedrawFlags, RowParts};
-use imports::rendering::{ModeIndicator, Renderer};
+use imports::rendering::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
 
@@ -160,6 +160,14 @@ impl Mode for SpellcheckMode {
 
     fn get_placeholder(&self) -> &'static str {
         conf::spellcheck::PLACEHOLDER_TEXT
+    }
+
+    fn get_input_badge(&self) -> Option<InputBadge> {
+        Some(InputBadge {
+            text_str: conf::spellcheck::LOCALE,
+            bg_color_bgra: conf::spellcheck::LOCALE_BADGE_BG_BGRA,
+            txt_color_bgr: sconf::INPUT_BADGE_TXT_BGR,
+        })
     }
 
     fn get_content_regions(&self) -> ContentRegions {
