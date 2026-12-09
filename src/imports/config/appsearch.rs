@@ -16,4 +16,4 @@ pub const INDICATOR_SLOT_W: i32 = if INDICATE_APP_TYPES { 24 } else { 0 };
 pub const PLACEHOLDER_TEXT: &str = "Applications";
 pub const SHOW_DEFAULT_BADGE: bool = false;
 pub const USE_FUZZY_ON_NON_NAMES: bool = false;
-pub const SEARCH_FIELD_BADGE_BG_BGRA: [u8; 4] = [90, 100, 80, 255];
+pub const SEARCH_FIELD_BADGE_BG_BGRA: [u8; 4] = [120, 90, 70, 255];

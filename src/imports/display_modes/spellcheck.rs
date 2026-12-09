@@ -191,6 +191,9 @@ impl Mode for SpellcheckMode {
     }
 
     fn get_input_badge(&self) -> Option<InputBadge> {
+        if self.locale_idx == 0 && !conf::spellcheck::SHOW_DEFAULT_BADGE {
+            return None;
+        }
         Some(InputBadge {
             text_str: self.get_locale_str(),
             bg_color_bgra: conf::spellcheck::LOCALE_BADGE_BG_BGRA,
