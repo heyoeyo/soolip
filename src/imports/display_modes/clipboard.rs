@@ -1455,42 +1455,49 @@ mod tests {
             .flat_map(|tab| [(tab, false), (tab, true)])
             .collect();
 
-        for &(old_tab, old_is_query_focused) in &states {
-            for &(new_tab, new_is_query_focused) in &states {
-                // Draw the old state in full, then update to the new state
-                let mut mode = mode_with_entries(&["a"]);
-                let mut renderer = make_test_renderer();
-                mode.active_tab = old_tab;
-                mode.is_query_focused = old_is_query_focused;
+        let mut mode = mode_with_entries(&["a"]);
+        let mut renderer = make_test_renderer();
+
+        // Draw each state in full once, as a snapshot of its pixels
+        // Note: draw_header repaints the whole header area, so the snapshots don't pile up on each other
+        let frames: Vec<((super::ClipboardTab, bool), Vec<u8>)> = states
+            .iter()
+            .map(|&state| {
+                mode.active_tab = state.0;
+                mode.is_query_focused = state.1;
                 mode.draw_header(&mut renderer);
-                let old_pixels = renderer.overlay.buffer.pixels.to_vec();
+                (state, renderer.overlay.buffer.pixels.to_vec())
+            })
+            .collect();
+
+        // Go from each state to each other one with a partial update, and compare to the full draw
+        for &(old_state, ref old_pixels) in &frames {
+            for &(new_state, ref expected_pixels) in &frames {
+                renderer.overlay.buffer.pixels.copy_from_slice(old_pixels);
+                mode.last_drawn_tab = Some(old_state); // What drawing the old state in full would have recorded
                 renderer.clear_damage();
-                mode.active_tab = new_tab;
-                mode.is_query_focused = new_is_query_focused;
+                mode.active_tab = new_state.0;
+                mode.is_query_focused = new_state.1;
                 mode.update_header(&mut renderer);
 
-                // Draw the new state from scratch
-                let mut expected_mode = mode_with_entries(&["a"]);
-                let mut expected_renderer = make_test_renderer();
-                expected_mode.active_tab = new_tab;
-                expected_mode.is_query_focused = new_is_query_focused;
-                expected_mode.draw_header(&mut expected_renderer);
-
-                let context_str = format!("{old_tab:?}/{old_is_query_focused} to {new_tab:?}/{new_is_query_focused}");
+                let context_str = format!(
+                    "{:?}/{:?} to {:?}/{:?}",
+                    old_state.0, old_state.1, new_state.0, new_state.1
+                );
                 assert!(
-                    renderer.overlay.buffer.pixels[..] == expected_renderer.overlay.buffer.pixels[..],
+                    renderer.overlay.buffer.pixels[..] == expected_pixels[..],
                     "pixels differ after updating {context_str}"
                 );
 
                 // Every changed pixel has to be inside the damage
                 assert_eq!(
-                    renderer.overlay.find_undamaged_change(&old_pixels),
+                    renderer.overlay.find_undamaged_change(old_pixels),
                     None,
                     "a changed pixel isn't damaged when updating {context_str}"
                 );
 
                 // An unchanged state shouldn't damage anything
-                if (old_tab, old_is_query_focused) == (new_tab, new_is_query_focused) {
+                if old_state == new_state {
                     assert!(
                         renderer.overlay.get_damage_rects().is_empty(),
                         "damage for an unchanged header"

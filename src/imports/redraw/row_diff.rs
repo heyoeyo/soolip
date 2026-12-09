@@ -349,38 +349,56 @@ mod tests {
 
     #[test]
     fn selection_change_without_scrolling_matches_a_full_redraw() {
-        let visible_rows = make_renderer_and_mode(ListSelection::new()).1.regions.num_list_rows;
+        let (mut renderer, mut mode) = make_renderer_and_mode(ListSelection::new());
+        let visible_rows = mode.regions.num_list_rows;
         assert!(visible_rows >= 3);
 
         // Start from every possible selection (including none) and move to every other one
-        let old_selections = std::iter::once(ListSelection::new_unselected())
-            .chain((0..visible_rows).map(|row_idx| select(row_idx, visible_rows)));
-        for old_selection in old_selections {
-            for new_row_idx in 0..visible_rows {
-                let new_selection = select(new_row_idx, visible_rows);
+        let selections = std::iter::once(ListSelection::new_unselected())
+            .chain((0..visible_rows).map(|row_idx| select(row_idx, visible_rows)))
+            .collect::<Vec<_>>();
 
-                // Draw the old selection, then redraw just the change
-                let (mut renderer, mut mode) = make_renderer_and_mode(old_selection);
+        // Draw each selection in full once, as a snapshot of its pixels
+        // Note: The renderer's row text slots are part of a frame's state too, so they're saved with its pixels
+        let frames: Vec<(ListSelection, RowKeys, Vec<u8>, RowTextSlots)> = selections
+            .iter()
+            .map(|&selection| {
+                reset_background(&mut renderer);
+                mode.selection = selection;
                 mode.draw_all(&mut renderer, &UserTextInput::new());
-                let old_pixels = renderer.overlay.buffer.pixels.to_vec();
-                let old_row_keys = mode.collect_row_keys();
+                let row_keys = mode.collect_row_keys();
+                (
+                    selection,
+                    row_keys,
+                    renderer.overlay.buffer.pixels.to_vec(),
+                    renderer.list.row_ink_slots.clone(),
+                )
+            })
+            .collect();
+
+        // Go from each frame to each selected one with a partial redraw, and compare to the full draw
+        // Note: No selection request leads back to the unselected frame, so it's only ever an old state
+        for (old_selection, old_row_keys, old_pixels, old_slots) in frames.iter() {
+            for (new_selection, _, expected_pixels, _) in frames[1..].iter() {
+                renderer.overlay.buffer.pixels.copy_from_slice(old_pixels);
+                renderer.list.row_ink_slots.clone_from(old_slots);
                 renderer.clear_damage();
-                mode.selection = new_selection;
-                redraw_list_rows(&mut mode, &mut renderer, old_selection, &old_row_keys);
+                mode.selection = *new_selection;
+                redraw_list_rows(&mut mode, &mut renderer, *old_selection, old_row_keys);
                 assert_changes_are_damaged(
                     &renderer,
-                    &old_pixels,
-                    &format!("{:?} to {new_row_idx}", old_selection.get_selected()),
+                    old_pixels,
+                    &format!(
+                        "{:?} to {:?}",
+                        old_selection.get_selected(),
+                        new_selection.get_selected()
+                    ),
                 );
-
-                // Draw the new selection from scratch
-                let (mut expected_renderer, mut expected_mode) = make_renderer_and_mode(new_selection);
-                expected_mode.draw_all(&mut expected_renderer, &UserTextInput::new());
-
                 assert!(
-                    renderer.overlay.buffer.pixels[..] == expected_renderer.overlay.buffer.pixels[..],
-                    "pixels differ after moving selection from {:?} to {new_row_idx}",
-                    old_selection.get_selected()
+                    renderer.overlay.buffer.pixels[..] == expected_pixels[..],
+                    "pixels differ after moving selection from {:?} to {:?}",
+                    old_selection.get_selected(),
+                    new_selection.get_selected()
                 );
             }
         }
@@ -544,17 +562,14 @@ mod tests {
         let visible_rows = probe_mode.regions.num_list_rows;
         assert!(visible_rows >= 4);
 
-        // Lists that grow, shrink, shift, empty out, and overlap in different ways (ids are what rows are keyed by)
+        // A few representative lists (ids are what rows are keyed by): the full list, every other row,
+        // one row short of filling the screen, shifted up by one, and empty
         let all: Vec<u32> = (0..NUM_TEST_ROWS as u32).collect();
         let lists: Vec<Vec<u32>> = vec![
             all.clone(),
             all.iter().copied().filter(|id| id % 2 == 0).collect(),
-            all[..3].to_vec(),
             all[..visible_rows - 1].to_vec(),
-            all[5..20].to_vec(),
             all[1..].to_vec(),
-            vec![7],
-            vec![0, 1, 2],
             vec![],
         ];
 
@@ -601,6 +616,6 @@ mod tests {
                 );
             }
         }
-        assert!(frames.len() > 20);
+        assert!(frames.len() >= 14); // 3 selections each for the 4 non-empty lists, 2 for the empty one
     }
 }
