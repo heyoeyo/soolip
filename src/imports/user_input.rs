@@ -34,6 +34,11 @@ impl UserTextInput {
         &self.text[..self.cursor_idx]
     }
 
+    /// The text to the right of the caret, e.g. to measure what an insert would push along.
+    pub fn after_cursor(&self) -> &str {
+        &self.text[self.cursor_idx..]
+    }
+
     /// Replaces the whole text and puts the caret at the end, ready to keep typing.
     pub fn set_text(&mut self, s: &str) {
         self.text.clear();
@@ -47,23 +52,18 @@ impl UserTextInput {
         self.cursor_idx += s.len();
     }
 
-    /// Inserts pasted text at the caret, flattened to fit a single line: leading/trailing whitespace is trimmed,
-    /// inner newlines/tabs become spaces and other control characters are dropped. Returns whether anything changed.
-    pub fn insert_pasted_str(&mut self, s: &str) -> bool {
-        let cleaned_str: String = s
-            .trim()
+    /// Flattens pasted text to fit a single line: leading/trailing whitespace is trimmed, inner newlines/tabs become
+    /// spaces and other control characters are dropped. How much of the result to insert is up to the caller, which
+    /// knows the query area's width (see `launcher_state`)
+    pub fn pasted_to_clean_str(s: &str) -> String {
+        s.trim()
             .chars()
             .filter_map(|c| match c {
                 '\n' | '\r' | '\t' => Some(' '),
                 c if c.is_control() => None,
                 c => Some(c),
             })
-            .collect();
-        if cleaned_str.is_empty() {
-            return false;
-        }
-        self.insert_str(&cleaned_str);
-        true
+            .collect()
     }
 
     /// Removes the char before the caret. Returns whether anything changed.
@@ -200,14 +200,16 @@ mod tests {
 
     #[test]
     fn pasted_text_is_flattened_to_one_line() {
+        assert_eq!(UserTextInput::pasted_to_clean_str("\n 1+\n2\t=\x07 3 \n"), "1+ 2 = 3");
+        assert_eq!(UserTextInput::pasted_to_clean_str(" \n "), "");
+
+        // The cleaned text goes in at the caret like any other input
         let mut t = UserTextInput::new();
         t.insert_str("ab");
         assert!(t.move_left());
-        assert!(t.insert_pasted_str("\n 1+\n2\t=\x07 3 \n"));
+        t.insert_str(&UserTextInput::pasted_to_clean_str("\n 1+\n2\t=\x07 3 \n"));
         assert_eq!(t.as_str(), "a1+ 2 = 3b");
         assert_eq!(t.before_cursor(), "a1+ 2 = 3");
-        assert!(!t.insert_pasted_str(" \n "));
-        assert_eq!(t.as_str(), "a1+ 2 = 3b");
     }
 
     #[test]

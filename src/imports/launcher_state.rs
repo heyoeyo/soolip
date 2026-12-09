@@ -68,6 +68,37 @@ impl LauncherState {
         }
     }
 
+    /// Whether the whole query would still fit in the query text area with `extra_str` inserted at `user_input`'s
+    /// caret. Inserting is refused once it wouldn't, so no text is ever hidden (see `apply_key_action`)
+    fn query_insert_fits(renderer: &mut Renderer, user_input: &UserTextInput, extra_str: &str) -> bool {
+        let max_w_px = renderer.layout.input_regions.text.w as f32;
+        let total_w_px = renderer.text.large.text_width(user_input.before_cursor())
+            + renderer.text.large.text_width(extra_str)
+            + renderer.text.large.text_width(user_input.after_cursor());
+        total_w_px <= max_w_px
+    }
+
+    /// The longest prefix of `text_str` that fits in the query text area alongside `user_input`'s current text, for
+    /// pasting (which keeps as much as fits rather than being refused entirely)
+    fn truncate_to_space_left(renderer: &mut Renderer, user_input: &UserTextInput, text_str: &str) -> String {
+        let max_w_px = renderer.layout.input_regions.text.w as f32;
+        let used_w_px = renderer.text.large.text_width(user_input.before_cursor())
+            + renderer.text.large.text_width(user_input.after_cursor());
+        let space_left_px = (max_w_px - used_w_px).max(0.0);
+        let mut width_px = 0.0;
+        let mut fitted_str = String::new();
+        let mut utf8_buf = [0u8; 4];
+        for ch in text_str.chars() {
+            let ch_w_px = renderer.text.large.text_width(ch.encode_utf8(&mut utf8_buf));
+            if width_px + ch_w_px > space_left_px {
+                break;
+            }
+            width_px += ch_w_px;
+            fitted_str.push(ch);
+        }
+        fitted_str
+    }
+
     /// Saves what the modes want kept for next time, then ends the process. Every exit should go through here
     pub fn quit(&mut self) -> ! {
         self.mode_data.save_caches();
@@ -303,15 +334,26 @@ impl LauncherState {
                         needs_full_redraw = is_mode_changed;
                     }
                     None => {
-                        user_input.insert_str(text);
-                        query_changed = true;
+                        if Self::query_insert_fits(&mut self.renderer, user_input, text) {
+                            user_input.insert_str(text);
+                            query_changed = true;
+                        }
                     }
                 }
             }
             KeyAction::Paste => match paste_from_clipboard() {
                 // Note: Pasting bypasses the mode trigger check, so pasting '=' or '?' doesn't switch modes
                 Ok(text) => {
-                    query_changed = user_input.insert_pasted_str(&text);
+                    // Keep as much of the paste as fits in the space left, rather than refusing all of it
+                    let cleaned_str = UserTextInput::pasted_to_clean_str(&text);
+                    let fits_str = Self::truncate_to_space_left(&mut self.renderer, user_input, &cleaned_str);
+                    if fits_str.len() < cleaned_str.len() {
+                        show_notification("Unable to paste", "Not enough space in the query", 5000);
+                    }
+                    if !fits_str.is_empty() {
+                        user_input.insert_str(&fits_str);
+                        query_changed = true;
+                    }
                 }
                 Err(err) => eprintln!("Failed to paste from clipboard: {err}"),
             },
@@ -532,5 +574,99 @@ impl LauncherState {
     fn update_query(&mut self) -> RedrawFlags {
         let query_str = self.user_input.as_str();
         self.mode_data.get_mut().on_query_changed(query_str)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imports::layout::Layout;
+
+    fn make_renderer() -> Renderer {
+        Renderer::new_in_memory(Layout::new())
+    }
+
+    #[test]
+    fn query_insert_is_refused_once_the_text_area_is_full() {
+        let mut renderer = make_renderer();
+        let mut user_input = UserTextInput::new();
+
+        // The longest run of 'a's that fits is kept whole (one more char would push it past the edge)
+        let fitted_str = LauncherState::truncate_to_space_left(&mut renderer, &user_input, &"a".repeat(5000));
+        let num_fitting_chars = fitted_str.chars().count();
+        assert!(num_fitting_chars > 0 && num_fitting_chars < 5000);
+        assert_eq!(
+            LauncherState::truncate_to_space_left(&mut renderer, &user_input, &fitted_str),
+            fitted_str
+        );
+
+        // A full query refuses the next char, whether the caret is at the end or mid-text
+        user_input.insert_str(&fitted_str);
+        assert!(!LauncherState::query_insert_fits(&mut renderer, &user_input, "a"));
+        user_input.move_left();
+        assert!(!LauncherState::query_insert_fits(&mut renderer, &user_input, "a"));
+
+        // One char short, an insert fits anywhere
+        user_input.backspace();
+        assert!(LauncherState::query_insert_fits(&mut renderer, &user_input, "a"));
+        user_input.home();
+        assert!(LauncherState::query_insert_fits(&mut renderer, &user_input, "a"));
+
+        // Text that already runs past the edge (e.g. set programmatically) refuses inserts until it's shortened
+        user_input.set_text(&(fitted_str + "aaaaa"));
+        assert!(!LauncherState::query_insert_fits(&mut renderer, &user_input, "a"));
+    }
+
+    #[test]
+    fn paste_is_truncated_to_the_space_left() {
+        let mut renderer = make_renderer();
+        let empty_input = UserTextInput::new();
+        let long_str = "wide text ".repeat(40); // Runs well past the edge of the box
+
+        // A long paste into an empty query is cut to what fits, and the next char wouldn't fit
+        let truncated_str = LauncherState::truncate_to_space_left(&mut renderer, &empty_input, &long_str);
+        assert!(truncated_str.len() < long_str.len());
+        assert!(long_str.starts_with(&truncated_str));
+        let mut user_input = UserTextInput::new();
+        user_input.insert_str(&truncated_str);
+        let next_ch = long_str[truncated_str.len()..]
+            .chars()
+            .next()
+            .expect("there's more paste left over");
+        let mut utf8_buf = [0u8; 4];
+        assert!(!LauncherState::query_insert_fits(
+            &mut renderer,
+            &user_input,
+            next_ch.encode_utf8(&mut utf8_buf)
+        ));
+
+        // Pasting again once the query is full inserts nothing, instead of piling text past the edge
+        assert!(LauncherState::truncate_to_space_left(&mut renderer, &user_input, &long_str).is_empty());
+
+        // A paste into a partly-filled query only gets the space left of it, and fills the query up
+        let mut user_input = UserTextInput::new();
+        user_input.insert_str("fire ");
+        let space_left_str = LauncherState::truncate_to_space_left(&mut renderer, &user_input, &long_str);
+        assert!(!space_left_str.is_empty());
+        user_input.insert_str(&space_left_str);
+        let next_ch = long_str[space_left_str.len()..]
+            .chars()
+            .next()
+            .expect("the paste was truncated");
+        assert!(!LauncherState::query_insert_fits(
+            &mut renderer,
+            &user_input,
+            next_ch.encode_utf8(&mut utf8_buf)
+        ));
+
+        // Text that's already short enough goes in whole
+        assert_eq!(
+            LauncherState::truncate_to_space_left(&mut renderer, &empty_input, "fire"),
+            "fire"
+        );
+        assert_eq!(
+            LauncherState::truncate_to_space_left(&mut renderer, &empty_input, ""),
+            ""
+        );
     }
 }
