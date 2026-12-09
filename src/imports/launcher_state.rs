@@ -12,7 +12,7 @@ use imports::pixel_buffer::PixelBuffer;
 use imports::pointer::{PointerAction, PointerData, PointerTarget, get_pointer_target};
 use imports::redraw::{RedrawFlags, RowKeys, redraw_list_rows};
 use imports::rendering::Renderer;
-use imports::system_access::spawn_self;
+use imports::system_access::{show_notification, spawn_self};
 use imports::user_input::UserTextInput;
 use imports::wayland::paste::paste_from_clipboard;
 use imports::wayland::protocol::wl_pointer;
@@ -250,7 +250,14 @@ impl LauncherState {
                     match request.run(token_str.as_deref()) {
                         Ok(()) => self.quit(),
                         // Stay open so a broken entry doesn't make the launcher vanish silently
-                        Err(err) => eprintln!("Failed to launch {}: {err}", request.display_name),
+                        Err(err) => {
+                            eprintln!("Failed to launch {}: {err}", request.display_name);
+                            show_notification(
+                                &format!("Failed to launch {}", request.display_name),
+                                &err.to_string(),
+                                10000,
+                            );
+                        }
                     }
                 }
                 EnterAction::UpdateInput { text_str } => {

@@ -61,25 +61,29 @@ fn sanitize_unit_part(part: &str) -> String {
         .collect()
 }
 
-/// The `systemd-run` arguments that put the app in its own transient scope
-/// (cgroup), named per the XDG convention `app-<launcher>-<appid>-<random>.scope`.
-/// An empty prefix would launch the app directly instead.
-fn systemd_prefix(app_id: &str) -> Vec<String> {
+/// Pushes the `systemd-run` arguments that put the app in its own transient scope (cgroup), named per the
+/// XDG convention `app-<launcher>-<appid>-<id>.scope`. (We use our pid as the id, which is fine since the
+/// launcher exits right after a launch.) Without these the app is launched directly instead.
+fn push_systemd_prefix(argv: &mut Vec<String>, app_id: &str) {
     let unit = format!(
-        "app-launcher-{}-{}.scope",
+        "app-{}-{}-{}.scope",
+        conf::shared::LAUNCHER_NAME,
         sanitize_unit_part(app_id),
         std::process::id()
     );
-    vec![
-        "systemd-run".into(),
-        "--user".into(),
-        "--scope".into(),
-        "--quiet".into(),
-        "--collect".into(),
-        "--slice=app.slice".into(),
-        format!("--unit={unit}"),
-        "--".into(),
-    ]
+    argv.extend(
+        [
+            "systemd-run",
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "--slice=app.slice",
+        ]
+        .map(String::from),
+    );
+    argv.push(format!("--unit={unit}"));
+    argv.push("--".into());
 }
 
 /// Checks if systemd is being used (for use in launching apps). Always false when disabling systemd use
@@ -107,11 +111,10 @@ impl LaunchRequest {
     /// An `activation_token` (xdg-activation) lets the app take focus, e.g. if it's already open elsewhere
     pub fn run(&self, activation_token: Option<&str>) -> io::Result<()> {
         let use_systemd = systemd_available();
-        let mut argv = if use_systemd {
-            systemd_prefix(&self.app_id)
-        } else {
-            Vec::new()
-        };
+        let mut argv = Vec::with_capacity(if use_systemd { 32 } else { 16 });
+        if use_systemd {
+            push_systemd_prefix(&mut argv, &self.app_id);
+        }
         if self.needs_terminal {
             // Note: terminal apps are only loaded when a terminal is configured, so this is normally `Some`
             let terminal_exec = conf::appsearch::TERMINAL_EXEC
@@ -130,14 +133,10 @@ impl LaunchRequest {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        if use_systemd {
-            command.process_group(0); // Own process group, so signals aimed at us don't reach the app
-        } else {
-            // No scope to isolate the app, so detach it fully: a new session (which also implies its own process group)
-            // Safety: setsid is a plain syscall, which is safe to call between fork and exec
-            unsafe {
-                command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(io::Error::from));
-            }
+        // Detach the app fully: a new session so signals aimed at us don't reach it
+        // Safety: setsid is a plain syscall, which is safe to call between fork and exec
+        unsafe {
+            command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(io::Error::from));
         }
         if let Some(token) = activation_token {
             // Note: systemd-run (as a scope) passes its environment on to the app (as does a direct launch). The old
