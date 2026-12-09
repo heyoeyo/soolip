@@ -541,12 +541,12 @@ impl AppList {
                 .push((base_score + match_score.saturating_sub(usage_bonus), i as u16));
         }
 
-        // Best score first, then the more launched app. Note: The sort is stable, so remaining ties keep the apps'
-        // own order
+        // Best score first, then the more launched app, then the apps' own order. Note: The app index is an explicit
+        // key (instead of relying on a stable sort) so the result doesn't depend on the order we scored the apps in
         let usage_ranks = &self.usage_ranks;
-        self.scored_scratch.sort_by_key(|&(score, app_idx)| {
+        self.scored_scratch.sort_unstable_by_key(|&(score, app_idx)| {
             let launch_count = usage_ranks.get(app_idx as usize).map_or(0, |rank| rank.launch_count);
-            (score, Reverse(launch_count))
+            (score, Reverse(launch_count), app_idx)
         });
         self.order
             .extend(self.scored_scratch.iter().map(|&(_, app_idx)| app_idx));
