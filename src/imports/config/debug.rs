@@ -15,6 +15,7 @@ pub const PRINT_REDRAW_FLAGS: bool = false;
 pub const PRINT_MOUSE_XY_EVENTS: bool = false;
 
 pub const PRINT_LOAD_TIMES: bool = false;
+pub const PRINT_QUERY_FILTER_TIMES: bool = false;
 pub const PRINT_WAYLAND_MSGS: bool = false;
 pub const PRINT_KEYMAP_WARNINGS: bool = false;
 pub const PRINT_DAEMON_MSGS: bool = false;

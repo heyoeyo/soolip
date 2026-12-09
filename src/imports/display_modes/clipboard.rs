@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::imports;
 use imports::caching::cb_icon_cache::clear_cb_icon_cache_file;
-use imports::config::{clipboard as cbconf, shared as sconf};
+use imports::config::{clipboard as cbconf, debug as dbgconf, shared as sconf};
 use imports::daemon::ipc::{DaemonRequest, send_request};
 use imports::display_modes::{EnterAction, Mode, SelectionChangeRequest};
 use imports::instance_lock::check_is_daemon_running;
@@ -15,6 +15,7 @@ use imports::layout::{ContentRegions, ListRowRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::packed_string::PackedString;
 use imports::query_match::get_match_score;
+use imports::query_narrowing::{CandidateIdx, QueryNarrowing};
 use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_notification};
@@ -321,6 +322,7 @@ struct EntryList {
     preview_strs: PackedString, // Row text for each store entry (same order), also what the filter searches
     preview_buf: String,        // Scratch space for building one preview at a time, re-used on every rebuild
     preview_lowered_strs: Option<PackedString>,
+    query_narrowing: QueryNarrowing, // Earlier query results (any tab), cleared with the previews
 }
 
 impl EntryList {
@@ -331,6 +333,7 @@ impl EntryList {
             preview_strs: PackedString::with_capacity(num_entries, num_entries * 32),
             preview_buf: String::with_capacity(cbconf::PREVIEW_MAX_CHARS),
             preview_lowered_strs: None,
+            query_narrowing: QueryNarrowing::new(),
             store,
         };
         list.rebuild_previews();
@@ -354,6 +357,7 @@ impl EntryList {
         // Note: Clearing keeps the allocated storage, so rebuilding after a hide/save doesn't need to allocate
         self.preview_strs.clear();
         self.preview_lowered_strs = None;
+        self.query_narrowing.invalidate(); // Entry indices may now point at different entries
         for entry in self.store.get_entries() {
             match entry.kind {
                 EntryKind::Path => write_path_preview(&mut self.preview_buf, &entry.text_str),
@@ -366,20 +370,34 @@ impl EntryList {
         }
     }
 
-    /// Returns the lowercase previews (same order as `preview_strs`), making them first if needed. They're kept until
-    /// the previews change, so re-filtering with a new query doesn't have to lowercase every entry again
-    fn ensure_lowercase(&mut self) -> &PackedString {
+    /// Adds the indices of the entries in `tab` that match `query_lower` (non-empty) to `out_idxs`, in entry order.
+    /// The lowercase previews are made on the first call and kept until the previews change. Results for earlier
+    /// queries are kept too, so a query that extends (or goes back to) an earlier one only checks that one's matches
+    fn append_query_matches(&mut self, query_lower: &str, tab: ClipboardTab, out_idxs: &mut Vec<CandidateIdx>) {
         let preview_strs = &self.preview_strs;
         let preview_buf = &mut self.preview_buf; // Note: Free to use as scratch space outside of `rebuild_previews`
-        self.preview_lowered_strs.get_or_insert_with(|| {
-            let mut lower_strs =
+        let lowered_strs = self.preview_lowered_strs.get_or_insert_with(|| {
+            let mut lowered_strs =
                 PackedString::with_capacity(preview_strs.get_num_strings(), preview_strs.get_num_string_bytes());
             for preview_str in preview_strs.iter() {
                 write_lowercase(preview_buf, preview_str);
-                lower_strs.push(preview_buf);
+                lowered_strs.push(preview_buf);
             }
-            lower_strs
-        })
+            lowered_strs
+        });
+
+        // Note: Matches are kept for every tab (so switching tabs can re-use them), the tab is applied afterwards
+        let match_idxs = self
+            .query_narrowing
+            .narrow(query_lower, lowered_strs.get_num_strings(), |entry_idx| {
+                get_match_score(lowered_strs.get(entry_idx as usize), query_lower, sconf::FUZZY_MATCHING).is_some()
+            });
+        let entries = self.store.get_entries();
+        let in_tab_iter = match_idxs
+            .iter()
+            .copied()
+            .filter(|&entry_idx| tab.matches_kind(entries[entry_idx as usize].kind));
+        out_idxs.extend(in_tab_iter);
     }
 }
 
@@ -391,7 +409,7 @@ pub struct ClipboardMode {
     content_region: ContentRegions,
     history_list: EntryList,         // Shown under every tab except Favorite
     favorites_list: EntryList,       // Shown under the Favorite tab
-    order: Vec<u32>,                 // Indices into the active list's entries matching tab and query, newest first
+    order: Vec<CandidateIdx>,        // Indices into the active list's entries matching tab and query, newest first
     active_tab: ClipboardTab,        // The category filter currently applied
     selection: ListSelection,        // Rows are positions in `order` (not indices into the entries)
     is_daemon_running: bool,         // Checked once at start-up, indicates if clipboard history is active
@@ -491,32 +509,26 @@ impl ClipboardMode {
             _ => &mut self.history_list,
         };
         self.order.clear();
-        if !query_str.is_empty() {
-            // Note: Done first since it needs `&mut`, the lowercase previews are only made once a query is typed
-            active_list.ensure_lowercase();
-        }
-        let entries = active_list.store.get_entries();
         if query_str.is_empty() {
             // Note: Every entry in the tab matches, so skip lowercasing them
-            let matching_iter = entries
+            let matching_iter = active_list
+                .store
+                .get_entries()
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| active_tab.matches_kind(entry.kind))
-                .map(|(entry_idx, _)| entry_idx as u32);
+                .map(|(entry_idx, _)| entry_idx as CandidateIdx);
             self.order.extend(matching_iter);
         } else {
+            let filter_start = dbgconf::PRINT_QUERY_FILTER_TIMES.then(std::time::Instant::now);
             write_lowercase(&mut self.query_lower_buf, query_str);
-            let lower_strs = active_list
-                .preview_lowered_strs
-                .as_ref()
-                .expect("made by `ensure_lowercase` above");
-            for (entry_idx, lower_str) in lower_strs.iter().enumerate() {
-                if !active_tab.matches_kind(entries[entry_idx].kind) {
-                    continue;
-                }
-                if get_match_score(lower_str, &self.query_lower_buf, sconf::FUZZY_MATCHING).is_some() {
-                    self.order.push(entry_idx as u32);
-                }
+            active_list.append_query_matches(&self.query_lower_buf, active_tab, &mut self.order);
+            if let Some(filter_start) = filter_start {
+                eprintln!(
+                    "Clipboard filter {query_str:?}: {} matches in {:?}",
+                    self.order.len(),
+                    filter_start.elapsed()
+                );
             }
         }
     }
@@ -652,7 +664,7 @@ impl Mode for ClipboardMode {
         // generation (upper bits) changes on a tab switch, so then no key matches and every row is drawn again (but
         // rows that stay empty aren't touched). Note: Entry indices are small (history is capped), so 16 bits is plenty
         let entry_idx = *self.order.get(self.selection.get_scroll() + slot)?;
-        Some((self.tab_generation as u32) << 16 | entry_idx)
+        Some((self.tab_generation as u32) << 16 | u32::from(entry_idx))
     }
 
     fn get_mode_indicator(&self) -> ModeIndicator<'_> {
@@ -884,10 +896,10 @@ impl Mode for ClipboardMode {
     fn draw_row_parts(&mut self, renderer: &mut Renderer, slot: usize, parts: RowParts) {
         // Get the clipboard entry shown in this slot (based on tab and scrolling)
         let row_idx = self.selection.get_scroll() + slot;
-        let Some(&entry_idx_u32) = self.order.get(row_idx) else {
+        let Some(&row_entry_idx) = self.order.get(row_idx) else {
             return;
         };
-        let entry_idx = entry_idx_u32 as usize;
+        let entry_idx = row_entry_idx as usize;
         let active_list = self.get_active_list();
         let kind = active_list.store.get_entries()[entry_idx].kind;
         let row_rect = self.content_region.get_list_row_rect(slot);

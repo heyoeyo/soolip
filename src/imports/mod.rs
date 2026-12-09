@@ -12,6 +12,7 @@ pub mod packed_string;
 pub mod pixel_buffer;
 pub mod pointer;
 pub mod query_match;
+pub mod query_narrowing;
 pub mod redraw;
 pub mod rendering;
 pub mod system_access;
