@@ -320,6 +320,7 @@ struct EntryList {
     store: ClipboardStore,      // Newest first
     preview_strs: PackedString, // Row text for each store entry (same order), also what the filter searches
     preview_buf: String,        // Scratch space for building one preview at a time, re-used on every rebuild
+    preview_lowered_strs: Option<PackedString>,
 }
 
 impl EntryList {
@@ -329,6 +330,7 @@ impl EntryList {
         let mut list = Self {
             preview_strs: PackedString::with_capacity(num_entries, num_entries * 32),
             preview_buf: String::with_capacity(cbconf::PREVIEW_MAX_CHARS),
+            preview_lowered_strs: None,
             store,
         };
         list.rebuild_previews();
@@ -351,6 +353,7 @@ impl EntryList {
     fn rebuild_previews(&mut self) {
         // Note: Clearing keeps the allocated storage, so rebuilding after a hide/save doesn't need to allocate
         self.preview_strs.clear();
+        self.preview_lowered_strs = None;
         for entry in self.store.get_entries() {
             match entry.kind {
                 EntryKind::Path => write_path_preview(&mut self.preview_buf, &entry.text_str),
@@ -361,6 +364,22 @@ impl EntryList {
             }
             self.preview_strs.push(&self.preview_buf);
         }
+    }
+
+    /// Returns the lowercase previews (same order as `preview_strs`), making them first if needed. They're kept until
+    /// the previews change, so re-filtering with a new query doesn't have to lowercase every entry again
+    fn ensure_lowercase(&mut self) -> &PackedString {
+        let preview_strs = &self.preview_strs;
+        let preview_buf = &mut self.preview_buf; // Note: Free to use as scratch space outside of `rebuild_previews`
+        self.preview_lowered_strs.get_or_insert_with(|| {
+            let mut lower_strs =
+                PackedString::with_capacity(preview_strs.get_num_strings(), preview_strs.get_num_string_bytes());
+            for preview_str in preview_strs.iter() {
+                write_lowercase(preview_buf, preview_str);
+                lower_strs.push(preview_buf);
+            }
+            lower_strs
+        })
     }
 }
 
@@ -380,7 +399,6 @@ pub struct ClipboardMode {
     favorites_path: Option<PathBuf>, // Where favorites are saved (None if there's nowhere to save them)
     footer_buf: String,              // Scratch space for the footer's text (age and size), re-used on every draw
     query_lower_buf: String,         // Scratch space for the lowercase query while filtering
-    entry_lower_buf: String,         // Scratch space for each entry's lowercase text while filtering
     ui_icons: CBUiIcons,
     last_drawn_tab: Option<(ClipboardTab, bool)>, // Prior tab draw state used to avoid unneeded re-renders
     tab_generation: u16,                          // Increments on tab switch, used for efficient row re-rendering
@@ -418,7 +436,6 @@ impl ClipboardMode {
             selection: ListSelection::new(),
             footer_buf: String::with_capacity(32),
             query_lower_buf: String::with_capacity(64),
-            entry_lower_buf: String::with_capacity(256),
             ui_icons,
             last_drawn_tab: None,
             tab_generation: 0,
@@ -468,13 +485,17 @@ impl ClipboardMode {
     /// Does the work of `order_by_query`, but leaves the selection where it is (so it can be fixed up by the caller)
     fn rebuild_order(&mut self, query_str: &str) {
         // Note: Fields are accessed directly (rather than through a method) so the borrow doesn't cover all of `self`
-        let active_list = match self.active_tab {
-            ClipboardTab::Favorite => &self.favorites_list,
-            _ => &self.history_list,
-        };
-        let entries = active_list.store.get_entries();
         let active_tab = self.active_tab;
+        let active_list = match active_tab {
+            ClipboardTab::Favorite => &mut self.favorites_list,
+            _ => &mut self.history_list,
+        };
         self.order.clear();
+        if !query_str.is_empty() {
+            // Note: Done first since it needs `&mut`, the lowercase previews are only made once a query is typed
+            active_list.ensure_lowercase();
+        }
+        let entries = active_list.store.get_entries();
         if query_str.is_empty() {
             // Note: Every entry in the tab matches, so skip lowercasing them
             let matching_iter = entries
@@ -485,12 +506,15 @@ impl ClipboardMode {
             self.order.extend(matching_iter);
         } else {
             write_lowercase(&mut self.query_lower_buf, query_str);
-            for (entry_idx, preview_str) in active_list.preview_strs.iter().enumerate() {
+            let lower_strs = active_list
+                .preview_lowered_strs
+                .as_ref()
+                .expect("made by `ensure_lowercase` above");
+            for (entry_idx, lower_str) in lower_strs.iter().enumerate() {
                 if !active_tab.matches_kind(entries[entry_idx].kind) {
                     continue;
                 }
-                write_lowercase(&mut self.entry_lower_buf, preview_str);
-                if get_match_score(&self.entry_lower_buf, &self.query_lower_buf, sconf::FUZZY_MATCHING).is_some() {
+                if get_match_score(lower_str, &self.query_lower_buf, sconf::FUZZY_MATCHING).is_some() {
                     self.order.push(entry_idx as u32);
                 }
             }
