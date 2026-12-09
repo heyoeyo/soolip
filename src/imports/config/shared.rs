@@ -80,6 +80,7 @@ pub const INPUT_BG_BGRA: [u8; 4] = WINDOW_BG_BGRA;
 // Small tag drawn at the far right of the input box (e.g. 'off' when the clipboard daemon isn't running)
 pub const INPUT_BADGE_HEIGHT: i32 = 22;
 pub const INPUT_BADGE_SLOT_W: i32 = 56;
+pub const INPUT_BADGE_PAD_X: i32 = 6;
 pub const INPUT_BADGE_TXT_BGR: [u8; 3] = [240, 240, 240];
 pub const INPUT_BADGE_OFF_BG_BGRA: [u8; 4] = [75, 40, 160, 255];
 

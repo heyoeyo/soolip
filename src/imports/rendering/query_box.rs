@@ -1,6 +1,6 @@
 use crate::imports;
 use imports::config::{debug as dbgconf, shared as sconf};
-use imports::layout::Layout;
+use imports::layout::{Layout, Rect};
 use imports::rendering::overlay::OverlayLayer;
 use imports::rendering::text_drawing::TextDrawing;
 use imports::text_rendering::{InkSlot, Overflow};
@@ -167,8 +167,9 @@ impl QueryBox {
         drawn.text.push_str(user_input.as_str());
     }
 
-    /// Clears the badge's box and draws `input_badge` in it (if any), with its text centered. Remembers what is now
-    /// shown. Note: Every badge uses the same box, so only that box needs clearing & damaging
+    /// Clears the badge's slot and draws `input_badge` in it (if any). The badge is as wide as its text plus padding,
+    /// aligned to the slot's right edge, and text that doesn't fit the slot is clipped. Remembers what is now shown.
+    /// Note: Every badge fits inside the same slot, so only that slot needs clearing & damaging
     fn draw_badge(
         &mut self,
         overlay: &mut OverlayLayer,
@@ -176,14 +177,27 @@ impl QueryBox {
         layout: &Layout,
         input_badge: Option<InputBadge>,
     ) {
-        let badge_rect = layout.input_regions.badge_box;
-        overlay.buffer.clear_rect(badge_rect);
-        overlay.add_damage(badge_rect);
+        let slot_rect = layout.input_regions.badge_box;
+        overlay.buffer.clear_rect(slot_rect);
+        overlay.add_damage(slot_rect);
 
         if let Some(badge) = input_badge {
+            let text_w = text.extra_small.text_width(badge.text_str).ceil() as i32;
+            let badge_w = (text_w + 2 * sconf::INPUT_BADGE_PAD_X).min(slot_rect.w);
+            let badge_rect = Rect { x: slot_rect.right() - badge_w, w: badge_w, ..slot_rect };
+            let txt_rect = Rect {
+                x: badge_rect.x + sconf::INPUT_BADGE_PAD_X,
+                w: (badge_w - 2 * sconf::INPUT_BADGE_PAD_X).max(0),
+                ..badge_rect
+            };
             overlay.buffer.fill_rect(badge_rect, badge.bg_color_bgra);
-            text.extra_small
-                .draw_text_center(&mut overlay.buffer, badge.text_str, badge_rect, badge.txt_color_bgr);
+            text.extra_small.draw_text(
+                &mut overlay.buffer,
+                badge.text_str,
+                txt_rect,
+                badge.txt_color_bgr,
+                Overflow::ClipToRect,
+            );
         }
 
         let drawn = self.drawn_query.get_or_insert_with(Default::default);
