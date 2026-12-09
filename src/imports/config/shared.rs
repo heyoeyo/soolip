@@ -100,3 +100,6 @@ pub const FOOTER_HEIGHT: i32 = 32;
 pub const FOOTER_PADDING_X: i32 = LIST_INSET_X + LIST_ROW_PADDING_X;
 pub const FOOTER_STATS_WIDTH: i32 = 6 * EXTRA_SMALL_FONT_SIZE as i32;
 pub const FOOTER_BG_BGRA: [u8; 4] = [55, 55, 55, 255];
+
+// Launching
+pub const USE_SYSTEMD: bool = true;

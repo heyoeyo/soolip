@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-rustix = { version = "1.1.6", features = ["fs", "event", "net"] }
+rustix = { version = "1.1.6", features = ["fs", "event", "net", "process"] }
 memmap2 = "0.9"
 ab_glyph = "0.2.32"
 resvg = { version = "0.48.1", default-features = false }

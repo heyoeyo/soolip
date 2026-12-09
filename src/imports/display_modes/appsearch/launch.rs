@@ -1,5 +1,6 @@
 use std::io;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::imports;
@@ -81,6 +82,16 @@ fn systemd_prefix(app_id: &str) -> Vec<String> {
     ]
 }
 
+/// Checks if systemd is being used (for use in launching apps). Always false when disabling systemd use
+fn systemd_available() -> bool {
+    if !conf::shared::USE_SYSTEMD {
+        return false;
+    }
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|dir| Path::new(&dir).join("systemd/private").exists())
+        .unwrap_or(false)
+}
+
 /// Everything needed to start one app (owned, so a mode can hand it to the launcher to run)
 pub struct LaunchRequest {
     pub app_id: String,
@@ -95,7 +106,12 @@ impl LaunchRequest {
     /// won't see it. (Spawning is where a missing `systemd-run`/binary shows up.)
     /// An `activation_token` (xdg-activation) lets the app take focus, e.g. if it's already open elsewhere
     pub fn run(&self, activation_token: Option<&str>) -> io::Result<()> {
-        let mut argv = systemd_prefix(&self.app_id);
+        let use_systemd = systemd_available();
+        let mut argv = if use_systemd {
+            systemd_prefix(&self.app_id)
+        } else {
+            Vec::new()
+        };
         if self.needs_terminal {
             // Note: terminal apps are only loaded when a terminal is configured, so this is normally `Some`
             let terminal_exec = conf::appsearch::TERMINAL_EXEC
@@ -113,11 +129,19 @@ impl LaunchRequest {
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0); // Own process group, so signals aimed at us don't reach the app
+            .stderr(Stdio::null());
+        if use_systemd {
+            command.process_group(0); // Own process group, so signals aimed at us don't reach the app
+        } else {
+            // No scope to isolate the app, so detach it fully: a new session (which also implies its own process group)
+            // Safety: setsid is a plain syscall, which is safe to call between fork and exec
+            unsafe {
+                command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(io::Error::from));
+            }
+        }
         if let Some(token) = activation_token {
-            // Note: systemd-run (as a scope) passes its environment on to the app. The old startup id variable is
-            // for apps that don't know the newer one
+            // Note: systemd-run (as a scope) passes its environment on to the app (as does a direct launch). The old
+            // startup id variable is for apps that don't know the newer one
             command.env("XDG_ACTIVATION_TOKEN", token);
             command.env("DESKTOP_STARTUP_ID", token);
         }
