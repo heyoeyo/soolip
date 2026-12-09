@@ -11,6 +11,7 @@ use imports::display_modes::appsearch::app_data_columns::{AppDataColumns, AppExt
 use imports::display_modes::appsearch::usage::{AppUsage, UsageRank};
 use imports::list_selection::{ListSelection, SelectionChangeRequest};
 use imports::query_match::get_match_score;
+use imports::query_narrowing::QueryNarrowing;
 use imports::xdg_pathing as xdg;
 
 // Offsets that keep name matches ahead of generic name matches, ahead of runtime keyword matches (e.g. "flatpak")
@@ -339,6 +340,7 @@ pub struct AppList {
     usage_ranks: Vec<UsageRank>,     // Indexed by app index. Empty when usage isn't used (all apps rank the same)
     search_field: SearchField,       // What the query is matched against
     field_lower_scratch: String,     // Reused by `fill_order`: lowercase copy of a field that isn't stored lowercase
+    query_narrowing: QueryNarrowing, // Earlier query results, cleared when the searched field changes
 }
 
 impl AppList {
@@ -400,6 +402,7 @@ impl AppList {
             usage_ranks: Vec::with_capacity(num_apps),
             search_field: SearchField::Name,
             field_lower_scratch: String::new(),
+            query_narrowing: QueryNarrowing::new(),
         };
         list.order_by_query("");
         list
@@ -415,6 +418,7 @@ impl AppList {
             .and_then(|slots| slots.read_extras())
             .unwrap_or_else(|| AppExtras::empty(self.app_data.get_len()));
         self.app_data.set_extras(extras);
+        self.query_narrowing.invalidate(); // Keyword/category matches were empty until now
     }
 
     pub fn get_search_field(&self) -> SearchField {
@@ -424,6 +428,7 @@ impl AppList {
     /// Changes what the query is matched against. Call `order_by_query` afterwards to apply it
     pub fn set_search_field(&mut self, search_field: SearchField) {
         self.search_field = search_field;
+        self.query_narrowing.invalidate();
     }
 
     /// Takes each app's rank from `usage`, for use by the next `order_by_query` (which has to be called by the
@@ -489,56 +494,71 @@ impl AppList {
             return;
         }
 
+        let filter_start = conf::debug::PRINT_QUERY_FILTER_TIMES.then(Instant::now);
+
         // Score each app by the best field it matches, in a single scan
         let use_fuzzy_on_names = conf::shared::FUZZY_MATCHING;
         let use_fuzzy_on_non_names = conf::appsearch::USE_FUZZY_ON_NON_NAMES;
-        self.scored_scratch.clear();
-        for i in 0..self.app_data.get_len() {
-            let (base_score, match_score) = if self.search_field != SearchField::Name {
+        // Returns the match type's base score and the match score within it, or None if the app doesn't match
+        let app_data = &self.app_data;
+        let search_field = self.search_field;
+        let field_lower_scratch = &mut self.field_lower_scratch;
+        let mut get_app_score = |i: usize| -> Option<(u16, u16)> {
+            Some(if search_field != SearchField::Name {
                 // Other fields are matched on their own, with no generic name or runtime keyword fallbacks
                 // Note: Keywords and categories that aren't loaded (see `ensure_extras`) match nothing
-                let field_score = match self.search_field {
+                let field_score = match search_field {
                     SearchField::Exec => {
                         // Note: Execs aren't stored lowercase, so lowercase into the reused buffer
-                        self.field_lower_scratch.clear();
-                        self.field_lower_scratch
-                            .extend(self.app_data.get_exec(i).chars().flat_map(char::to_lowercase));
-                        get_match_score(&self.field_lower_scratch, query, use_fuzzy_on_non_names)
+                        field_lower_scratch.clear();
+                        field_lower_scratch.extend(app_data.get_exec(i).chars().flat_map(char::to_lowercase));
+                        get_match_score(field_lower_scratch, query, use_fuzzy_on_non_names)
                     }
-                    SearchField::Keywords => self.app_data.get_extras().and_then(|extras| {
+                    SearchField::Keywords => app_data.get_extras().and_then(|extras| {
                         get_match_score(extras.keywords_lower.get(i), query, use_fuzzy_on_non_names)
                     }),
-                    SearchField::Categories => self.app_data.get_extras().and_then(|extras| {
+                    SearchField::Categories => app_data.get_extras().and_then(|extras| {
                         get_match_score(extras.categories_lower.get(i), query, use_fuzzy_on_non_names)
                     }),
                     SearchField::Name => None,
                 };
-                match field_score {
-                    Some(score) => (0, score),
-                    None => continue,
-                }
-            } else if let Some(score) = get_match_score(self.app_data.get_name_lower(i), query, use_fuzzy_on_names) {
+                (0, field_score?)
+            } else if let Some(score) = get_match_score(app_data.get_name_lower(i), query, use_fuzzy_on_names) {
                 (0, score)
-            } else if let Some(score) =
-                get_match_score(self.app_data.get_generic_name_lower(i), query, use_fuzzy_on_names)
-            {
+            } else if let Some(score) = get_match_score(app_data.get_generic_name_lower(i), query, use_fuzzy_on_names) {
                 (SCORE_GENERIC_NAME_BASE, score)
-            } else if self
-                .app_data
+            } else if app_data
                 .get_runtime_type(i)
                 .get_search_keyword()
                 .is_some_and(|keyword| query.split_whitespace().all(|token| keyword.starts_with(token)))
             {
                 (SCORE_RUNTIME_KEYWORD_BASE, 0)
             } else {
+                return None;
+            })
+        };
+
+        // Only apps that matched a query this one extends can match (see `QueryNarrowing`), so most edits only
+        // re-check the earlier matches. Note: Matching doesn't depend on usage, so usage changes don't invalidate it
+        let match_idxs = self.query_narrowing.narrow(query, app_data.get_len(), |app_idx| {
+            get_app_score(app_idx as usize).is_some()
+        });
+
+        // Note: This scores the matches a second time, but only the (usually few) matches rather than every app
+        self.scored_scratch.clear();
+        for &app_idx in match_idxs {
+            let Some((base_score, match_score)) = get_app_score(app_idx as usize) else {
                 continue;
             };
             // Note: The usage bonus only applies to the match part, so it can never move an app into a better match
             // type
-            let launch_count = self.usage_ranks.get(i).map_or(0, |rank| rank.launch_count);
+            let launch_count = self
+                .usage_ranks
+                .get(app_idx as usize)
+                .map_or(0, |rank| rank.launch_count);
             let usage_bonus = launch_count.saturating_mul(SCORE_BONUS_PER_LAUNCH).min(SCORE_BONUS_MAX) as u16;
             self.scored_scratch
-                .push((base_score + match_score.saturating_sub(usage_bonus), i as u16));
+                .push((base_score + match_score.saturating_sub(usage_bonus), app_idx));
         }
 
         // Best score first, then the more launched app, then the apps' own order. Note: The app index is an explicit
@@ -550,6 +570,14 @@ impl AppList {
         });
         self.order
             .extend(self.scored_scratch.iter().map(|&(_, app_idx)| app_idx));
+
+        if let Some(filter_start) = filter_start {
+            eprintln!(
+                "App filter {query:?}: {} matches in {:?}",
+                self.order.len(),
+                filter_start.elapsed()
+            );
+        }
     }
 
     /// The currently highlighted app (its drawing data, then its launching data), or `None` when
