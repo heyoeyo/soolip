@@ -13,7 +13,6 @@ const ELLIPSIS_STR: &str = "...";
 
 const ASCII_FIRST: u32 = 32; // Space, the first printable ASCII char
 const ASCII_COUNT: usize = 95; // Printable ASCII is 32..=126
-const REDRAW_Y_BOUNDS_PADDING_PX: i32 = 2; // Additional space (in y) to use for partial redraw regions
 
 /// The per-glyph measurements we use, in a compact form that doesn't depend on the font crate.
 /// Note: the bitmap is `width * height` bytes. `ymin` is the distance from the baseline up to the bitmap's bottom.
@@ -265,11 +264,6 @@ impl GlyphCache {
         self.ascii_store.get(ascii_idx)
     }
 
-    /// Font-wide ascent/descent at the configured size (independent of any text).
-    pub fn get_line_metrics(&self) -> LineMetrics {
-        self.line_metrics
-    }
-
     /// Offset from the top of a `height`-tall row down to the text baseline,
     /// placing the font's ascent-to-descent span in the middle of the row.
     pub fn get_baseline(&self, height: i32) -> i32 {
@@ -393,14 +387,6 @@ impl TextDrawer {
         text.len()
     }
 
-    /// Screen y range (top inclusive, bottom exclusive) of the caret for text
-    /// drawn into `rect`, spanning the font's ascent to descent.
-    pub fn caret_y_range(&self, rect: Rect) -> (i32, i32) {
-        let base = rect.y + self.font.get_baseline(rect.h);
-        let m = self.font.get_line_metrics();
-        (base - m.ascent.round() as i32, base - m.descent.round() as i32)
-    }
-
     /// Like `draw_text`, but the text ends at the right edge of `rect` instead
     /// of starting at the left. Text wider than `rect` is handled according to `overflow`.
     /// Like all the `draw_*` methods, this returns the ink (the rectangle around what was drawn, None if nothing)
@@ -458,38 +444,6 @@ impl TextDrawer {
             color_bgr,
             overflow == Overflow::ClipToRect,
         )
-    }
-
-    /// Get the rectangle that (roughly) surrounds a piece of text (e.g. like a text box)
-    /// This is meant for use in clearing the background behind a piece of text, with a relatively tight fit.
-    /// Note that the y-bounds are approximate, based on the font (e.g. it's not measured from the text directly)
-    pub fn get_bounding_rect(&mut self, text: &str, rect: Rect) -> Rect {
-        // Horizontal: scan the characters from the left edge of the rect
-        let mut x = rect.x as f32;
-        let mut left_x = x.round() as i32;
-        let mut right_x = left_x;
-        for (idx, ch) in text.chars().enumerate() {
-            let metrics = self.font.rasterize(ch).0;
-            // Note: Only the first glyph can set the left edge, and it can reach left of its start (negative xmin)
-            if idx == 0 {
-                left_x += (metrics.xmin as i32).min(0);
-            }
-            right_x = right_x.max(x.round() as i32 + metrics.xmin as i32 + metrics.width as i32);
-            x += metrics.advance_width;
-        }
-        right_x = right_x.max(x.round() as i32);
-
-        // Vertical: the font's ascent-to-descent span, with a little slack since a glyph can overshoot it slightly
-        let (caret_top_y, caret_bottom_y) = self.caret_y_range(rect);
-        let top_y = (caret_top_y - REDRAW_Y_BOUNDS_PADDING_PX).max(rect.y);
-        let bottom_y = (caret_bottom_y + REDRAW_Y_BOUNDS_PADDING_PX).min(rect.bottom());
-
-        Rect {
-            x: left_x,
-            y: top_y,
-            w: (right_x - left_x).max(0),
-            h: (bottom_y - top_y).max(0),
-        }
     }
 
     /// Draws `fitted` with its first character starting at `start_x` (and `rect` giving the vertical placement)
@@ -660,35 +614,6 @@ mod tests {
     use super::{InkSlot, Overflow, Rect, TextFonts, load_font};
     use crate::imports::config::shared as sconf;
 
-    #[test]
-    fn bounding_rect_covers_every_drawn_pixel() {
-        use crate::imports::layout::Rect;
-        use crate::imports::pixel_buffer::PixelBuffer;
-
-        let mut drawer = TextFonts::new_embedded_uncached().make_drawer(sconf::MEDIUM_FONT_SIZE);
-        let rect = Rect::new((20, 10), (300, 30));
-        let text_str = "jgy|(Té) WAVy";
-
-        // Draw the text, and find which pixels got touched
-        let mut buffer = PixelBuffer::new_anon((400, 60));
-        drawer.draw_text(&mut buffer, text_str, rect, [255, 255, 255], Overflow::Clip);
-        let bounds = drawer.get_bounding_rect(text_str, rect);
-        let (buf_w, _) = buffer.get_wh();
-        let mut num_drawn = 0;
-        for (idx, px) in buffer.pixels.chunks_exact(4).enumerate() {
-            if px[..3] != [0, 0, 0] {
-                let (x, y) = (idx as i32 % buf_w, idx as i32 / buf_w);
-                num_drawn += 1;
-                assert!(
-                    x >= bounds.x && x < bounds.right() && y >= bounds.y && y < bounds.bottom(),
-                    "drawn pixel ({x}, {y}) is outside {bounds:?}"
-                );
-            }
-        }
-        assert!(num_drawn > 0);
-        assert!(bounds.y >= rect.y && bounds.bottom() <= rect.bottom());
-    }
-
     /// Asserts every non-transparent pixel of `buffer` is inside `ink_rect` (and there's some ink if anything is drawn)
     fn assert_pixels_are_inside_ink(buffer: &crate::imports::pixel_buffer::PixelBuffer, ink_rect: Option<Rect>) {
         let (buf_w, _) = buffer.get_wh();
@@ -741,6 +666,15 @@ mod tests {
             let mut buffer = new_buffer();
             let ink = drawer.draw_text_center(&mut buffer, text_str, rect, white, Overflow::Clip);
             assert_pixels_are_inside_ink(&buffer, ink);
+
+            // Centered & ellipsized: the text must not run far past the rect (glyphs may overshoot by a pixel or two)
+            let mut buffer = new_buffer();
+            let ink = drawer.draw_text_center(&mut buffer, text_str, rect, white, Overflow::EllipsisLeft);
+            assert_pixels_are_inside_ink(&buffer, ink);
+            assert!(
+                ink.is_none_or(|ink| ink.right() <= rect.right() + 4),
+                "centered ink {ink:?} past {rect:?}"
+            );
         }
     }
 
