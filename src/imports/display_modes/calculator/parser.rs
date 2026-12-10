@@ -333,8 +333,8 @@ impl Parser {
 
 fn get_constant(name_str: &str) -> Result<f64, CalcError> {
     match name_str {
-        "pi" => Ok(std::f64::consts::PI),
-        "tau" => Ok(std::f64::consts::TAU),
+        "pi" | "π" => Ok(std::f64::consts::PI),
+        "tau" | "τ" => Ok(std::f64::consts::TAU),
         "e" => Ok(std::f64::consts::E),
         _ => Err(CalcError::UnknownConstant(name_str.to_string())),
     }
@@ -493,6 +493,8 @@ mod tests {
     fn evaluates_constants() {
         assert_close("tau", 2.0 * std::f64::consts::PI);
         assert_close("e", std::f64::consts::E);
+        assert_close("π", std::f64::consts::PI);
+        assert_close("τ", 2.0 * std::f64::consts::PI);
     }
 
     #[test]
