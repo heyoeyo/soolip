@@ -293,6 +293,28 @@ pub fn parse(query_str: &str) -> Result<Expr, CalcError> {
     Ok(expr)
 }
 
+/// Parses the longest prefix of the tokens that forms a complete expression, for inputs that are still
+/// being typed (e.g. '5 + 7 *', where '5 + 7' is the usable part). Returns the expression and the tokens
+/// it came from, or None if no prefix parses as a full expression.
+pub fn parse_longest_valid_prefix(query_str: &str) -> Option<(Expr, Vec<Token>)> {
+    let mut token_list = tokenize(query_str).ok()?;
+    const MAX_RETRIES: u8 = 32;
+    for _ in 0..MAX_RETRIES {
+        let mut parser = Parser { token_list: std::mem::take(&mut token_list), position_idx: 0 };
+        if let Ok(prefix_expr) = parser.parse_expr() {
+            if parser.position_idx == parser.token_list.len() {
+                return Some((prefix_expr, parser.token_list));
+            }
+        }
+        token_list = parser.token_list;
+        if token_list.is_empty() {
+            return None;
+        }
+        token_list.pop();
+    }
+    None
+}
+
 /// Rounds to 15 significant digits so '0.1 + 0.2' shows '0.3', not '0.30000000000000004'.
 /// Very large/small magnitudes use scientific notation ('1.2e-16'), which `read_number` can parse back.
 pub fn format_result(value: f64) -> String {
@@ -790,6 +812,21 @@ mod tests {
                 Token::RParen,
             ])
         );
+    }
+
+    #[test]
+    fn parses_the_longest_valid_prefix() {
+        let (prefix_expr, prefix_token_list) = parse_longest_valid_prefix("5 + 7 *").unwrap();
+        assert_eq!(prefix_token_list.len(), 3);
+        assert!(
+            (prefix_expr.eval_finite().unwrap() - 12.0).abs() < 1e-9,
+            "'5 + 7 *' prefix gave {}",
+            prefix_expr.eval_finite().unwrap()
+        );
+        // No prefix forms a complete expression
+        assert!(parse_longest_valid_prefix("(5").is_none());
+        assert!(parse_longest_valid_prefix("sin(").is_none());
+        assert!(parse_longest_valid_prefix("").is_none());
     }
 
     #[test]
