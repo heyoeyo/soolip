@@ -3,7 +3,7 @@ use imports::caching::calculator_cache::{load_entries, save_entries};
 use imports::config as conf;
 use imports::list_selection::{ListSelection, SelectionChangeRequest};
 
-use super::parser::{evaluate, format_result};
+use super::parser::{Expr, format_result, parse};
 
 /// Data for storing a single calculator history entry
 struct HistoryEntry {
@@ -14,7 +14,7 @@ struct HistoryEntry {
 /// What `CalcHistory::commit` produced from an expression
 pub struct CommitOutcome {
     pub result_str: String,
-    pub is_new_result: bool, // False if the newest entry already had this result (so nothing was saved)
+    pub is_literal_matching_newest_result: bool, // Input is a bare number equal to the newest result
 }
 
 /// Past results plus the selection over them
@@ -64,19 +64,25 @@ impl CalcHistory {
         }
     }
 
-    /// Evaluates `expr_str` and saves it, unless its result matches the newest entry's.
-    /// Returns the outcome (even when nothing was saved), or `None` if the
-    /// expression isn't complete/valid and so shouldn't change anything.
+    /// Evaluates `expr_str` and saves it, unless the newest entry already has this expression or the
+    /// input is a literal number equal to that entry's result. Returns the outcome (even when nothing
+    /// was saved), or `None` if the expression isn't complete/valid and so shouldn't change anything.
     pub fn commit(&mut self, expr_str: &str) -> Option<CommitOutcome> {
-        let result_str = format_result(evaluate(expr_str).ok()?);
-        let expr_matches_result = expr_str == result_str;
+        let parsed_expr = parse(expr_str).ok()?;
+        let result_str = format_result(parsed_expr.eval_finite().ok()?);
+        let is_literal = matches!(parsed_expr, Expr::Num(_));
+        let newest_entry = self.entries.first();
 
-        let is_new_result = self
-            .entries
-            .first()
-            .is_none_or(|newest| newest.result_str != result_str);
-        if is_new_result {
-            let saved_expr_str = if expr_matches_result { "" } else { expr_str };
+        // A bare number equal to the newest entry's result repeats that result (e.g. Enter pressed
+        // twice), so nothing is saved; the caller copies it and exits instead
+        let is_literal_matching_newest_result =
+            is_literal && newest_entry.is_some_and(|entry| entry.result_str == result_str);
+
+        // Otherwise a new entry is saved unless the newest entry already has this expression
+        let is_new_entry =
+            !is_literal_matching_newest_result && newest_entry.is_none_or(|entry| entry.expr_str != expr_str);
+        if is_new_entry {
+            let saved_expr_str = if is_literal { "" } else { expr_str };
             self.entries.insert(
                 0,
                 HistoryEntry {
@@ -87,7 +93,7 @@ impl CalcHistory {
             self.entries.truncate(conf::calculator::NUM_HISTORY);
             self.is_changed = true;
         }
-        Some(CommitOutcome { result_str, is_new_result })
+        Some(CommitOutcome { result_str, is_literal_matching_newest_result })
     }
 
     /// Moves the selected history row to the top (newest) and returns its result, or `None` if no history row is

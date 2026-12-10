@@ -87,7 +87,7 @@ impl CalculatorMode {
     /// (e.g. Enter pressed in another mode with a query that's a valid calculation)
     /// This is used to avoid the normaly 'copy & close' behavior of the calculator on_enter.
     /// This helps avoid having the launcher close in the (rare) case the user 'auto-switches'
-    /// with a calculation matching the previous history entry.
+    /// with a plain number matching the newest history entry's result.
     pub fn on_enter_from_auto_switch(&mut self, query_str: &str) -> EnterAction {
         match self.history.commit(query_str.trim()) {
             Some(outcome) => EnterAction::UpdateInput { text_str: outcome.result_str },
@@ -196,8 +196,8 @@ impl Mode for CalculatorMode {
 
     /// A selected history row is moved to the top and its result fills the input. Otherwise the live expression is
     /// saved and its result fills the input. Incomplete expressions do nothing.
-    /// Nothing is copied, except when the live expression's result is already the newest history entry (e.g. Enter
-    /// pressed twice). Then it's copied to the clipboard and the launcher closes
+    /// Nothing is copied, except when the input is a literal number equal to the newest history entry's result
+    /// (e.g. Enter pressed twice). Then it's copied to the clipboard and the launcher closes
     fn on_enter(&mut self, query_str: &str) -> EnterAction {
         if let Some(result_str) = self.history.move_selected_to_top() {
             return EnterAction::UpdateInput { text_str: result_str };
@@ -205,14 +205,14 @@ impl Mode for CalculatorMode {
         let Some(outcome) = self.history.commit(query_str.trim()) else {
             return EnterAction::Stay;
         };
-        if outcome.is_new_result {
-            return EnterAction::UpdateInput { text_str: outcome.result_str };
+        if outcome.is_literal_matching_newest_result {
+            match copy_to_clipboard(&outcome.result_str) {
+                Ok(()) => show_notification("Copied to clipboard", &outcome.result_str, 3000),
+                Err(err) => eprintln!("Failed to copy calculator result: {err}"),
+            }
+            return EnterAction::Exit;
         }
-        match copy_to_clipboard(&outcome.result_str) {
-            Ok(()) => show_notification("Copied to clipboard", &outcome.result_str, 3000),
-            Err(err) => eprintln!("Failed to copy calculator result: {err}"),
-        }
-        EnterAction::Exit
+        EnterAction::UpdateInput { text_str: outcome.result_str }
     }
 
     /// Removes the selected history entry (the change is saved on exit)
@@ -315,7 +315,7 @@ impl Mode for CalculatorMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{CalcPreviewState, CalculatorMode, EnterAction, Mode};
+    use super::{CalcPreviewState, CalculatorMode, EnterAction, Mode, history::CalcHistory};
     use crate::imports::layout::Layout;
     use crate::imports::rendering::Renderer;
 
@@ -408,11 +408,41 @@ mod tests {
             EnterAction::UpdateInput { text_str } if text_str == "10"
         ));
 
-        // The same calculation again, with '10' already the newest history entry. This used to
-        // trigger copy-and-close, but the auto-switch pathway must just refill the input and stay open
+        // The same calculation again, now the newest history entry. The auto-switch pathway must
+        // just refill the input and stay open (it never copies and exits)
         assert!(matches!(
             mode.on_enter_from_auto_switch("5 + 5"),
             EnterAction::UpdateInput { .. }
         ));
+    }
+
+    #[test]
+    fn unique_expressions_are_saved_even_when_results_match() {
+        let mut history = CalcHistory::new();
+
+        // '5 + 5' and '8 + 2' share the result '10', but both expressions are saved
+        history.commit("5 + 5").unwrap();
+        history.commit("8 + 2").unwrap();
+        assert_eq!(history.get_num_rows(), 2);
+
+        // Repeating the newest expression doesn't save a new entry
+        history.commit("8 + 2").unwrap();
+        assert_eq!(history.get_num_rows(), 2);
+    }
+
+    #[test]
+    fn literal_number_matching_the_newest_result_is_flagged_and_not_saved() {
+        let mut history = CalcHistory::new();
+        history.commit("5 + 5").unwrap();
+
+        // '10' is a bare number equal to the newest result: flagged (so on_enter copies & exits) and not saved
+        let literal_outcome = history.commit("10").unwrap();
+        assert!(literal_outcome.is_literal_matching_newest_result);
+        assert_eq!(history.get_num_rows(), 1);
+
+        // A bare number that doesn't match the newest result is saved as a new entry
+        let other_outcome = history.commit("3").unwrap();
+        assert!(!other_outcome.is_literal_matching_newest_result);
+        assert_eq!(history.get_num_rows(), 2);
     }
 }
