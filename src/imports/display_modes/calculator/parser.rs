@@ -274,7 +274,7 @@ pub fn evaluate(query_str: &str) -> Result<f64, CalcError> {
 /// Parses the query into an expression tree.
 ///
 /// Grammar, from loosest to tightest binding:
-///   expr    = term (('+' | '-') term | '..' ('^' unary | ident ('(' ')')?))*
+///   expr    = term (('+' | '-') term | '..' (('^' | '*' | '/') unary | ident ('(' ')')?))*
 ///   term    = unary (('*' | '/') unary)*
 ///   unary   = ('-' | '+') unary | power
 ///   power   = postfix ('^' unary)?          (right-associative)
@@ -282,8 +282,11 @@ pub fn evaluate(query_str: &str) -> Result<f64, CalcError> {
 ///   primary = number | ident | ident '(' expr ')' | '(' expr ')'
 ///
 /// A single '.' call binds tightest, so '2*pi.sin' is '2*sin(pi)'
-/// A '..' call applies to everything before it in the current parentheses,
-/// so '2*pi..sin' is 'sin(2*pi)'. Likewise '1+3..^2' is '(1+3)^2', while '.^' is just '^'.
+/// A '..' applies to everything before it in the current parentheses. That can be a function name
+/// ('2*pi..sin' is 'sin(2*pi)') or one of '^' '*' '/' as a binary operator, making everything before
+/// its left operand ('1+3..^2' is '(1+3)^2', '5 + 7 + 3..* 10' is '(5 + 7 + 3) * 10'). Note '.^' is just '^'.
+/// After a '..' wrap the result can still continue with '* / ^' ('5 + 7..sin * 4' is 'sin(5 + 7) * 4');
+/// elsewhere those operators bind tighter and are already consumed by term/power.
 pub fn parse(query_str: &str) -> Result<Expr, CalcError> {
     let mut parser = Parser { token_list: tokenize(query_str)?, position_idx: 0 };
     let expr = parser.parse_expr()?;
@@ -379,9 +382,23 @@ impl Parser {
                 left_expr = if self.consume_if(&Token::Caret) {
                     // '..^' raises everything so far to a power, parsed like a normal '^' exponent
                     new_bin(BinOp::Pow, left_expr, self.parse_unary()?)
+                } else if self.consume_if(&Token::Star) {
+                    // '..*' multiplies everything so far: '5 + 7 + 3..* 10' is '(5 + 7 + 3) * 10'
+                    new_bin(BinOp::Mul, left_expr, self.parse_unary()?)
+                } else if self.consume_if(&Token::Slash) {
+                    // '../' divides everything so far, same shape as '..^' and '..*'
+                    new_bin(BinOp::Div, left_expr, self.parse_unary()?)
                 } else {
                     self.parse_dot_call(left_expr)?
                 };
+                // The wrapped result can still continue with '* / ^' ('5 + 7..sin * 4'). These branches are
+                // only reachable here: parse_term/parse_power consume those tokens everywhere else
+            } else if self.consume_if(&Token::Star) {
+                left_expr = new_bin(BinOp::Mul, left_expr, self.parse_unary()?);
+            } else if self.consume_if(&Token::Slash) {
+                left_expr = new_bin(BinOp::Div, left_expr, self.parse_unary()?);
+            } else if self.consume_if(&Token::Caret) {
+                left_expr = new_bin(BinOp::Pow, left_expr, self.parse_unary()?);
             } else {
                 return Ok(left_expr);
             }
@@ -607,6 +624,20 @@ mod tests {
     }
 
     #[test]
+    fn delayed_binary_ops_apply_to_everything_before_them() {
+        // '..*' and '../' make everything before the left operand, like '..^'
+        assert_close("5 + 7 + 3..* 10", 150.0);
+        assert_close("5 + 7 + 3..*10", 150.0); // spacing is irrelevant
+        assert_close("20.. / 4", 5.0);
+        assert_close("1+2..*3+4", 13.0); // the '*' takes the wrapped sum, then '+ 4' continues
+        assert_close("2..* 3 ^ 2", 18.0); // '^' binds tighter than the wrap: 2 * 3^2
+        assert_close("2..*3*4", 24.0); // a further '*' continues left-associatively: (2 * 3) * 4
+        assert_close("100.. / 5 / 2", 10.0);
+        assert_close("2..**3", 8.0); // '..**' tokenizes as '..' + '^', so it takes the '..^' path
+        assert_eq!(evaluate("5..*"), Err(CalcError::UnexpectedEnd));
+    }
+
+    #[test]
     fn delayed_calls_are_scoped_by_parentheses() {
         assert_close("(1+3..sqrt)*2", 4.0);
         assert_close("sqrt(1+3..sqrt)", 2f64.sqrt());
@@ -620,6 +651,18 @@ mod tests {
         );
         assert_eq!(evaluate("2*pi.."), Err(CalcError::UnexpectedEnd));
         assert_eq!(evaluate("1..foo"), Err(CalcError::UnknownFunction("foo".to_string())));
+    }
+
+    #[test]
+    fn operators_can_continue_after_a_delayed_wrap() {
+        // '*' '/' '^' bind tighter than a '..' wrap, so they only apply to the wrapped result
+        assert_close("5 + 7..sin * 4", (5.0f64 + 7.0).sin() * 4.0);
+        assert_close("1+3..sqrt * 2", 4.0);
+        assert_close("8..abs / 2", 4.0);
+        assert_close("2..abs^2", 4.0);
+        assert_close("2*3..^2 * 4", 144.0);
+        // Normal precedence is unaffected: the '*' binds inside the term after the '+'
+        assert_close("2..sin + 3 * 4", 2f64.sin() + 12.0);
     }
 
     #[test]

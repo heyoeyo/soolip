@@ -123,6 +123,8 @@ mod tests {
         assert_eq!(pretty_str("1+3..sqrt"), "sqrt(1 + 3)");
         assert_eq!(pretty_str("1+3..sqrt+1"), "sqrt(1 + 3) + 1");
         assert_eq!(pretty_str("1+3..^2"), "(1 + 3)^2");
+        assert_eq!(pretty_str("1+2..*3"), "(1 + 2) × 3");
+        assert_eq!(pretty_str("1+2..*3+4"), "(1 + 2) × 3 + 4");
     }
 
     #[test]
@@ -157,6 +159,9 @@ mod tests {
         for query_str in [
             "5+ 5*123.sin",
             "2*pi..cos",
+            "5 + 7..sin * 4",
+            "5 + 7 + 3..* 10",
+            "1+2..*3+4",
             "-2^2",
             "(-2)^2",
             "2^-3^2",
