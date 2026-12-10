@@ -125,6 +125,10 @@ impl DisplayModeData {
             if may_need_calculator_switch && CalculatorMode::is_valid_expression(query_str) {
                 self.set_mode(ActiveMode::Calculator);
                 self.get_mut().on_query_changed(query_str);
+                // Let the calculator handle this enter itself, via its auto-switch handler
+                if let DisplayModeData::Launcher(modes) = self {
+                    return modes.calculator.on_enter_from_auto_switch(query_str);
+                }
             }
         }
 

@@ -82,6 +82,19 @@ impl CalculatorMode {
     pub fn is_valid_expression(query_str: &str) -> bool {
         evaluate(query_str.trim()).is_ok()
     }
+
+    /// Special 'on enter' handling for when the launcher auto-switched into calculator mode
+    /// (e.g. Enter pressed in another mode with a query that's a valid calculation)
+    /// This is used to avoid the normaly 'copy & close' behavior of the calculator on_enter.
+    /// This helps avoid having the launcher close in the (rare) case the user 'auto-switches'
+    /// with a calculation matching the previous history entry.
+    pub fn on_enter_from_auto_switch(&mut self, query_str: &str) -> EnterAction {
+        match self.history.commit(query_str.trim()) {
+            Some(outcome) => EnterAction::UpdateInput { text_str: outcome.result_str },
+            // Shouldn't happen (the expression was checked as valid before switching), but stay open to be safe
+            None => EnterAction::Stay,
+        }
+    }
 }
 
 /// Draws the given `parts` of one history entry's content (expression, equals sign and result) inside `row_rect`.
@@ -302,7 +315,7 @@ impl Mode for CalculatorMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{CalcPreviewState, CalculatorMode, Mode};
+    use super::{CalcPreviewState, CalculatorMode, EnterAction, Mode};
     use crate::imports::layout::Layout;
     use crate::imports::rendering::Renderer;
 
@@ -382,5 +395,24 @@ mod tests {
         assert!(!CalculatorMode::is_valid_expression("5 +"));
         assert!(!CalculatorMode::is_valid_expression("firefox"));
         assert!(!CalculatorMode::is_valid_expression("1/0"));
+    }
+
+    #[test]
+    fn auto_switch_enter_fills_the_result_and_never_copies_and_exits() {
+        let layout = Layout::new();
+        let mut mode = CalculatorMode::new(&layout);
+
+        // A fresh calculation: the result fills the input and the launcher stays open
+        assert!(matches!(
+            mode.on_enter_from_auto_switch("5 + 5"),
+            EnterAction::UpdateInput { text_str } if text_str == "10"
+        ));
+
+        // The same calculation again, with '10' already the newest history entry. This used to
+        // trigger copy-and-close, but the auto-switch pathway must just refill the input and stay open
+        assert!(matches!(
+            mode.on_enter_from_auto_switch("5 + 5"),
+            EnterAction::UpdateInput { .. }
+        ));
     }
 }
