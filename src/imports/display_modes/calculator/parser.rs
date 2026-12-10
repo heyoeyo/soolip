@@ -14,6 +14,7 @@ pub enum Token {
     Star,
     Slash,
     Caret,
+    Percent,
     LParen,
     RParen,
     Dot,
@@ -61,6 +62,7 @@ pub fn tokenize(input_str: &str) -> Result<Vec<Token>, CalcError> {
                 }
                 '/' => Token::Slash,
                 '^' => Token::Caret,
+                '%' => Token::Percent,
                 '(' => Token::LParen,
                 ')' => Token::RParen,
                 '.' => match char_iter.peek() {
@@ -177,6 +179,7 @@ pub enum BinOp {
     Sub,
     Mul,
     Div,
+    Rem,
     Pow,
 }
 
@@ -210,6 +213,7 @@ impl Expr {
                     BinOp::Sub => left_value - right_value,
                     BinOp::Mul => left_value * right_value,
                     BinOp::Div => left_value / right_value,
+                    BinOp::Rem => left_value % right_value,
                     BinOp::Pow => left_value.powf(right_value),
                 }
             }
@@ -241,6 +245,7 @@ impl Expr {
                     BinOp::Sub => "-",
                     BinOp::Mul => "*",
                     BinOp::Div => "/",
+                    BinOp::Rem => "%",
                     BinOp::Pow => "^",
                 };
                 format!("({op_str} {} {})", left_expr.get_tree_str(), right_expr.get_tree_str())
@@ -274,8 +279,8 @@ pub fn evaluate(query_str: &str) -> Result<f64, CalcError> {
 /// Parses the query into an expression tree.
 ///
 /// Grammar, from loosest to tightest binding:
-///   expr    = term (('+' | '-') term | '..' (('^' | '*' | '/') unary | ident ('(' ')')?))*
-///   term    = unary (('*' | '/') unary)*
+///   expr    = term (('+' | '-') term | '..' (('^' | '*' | '/' | '%') unary | ident ('(' ')')?))*
+///   term    = unary (('*' | '/' | '%') unary)*
 ///   unary   = ('-' | '+') unary | power
 ///   power   = postfix ('^' unary)?          (right-associative)
 ///   postfix = primary ('.' ident ('(' ')')?)*   ('(5*pi).sin' or '(5*pi).sin()')
@@ -283,9 +288,9 @@ pub fn evaluate(query_str: &str) -> Result<f64, CalcError> {
 ///
 /// A single '.' call binds tightest, so '2*pi.sin' is '2*sin(pi)'
 /// A '..' applies to everything before it in the current parentheses. That can be a function name
-/// ('2*pi..sin' is 'sin(2*pi)') or one of '^' '*' '/' as a binary operator, making everything before
+/// ('2*pi..sin' is 'sin(2*pi)') or one of '^' '*' '/' '%' as a binary operator, making everything before
 /// its left operand ('1+3..^2' is '(1+3)^2', '5 + 7 + 3..* 10' is '(5 + 7 + 3) * 10'). Note '.^' is just '^'.
-/// After a '..' wrap the result can still continue with '* / ^' ('5 + 7..sin * 4' is 'sin(5 + 7) * 4');
+/// After a '..' wrap the result can still continue with '* / ^ / %' ('5 + 7..sin * 4' is 'sin(5 + 7) * 4');
 /// elsewhere those operators bind tighter and are already consumed by term/power.
 pub fn parse(query_str: &str) -> Result<Expr, CalcError> {
     let mut parser = Parser { token_list: tokenize(query_str)?, position_idx: 0 };
@@ -388,10 +393,13 @@ impl Parser {
                 } else if self.consume_if(&Token::Slash) {
                     // '../' divides everything so far, same shape as '..^' and '..*'
                     new_bin(BinOp::Div, left_expr, self.parse_unary()?)
+                } else if self.consume_if(&Token::Percent) {
+                    // '..%' takes the remainder of everything so far, same shape again
+                    new_bin(BinOp::Rem, left_expr, self.parse_unary()?)
                 } else {
                     self.parse_dot_call(left_expr)?
                 };
-                // The wrapped result can still continue with '* / ^' ('5 + 7..sin * 4'). These branches are
+                // The wrapped result can still continue with '* / ^ / %' ('5 + 7..sin * 4'). These branches are
                 // only reachable here: parse_term/parse_power consume those tokens everywhere else
             } else if self.consume_if(&Token::Star) {
                 left_expr = new_bin(BinOp::Mul, left_expr, self.parse_unary()?);
@@ -399,6 +407,8 @@ impl Parser {
                 left_expr = new_bin(BinOp::Div, left_expr, self.parse_unary()?);
             } else if self.consume_if(&Token::Caret) {
                 left_expr = new_bin(BinOp::Pow, left_expr, self.parse_unary()?);
+            } else if self.consume_if(&Token::Percent) {
+                left_expr = new_bin(BinOp::Rem, left_expr, self.parse_unary()?);
             } else {
                 return Ok(left_expr);
             }
@@ -412,6 +422,8 @@ impl Parser {
                 left_expr = new_bin(BinOp::Mul, left_expr, self.parse_unary()?);
             } else if self.consume_if(&Token::Slash) {
                 left_expr = new_bin(BinOp::Div, left_expr, self.parse_unary()?);
+            } else if self.consume_if(&Token::Percent) {
+                left_expr = new_bin(BinOp::Rem, left_expr, self.parse_unary()?);
             } else {
                 return Ok(left_expr);
             }
@@ -638,6 +650,23 @@ mod tests {
     }
 
     #[test]
+    fn modulo_takes_the_float_remainder() {
+        // f64 '%' is truncated remainder (sign follows the dividend), like C and Rust
+        assert_close("7 % 4", 3.0);
+        assert_close("pi % 3", std::f64::consts::PI - 3.0);
+        assert_close("-7 % 3", -1.0);
+        assert_eq!(evaluate("7 % 0"), Err(CalcError::NotFinite));
+        assert_close("5 + 7 % 4", 8.0);
+        assert_close("10 % 3 * 2", 2.0); // Like: (10 % 3) * 2
+        assert_close("10 * 3 % 4", 2.0);
+        assert_close("5 + 7 + 3..% 4", 3.0); // Like: (5+7+3) % 4
+        assert_close("5 + 7 + 3..%4", 3.0);
+        assert_close("1+2..%3+4", 4.0); // Like: ((1+2) % 3) + 4
+        assert_close("2..% 3 ^ 2", 2.0); // Like: 2 % (3^2)
+        assert_eq!(evaluate("5..%"), Err(CalcError::UnexpectedEnd));
+    }
+
+    #[test]
     fn delayed_calls_are_scoped_by_parentheses() {
         assert_close("(1+3..sqrt)*2", 4.0);
         assert_close("sqrt(1+3..sqrt)", 2f64.sqrt());
@@ -655,10 +684,11 @@ mod tests {
 
     #[test]
     fn operators_can_continue_after_a_delayed_wrap() {
-        // '*' '/' '^' bind tighter than a '..' wrap, so they only apply to the wrapped result
+        // '*' '/' '^' '%' bind tighter than a '..' wrap, so they only apply to the wrapped result
         assert_close("5 + 7..sin * 4", (5.0f64 + 7.0).sin() * 4.0);
         assert_close("1+3..sqrt * 2", 4.0);
         assert_close("8..abs / 2", 4.0);
+        assert_close("8..abs % 5", 3.0);
         assert_close("2..abs^2", 4.0);
         assert_close("2*3..^2 * 4", 144.0);
         // Normal precedence is unaffected: the '*' binds inside the term after the '+'

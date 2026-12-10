@@ -19,7 +19,7 @@ fn get_precedence(expr: &Expr) -> u8 {
         Expr::Num(_) | Expr::Const(_) | Expr::Call(..) => PREC_ATOM,
         Expr::Neg(_) => PREC_NEG,
         Expr::Bin(BinOp::Add | BinOp::Sub, ..) => PREC_ADD,
-        Expr::Bin(BinOp::Mul | BinOp::Div, ..) => PREC_MUL,
+        Expr::Bin(BinOp::Mul | BinOp::Div | BinOp::Rem, ..) => PREC_MUL,
         // 'e^x' is written as 'exp(x)', which is a call
         Expr::Bin(BinOp::Pow, base_expr, _) if matches!(**base_expr, Expr::Const(Constant::E)) => PREC_ATOM,
         Expr::Bin(BinOp::Pow, ..) => PREC_POW,
@@ -54,6 +54,7 @@ fn write_expr(expr: &Expr, out_str: &mut String) {
                 BinOp::Sub => " − ",
                 BinOp::Mul => " × ",
                 BinOp::Div => " ÷ ",
+                BinOp::Rem => " % ",
                 BinOp::Pow => "^",
             });
             // A negated exponent needs no parentheses ('2 ^ -1')
@@ -125,6 +126,14 @@ mod tests {
         assert_eq!(pretty_str("1+3..^2"), "(1 + 3)^2");
         assert_eq!(pretty_str("1+2..*3"), "(1 + 2) × 3");
         assert_eq!(pretty_str("1+2..*3+4"), "(1 + 2) × 3 + 4");
+        assert_eq!(pretty_str("1+2..%3"), "(1 + 2) % 3");
+    }
+
+    #[test]
+    fn modulo_shares_multiplication_precedence() {
+        assert_eq!(pretty_str("5 + 7 % 4"), "5 + 7 % 4");
+        assert_eq!(pretty_str("8 % 2 * 3"), "8 % 2 × 3"); // left-associative, so no parens on the left
+        assert_eq!(pretty_str("8 % (2 * 3)"), "8 % (2 × 3)"); // an equal-precedence right child keeps parens
     }
 
     #[test]
@@ -162,6 +171,8 @@ mod tests {
             "5 + 7..sin * 4",
             "5 + 7 + 3..* 10",
             "1+2..*3+4",
+            "pi % 3",
+            "5 + 7..sin % 4",
             "-2^2",
             "(-2)^2",
             "2^-3^2",
