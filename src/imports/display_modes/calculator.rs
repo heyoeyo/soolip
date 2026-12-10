@@ -74,6 +74,7 @@ impl CalculatorMode {
             self.preview_state.get_preview_text(),
             text_rect,
             txt_color,
+            Overflow::EllipsisLeft,
         );
     }
 
@@ -131,7 +132,7 @@ fn draw_history_row(
                 renderer
                     .text
                     .small
-                    .draw_text_center(buffer, "=", equals_rect, sconf::DIM_TXT_BGR)
+                    .draw_text_center(buffer, "=", equals_rect, sconf::DIM_TXT_BGR, Overflow::Clip)
             });
         renderer.overlay.add_damage_opt(changed_rect);
     }

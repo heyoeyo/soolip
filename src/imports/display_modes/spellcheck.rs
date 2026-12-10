@@ -28,7 +28,7 @@ fn draw_spellcheck_row(renderer: &mut Renderer, row_slot: usize, row_rect: Rect,
             renderer
                 .text
                 .medium
-                .draw_text_center(buffer, text_str, text_rect, txt_color)
+                .draw_text_center(buffer, text_str, text_rect, txt_color, Overflow::Clip)
         });
     renderer.overlay.add_damage_opt(changed_rect);
 }

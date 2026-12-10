@@ -82,8 +82,13 @@ impl QueryBox {
         let icon_rect = layout.input_regions.icon;
         match mode_indicator {
             ModeIndicator::Glyph(glyph_str) => {
-                text.large
-                    .draw_text_center(&mut overlay.buffer, glyph_str, icon_rect, sconf::MODE_INDICATOR_BGR);
+                text.large.draw_text_center(
+                    &mut overlay.buffer,
+                    glyph_str,
+                    icon_rect,
+                    sconf::MODE_INDICATOR_BGR,
+                    Overflow::Clip,
+                );
             }
             ModeIndicator::Icon { pixels, size_px, tint_bgr } => {
                 overlay.buffer.draw_icon_tinted(pixels, size_px, icon_rect, tint_bgr);

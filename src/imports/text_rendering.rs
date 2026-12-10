@@ -433,14 +433,11 @@ impl TextDrawer {
         text: &str,
         rect: Rect,
         color_bgr: [u8; 3],
+        overflow: Overflow,
     ) -> Option<Rect> {
         let text_w = self.text_width(text).round() as i32;
-        let rect = Rect {
-            x: rect.x + ((rect.w - text_w) / 2).max(0),
-            w: text_w,
-            ..rect
-        };
-        self.draw_text(buffer, text, rect, color_bgr, Overflow::Clip)
+        let rect = Rect { x: rect.x + ((rect.w - text_w) / 2).max(0), ..rect };
+        self.draw_text(buffer, text, rect, color_bgr, overflow)
     }
 
     /// Draws `text` starting at the left of `rect`, handling text wider than `rect` according to `overflow`
@@ -742,7 +739,7 @@ mod tests {
             assert_pixels_are_inside_ink(&buffer, ink);
 
             let mut buffer = new_buffer();
-            let ink = drawer.draw_text_center(&mut buffer, text_str, rect, white);
+            let ink = drawer.draw_text_center(&mut buffer, text_str, rect, white, Overflow::Clip);
             assert_pixels_are_inside_ink(&buffer, ink);
         }
     }

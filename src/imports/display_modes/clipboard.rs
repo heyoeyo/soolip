@@ -637,6 +637,7 @@ impl ClipboardMode {
                     tab.get_label(),
                     tab_rect,
                     txt_color,
+                    Overflow::Clip,
                 );
             }
         }
