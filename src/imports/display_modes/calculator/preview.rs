@@ -1,4 +1,7 @@
-use super::parser::{CalcError, Token, evaluate, format_result, tokenize};
+use super::parser::{CalcError, Token, describe_query, format_result, parse, tokenize};
+use super::pretty_formatting::pretty_format;
+use crate::imports;
+use imports::config::debug as dbgconf;
 
 const CALC_HINT_TEXT: &str = "...";
 
@@ -16,6 +19,9 @@ impl CalcPreviewState {
         if expr_str.is_empty() {
             return CalcPreviewState::Hint(CALC_HINT_TEXT);
         }
+        if dbgconf::PRINT_CALC_PARSING {
+            eprint!("{}", describe_query(expr_str)); // Compiled out when the flag is off
+        }
         // A lone number (optionally signed), lone sign or lone '.' has nothing to calculate yet,
         // so '1234 = 1234' (or an echoed '-') isn't worth showing
         let is_nothing_to_calculate = matches!(
@@ -28,9 +34,11 @@ impl CalcPreviewState {
         if is_nothing_to_calculate {
             return CalcPreviewState::Hint(CALC_HINT_TEXT);
         }
-        match evaluate(expr_str) {
-            // The expression is echoed as typed for now (not a cleaned-up version of it)
-            Ok(result_value) => CalcPreviewState::Value(format!("{expr_str} = {}", format_result(result_value))),
+        match parse(expr_str).and_then(|expr| Ok((pretty_format(&expr), expr.eval_finite()?))) {
+            // The expression is shown in its normalized form (e.g. '5+ 5*123.sin' as '5 + 5 * sin(123)')
+            Ok((pretty_str, result_value)) => {
+                CalcPreviewState::Value(format!("{pretty_str} = {}", format_result(result_value)))
+            }
             // Still typing, e.g. '5 +' or '(5', so this isn't worth an error message
             Err(CalcError::UnexpectedEnd) => CalcPreviewState::Partial(expr_str.to_string()),
             Err(calc_error) => CalcPreviewState::Error(get_error_message(&calc_error)),
@@ -71,7 +79,11 @@ mod tests {
     fn display_covers_value_hint_and_error() {
         assert_eq!(
             CalcPreviewState::for_expression("5+5"),
-            CalcPreviewState::Value("5+5 = 10".to_string())
+            CalcPreviewState::Value("5 + 5 = 10".to_string())
+        );
+        assert_eq!(
+            CalcPreviewState::for_expression("pi*5+ 5*0.sin"),
+            CalcPreviewState::Value("π × 5 + 5 × sin(0) = 15.707963267949".to_string())
         );
         assert_eq!(
             CalcPreviewState::for_expression(""),
@@ -113,7 +125,7 @@ mod tests {
         );
         assert_eq!(
             CalcPreviewState::for_expression("-5+1"),
-            CalcPreviewState::Value("-5+1 = -4".to_string())
+            CalcPreviewState::Value("-5 + 1 = -4".to_string())
         );
         assert_eq!(
             CalcPreviewState::for_expression("--"),

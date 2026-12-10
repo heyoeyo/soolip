@@ -76,6 +76,10 @@ pub fn tokenize(input_str: &str) -> Result<Vec<Token>, CalcError> {
                     }
                     _ => Token::Dot,
                 },
+                // Unicode operator aliases, so 'pretty_format' output parses back ('1 − 2')
+                '−' => Token::Minus,            // U+2212 minus sign
+                '×' | '⋅' | '·' => Token::Star, // multiplication sign, dot operator, middle dot
+                '÷' => Token::Slash,
                 other_char => return Err(CalcError::UnexpectedChar(other_char)),
             });
         }
@@ -150,7 +154,124 @@ fn is_exponent_ahead(char_iter: &CharIter) -> bool {
     matches!(lookahead_iter.peek(), Some(c) if c.is_ascii_digit())
 }
 
-/// Parses and evaluates the query in one pass (no AST is built).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Constant {
+    Pi,
+    Tau,
+    E,
+}
+
+impl Constant {
+    pub fn get_value(self) -> f64 {
+        match self {
+            Constant::Pi => std::f64::consts::PI,
+            Constant::Tau => std::f64::consts::TAU,
+            Constant::E => std::f64::consts::E,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+}
+
+/// A resolved function: its (lowercase) name and the implementation.
+#[derive(Debug, Clone, Copy)]
+pub struct Func {
+    pub name_str: &'static str,
+    apply_fn: fn(f64) -> f64,
+}
+
+/// The parsed query. Both '.' and '..' calls become `Call` nodes, so they need no special handling after parsing.
+#[derive(Debug)]
+pub enum Expr {
+    Num(f64),
+    Const(Constant),
+    Neg(Box<Expr>),
+    Bin(BinOp, Box<Expr>, Box<Expr>),
+    Call(Func, Box<Expr>),
+}
+
+impl Expr {
+    pub fn eval(&self) -> f64 {
+        match self {
+            Expr::Num(number_value) => *number_value,
+            Expr::Const(constant) => constant.get_value(),
+            Expr::Neg(inner_expr) => -inner_expr.eval(),
+            Expr::Bin(op, left_expr, right_expr) => {
+                let (left_value, right_value) = (left_expr.eval(), right_expr.eval());
+                match op {
+                    BinOp::Add => left_value + right_value,
+                    BinOp::Sub => left_value - right_value,
+                    BinOp::Mul => left_value * right_value,
+                    BinOp::Div => left_value / right_value,
+                    BinOp::Pow => left_value.powf(right_value),
+                }
+            }
+            Expr::Call(func, arg_expr) => (func.apply_fn)(arg_expr.eval()),
+        }
+    }
+
+    /// Evaluates, treating a NaN or infinite result as an error.
+    pub fn eval_finite(&self) -> Result<f64, CalcError> {
+        let result_value = self.eval();
+        if result_value.is_finite() {
+            Ok(result_value)
+        } else {
+            Err(CalcError::NotFinite)
+        }
+    }
+}
+
+impl Expr {
+    /// Compact prefix form of the tree for debugging, e.g. '5+5*123.sin' is '(+ 5 (* 5 (sin 123)))'.
+    pub fn get_tree_str(&self) -> String {
+        match self {
+            Expr::Num(number_value) => format_result(*number_value),
+            Expr::Const(constant) => format!("{constant:?}"),
+            Expr::Neg(inner_expr) => format!("(neg {})", inner_expr.get_tree_str()),
+            Expr::Bin(op, left_expr, right_expr) => {
+                let op_str = match op {
+                    BinOp::Add => "+",
+                    BinOp::Sub => "-",
+                    BinOp::Mul => "*",
+                    BinOp::Div => "/",
+                    BinOp::Pow => "^",
+                };
+                format!("({op_str} {} {})", left_expr.get_tree_str(), right_expr.get_tree_str())
+            }
+            Expr::Call(func, arg_expr) => format!("({} {})", func.name_str, arg_expr.get_tree_str()),
+        }
+    }
+}
+
+/// Multi-line description of how a query is interpreted (tokens, tree, normalized form and result), for debugging.
+pub fn describe_query(query_str: &str) -> String {
+    let mut out_str = format!("\nCalc: {query_str:?}\n");
+    match tokenize(query_str) {
+        Ok(token_list) => out_str.push_str(&format!("Tokens: {token_list:?}\n")),
+        Err(calc_error) => return out_str + &format!("Tokens: error {calc_error:?}\n"),
+    }
+    match parse(query_str) {
+        Ok(expr) => {
+            out_str.push_str(&format!("     -> {}\n", expr.get_tree_str()));
+        }
+        Err(calc_error) => out_str.push_str(&format!("Error: {calc_error:?}\n")),
+    }
+    out_str
+}
+
+/// Parses and evaluates the query.
+pub fn evaluate(query_str: &str) -> Result<f64, CalcError> {
+    parse(query_str)?.eval_finite()
+}
+
+/// Parses the query into an expression tree.
 ///
 /// Grammar, from loosest to tightest binding:
 ///   expr    = term (('+' | '-') term | '..' ('^' unary | ident ('(' ')')?))*
@@ -163,17 +284,13 @@ fn is_exponent_ahead(char_iter: &CharIter) -> bool {
 /// A single '.' call binds tightest, so '2*pi.sin' is '2*sin(pi)'
 /// A '..' call applies to everything before it in the current parentheses,
 /// so '2*pi..sin' is 'sin(2*pi)'. Likewise '1+3..^2' is '(1+3)^2', while '.^' is just '^'.
-pub fn evaluate(query_str: &str) -> Result<f64, CalcError> {
+pub fn parse(query_str: &str) -> Result<Expr, CalcError> {
     let mut parser = Parser { token_list: tokenize(query_str)?, position_idx: 0 };
-    let result_value = parser.parse_expr()?;
+    let expr = parser.parse_expr()?;
     if let Some(extra_token) = parser.peek_token() {
         return Err(CalcError::UnexpectedToken(extra_token.clone()));
     }
-    if result_value.is_finite() {
-        Ok(result_value)
-    } else {
-        Err(CalcError::NotFinite)
-    }
+    Ok(expr)
 }
 
 /// Rounds to 15 significant digits so '0.1 + 0.2' shows '0.3', not '0.30000000000000004'.
@@ -229,42 +346,42 @@ impl Parser {
         }
     }
 
-    fn parse_expr(&mut self) -> Result<f64, CalcError> {
-        let mut left_value = self.parse_term()?;
+    fn parse_expr(&mut self) -> Result<Expr, CalcError> {
+        let mut left_expr = self.parse_term()?;
         loop {
             if self.consume_if(&Token::Plus) {
-                left_value += self.parse_term()?;
+                left_expr = new_bin(BinOp::Add, left_expr, self.parse_term()?);
             } else if self.consume_if(&Token::Minus) {
-                left_value -= self.parse_term()?;
+                left_expr = new_bin(BinOp::Sub, left_expr, self.parse_term()?);
             } else if self.consume_if(&Token::DotDot) {
-                left_value = if self.consume_if(&Token::Caret) {
+                left_expr = if self.consume_if(&Token::Caret) {
                     // '..^' raises everything so far to a power, parsed like a normal '^' exponent
-                    left_value.powf(self.parse_unary()?)
+                    new_bin(BinOp::Pow, left_expr, self.parse_unary()?)
                 } else {
-                    self.parse_dot_call(left_value)?
+                    self.parse_dot_call(left_expr)?
                 };
             } else {
-                return Ok(left_value);
+                return Ok(left_expr);
             }
         }
     }
 
-    fn parse_term(&mut self) -> Result<f64, CalcError> {
-        let mut left_value = self.parse_unary()?;
+    fn parse_term(&mut self) -> Result<Expr, CalcError> {
+        let mut left_expr = self.parse_unary()?;
         loop {
             if self.consume_if(&Token::Star) {
-                left_value *= self.parse_unary()?;
+                left_expr = new_bin(BinOp::Mul, left_expr, self.parse_unary()?);
             } else if self.consume_if(&Token::Slash) {
-                left_value /= self.parse_unary()?;
+                left_expr = new_bin(BinOp::Div, left_expr, self.parse_unary()?);
             } else {
-                return Ok(left_value);
+                return Ok(left_expr);
             }
         }
     }
 
-    fn parse_unary(&mut self) -> Result<f64, CalcError> {
+    fn parse_unary(&mut self) -> Result<Expr, CalcError> {
         if self.consume_if(&Token::Minus) {
-            Ok(-self.parse_unary()?)
+            Ok(Expr::Neg(Box::new(self.parse_unary()?)))
         } else if self.consume_if(&Token::Plus) {
             self.parse_unary()
         } else {
@@ -272,58 +389,58 @@ impl Parser {
         }
     }
 
-    fn parse_power(&mut self) -> Result<f64, CalcError> {
-        let base_value = self.parse_postfix()?;
+    fn parse_power(&mut self) -> Result<Expr, CalcError> {
+        let base_expr = self.parse_postfix()?;
         if self.consume_if(&Token::Caret) {
             // Going through parse_unary (-> parse_power) makes '^' right-associative
             // and allows '2^-1'. Since unary calls power, '-2^2' is -(2^2) = -4.
-            let exponent_value = self.parse_unary()?;
-            Ok(base_value.powf(exponent_value))
+            let exponent_expr = self.parse_unary()?;
+            Ok(new_bin(BinOp::Pow, base_expr, exponent_expr))
         } else {
-            Ok(base_value)
+            Ok(base_expr)
         }
     }
 
-    fn parse_postfix(&mut self) -> Result<f64, CalcError> {
-        let mut value = self.parse_primary()?;
+    fn parse_postfix(&mut self) -> Result<Expr, CalcError> {
+        let mut expr = self.parse_primary()?;
         while self.consume_if(&Token::Dot) {
-            value = self.parse_dot_call(value)?;
+            expr = self.parse_dot_call(expr)?;
         }
-        Ok(value)
+        Ok(expr)
     }
 
-    /// Reads the function name after a '.' or '..' and applies it to `value`.
-    fn parse_dot_call(&mut self, value: f64) -> Result<f64, CalcError> {
+    /// Reads the function name after a '.' or '..' and wraps `arg_expr` in a call to it.
+    fn parse_dot_call(&mut self, arg_expr: Expr) -> Result<Expr, CalcError> {
         match self.next_token() {
             Some(Token::Ident(function_name)) => {
-                let result_value = apply_function(&function_name, value)?;
+                let func = get_function(&function_name)?;
                 // Allow an optional empty '()', so '.sin' and '.sin()' are equivalent
                 if self.consume_if(&Token::LParen) {
                     self.expect_token(&Token::RParen)?;
                 }
-                Ok(result_value)
+                Ok(Expr::Call(func, Box::new(arg_expr)))
             }
             Some(found_token) => Err(CalcError::UnexpectedToken(found_token)),
             None => Err(CalcError::UnexpectedEnd),
         }
     }
 
-    fn parse_primary(&mut self) -> Result<f64, CalcError> {
+    fn parse_primary(&mut self) -> Result<Expr, CalcError> {
         match self.next_token() {
-            Some(Token::Number(number_value)) => Ok(number_value),
+            Some(Token::Number(number_value)) => Ok(Expr::Num(number_value)),
             Some(Token::Ident(ident_str)) => {
                 if self.consume_if(&Token::LParen) {
-                    let arg_value = self.parse_expr()?;
+                    let arg_expr = self.parse_expr()?;
                     self.expect_token(&Token::RParen)?;
-                    apply_function(&ident_str, arg_value)
+                    Ok(Expr::Call(get_function(&ident_str)?, Box::new(arg_expr)))
                 } else {
-                    get_constant(&ident_str)
+                    get_constant(&ident_str).map(Expr::Const)
                 }
             }
             Some(Token::LParen) => {
-                let inner_value = self.parse_expr()?;
+                let inner_expr = self.parse_expr()?;
                 self.expect_token(&Token::RParen)?;
-                Ok(inner_value)
+                Ok(inner_expr) // Parentheses only group, so no node is needed for them
             }
             Some(found_token) => Err(CalcError::UnexpectedToken(found_token)),
             None => Err(CalcError::UnexpectedEnd),
@@ -331,38 +448,43 @@ impl Parser {
     }
 }
 
-fn get_constant(name_str: &str) -> Result<f64, CalcError> {
+fn new_bin(op: BinOp, left_expr: Expr, right_expr: Expr) -> Expr {
+    Expr::Bin(op, Box::new(left_expr), Box::new(right_expr))
+}
+
+fn get_constant(name_str: &str) -> Result<Constant, CalcError> {
     match name_str {
-        "pi" | "π" => Ok(std::f64::consts::PI),
-        "tau" | "τ" => Ok(std::f64::consts::TAU),
-        "e" => Ok(std::f64::consts::E),
+        "pi" | "π" => Ok(Constant::Pi),
+        "tau" | "τ" => Ok(Constant::Tau),
+        "e" => Ok(Constant::E),
         _ => Err(CalcError::UnknownConstant(name_str.to_string())),
     }
 }
 
-fn apply_function(name_str: &str, arg_value: f64) -> Result<f64, CalcError> {
-    match name_str {
-        "sin" => Ok(arg_value.sin()),
-        "cos" => Ok(arg_value.cos()),
-        "tan" => Ok(arg_value.tan()),
-        "asin" => Ok(arg_value.asin()),
-        "acos" => Ok(arg_value.acos()),
-        "atan" => Ok(arg_value.atan()),
-        "deg" => Ok(arg_value.to_degrees()),
-        "rad" => Ok(arg_value.to_radians()),
-        "inv" => Ok(1.0 / arg_value),
-        "sqrt" => Ok(arg_value.sqrt()),
-        "cbrt" => Ok(arg_value.cbrt()),
-        "abs" => Ok(arg_value.abs()),
-        "exp" => Ok(arg_value.exp()),
-        "ln" => Ok(arg_value.ln()),
-        "log" => Ok(arg_value.log10()),
-        "log2" => Ok(arg_value.log2()),
-        "floor" => Ok(arg_value.floor()),
-        "ceil" => Ok(arg_value.ceil()),
-        "round" => Ok(arg_value.round()),
-        _ => Err(CalcError::UnknownFunction(name_str.to_string())),
-    }
+fn get_function(name_str: &str) -> Result<Func, CalcError> {
+    let (name_str, apply_fn): (&'static str, fn(f64) -> f64) = match name_str {
+        "sin" => ("sin", f64::sin),
+        "cos" => ("cos", f64::cos),
+        "tan" => ("tan", f64::tan),
+        "asin" => ("asin", f64::asin),
+        "acos" => ("acos", f64::acos),
+        "atan" => ("atan", f64::atan),
+        "deg" => ("deg", f64::to_degrees),
+        "rad" => ("rad", f64::to_radians),
+        "inv" => ("inv", |value| 1.0 / value),
+        "sqrt" => ("sqrt", f64::sqrt),
+        "cbrt" => ("cbrt", f64::cbrt),
+        "abs" => ("abs", f64::abs),
+        "exp" => ("exp", f64::exp),
+        "ln" => ("ln", f64::ln),
+        "log" => ("log", f64::log10),
+        "log2" => ("log2", f64::log2),
+        "floor" => ("floor", f64::floor),
+        "ceil" => ("ceil", f64::ceil),
+        "round" => ("round", f64::round),
+        _ => return Err(CalcError::UnknownFunction(name_str.to_string())),
+    };
+    Ok(Func { name_str, apply_fn })
 }
 
 #[cfg(test)]
@@ -611,6 +733,19 @@ mod tests {
             Ok(vec![Token::Number(2.0), Token::Ident("exp".to_string())])
         );
         assert_eq!(evaluate("1e999"), Err(CalcError::NotFinite));
+    }
+
+    #[test]
+    fn describes_how_queries_are_interpreted() {
+        let tree_str = |query_str: &str| parse(query_str).unwrap().get_tree_str();
+        assert_eq!(tree_str("5+ 5*123.sin"), "(+ 5 (* 5 (sin 123)))");
+        assert_eq!(tree_str("1+3..sqrt"), "(sqrt (+ 1 3))");
+        assert_eq!(tree_str("-2^2"), "(neg (^ 2 2))");
+        assert_eq!(tree_str("2^3^2"), "(^ 2 (^ 3 2))");
+        let description_str = describe_query("1+");
+        assert!(description_str.contains("[Number(1.0), Plus]"), "{description_str}");
+        assert!(description_str.contains("UnexpectedEnd"), "{description_str}");
+        assert!(describe_query("5 # 5").contains("UnexpectedChar('#')"));
     }
 
     #[test]

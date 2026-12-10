@@ -1,5 +1,6 @@
 mod history;
 mod parser;
+mod pretty_formatting;
 mod preview;
 
 use crate::imports;
@@ -370,7 +371,8 @@ mod tests {
             // Unchanged text shouldn't damage anything. Short text should leave most of the box alone
             if old_text == mode.preview_state.get_preview_text() {
                 assert!(damage_rects.is_empty(), "damage for unchanged text '{expr_str}'");
-            } else if expr_str.len() < 4 {
+            } else if old_text.len().max(mode.preview_state.get_preview_text().len()) < 10 {
+                // (Damage spans both the old and the new text, so both have to be short)
                 assert!(damage_rects.iter().all(|rect| rect.w < preview_rect.w / 2));
             }
         }

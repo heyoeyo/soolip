@@ -19,6 +19,7 @@ pub const PRINT_QUERY_FILTER_TIMES: bool = false;
 pub const PRINT_WAYLAND_MSGS: bool = false;
 pub const PRINT_KEYMAP_WARNINGS: bool = false;
 pub const PRINT_DAEMON_MSGS: bool = false;
+pub const PRINT_CALC_PARSING: bool = false;
 
 pub const OPEN_CLIPBOARD_BY_DEFAULT: bool = false;
 pub const ENABLE_ALWAYS_FULL_REDRAW: bool = false;
