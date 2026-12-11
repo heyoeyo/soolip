@@ -13,7 +13,7 @@ use imports::layout::{ContentRegions, ListRowRegions, Rect};
 use imports::list_selection::ListSelection;
 use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{InputBadge, ModeIndicator, Renderer};
-use imports::system_access::{copy_to_clipboard, show_in_file_manager, show_notification};
+use imports::system_access::{copy_to_clipboard_notified, show_in_file_manager, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
 
 const NAME_INK_PART: usize = 0; // The app name's index in a row's text slots (see `Renderer::row_text_slots`)
@@ -147,10 +147,8 @@ impl Mode for AppSearchMode {
         let Some((_, details)) = self.apps_list.get_selection() else {
             return;
         };
-        match copy_to_clipboard(details.exec) {
-            Ok(()) => show_notification("Copied exec:", details.exec, 5000),
-            Err(err) => eprintln!("Failed to copy exec to clipboard: {err}"),
-        }
+
+        let _ = copy_to_clipboard_notified(details.exec);
     }
 
     /// Saves the icons that were newly loaded this run, and the usage if it changed

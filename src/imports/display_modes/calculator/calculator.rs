@@ -7,7 +7,7 @@ use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
 use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{ModeIndicator, Renderer};
-use imports::system_access::{copy_to_clipboard, show_notification};
+use imports::system_access::copy_to_clipboard_notified;
 use imports::text_rendering::{Overflow, pick_text_color};
 
 const EXPR_INK_PART: usize = 0; // The expression's index in a row's text slots (see `Renderer::row_text_slots`)
@@ -182,10 +182,7 @@ impl Mode for CalculatorMode {
         let Some(result_str) = self.history.get_selected_result() else {
             return;
         };
-        match copy_to_clipboard(result_str) {
-            Ok(()) => show_notification("Copied to clipboard", result_str, 3000),
-            Err(err) => eprintln!("Failed to copy calculator result: {err}"),
-        }
+        let _ = copy_to_clipboard_notified(result_str);
     }
 
     /// A selected history row is moved to the top and its result fills the input. Otherwise the live expression is
@@ -200,10 +197,7 @@ impl Mode for CalculatorMode {
             return EnterAction::Stay;
         };
         if outcome.is_literal_matching_newest_result {
-            match copy_to_clipboard(&outcome.result_str) {
-                Ok(()) => show_notification("Copied to clipboard", &outcome.result_str, 3000),
-                Err(err) => eprintln!("Failed to copy calculator result: {err}"),
-            }
+            let _ = copy_to_clipboard_notified(&outcome.result_str);
             return EnterAction::Exit;
         }
         EnterAction::UpdateInput { text_str: outcome.result_str }
