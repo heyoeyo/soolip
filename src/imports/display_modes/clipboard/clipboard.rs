@@ -18,7 +18,7 @@ use imports::query_match::get_match_score;
 use imports::query_narrowing::{CandidateIdx, QueryNarrowing};
 use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{InputBadge, ModeIndicator, Renderer};
-use imports::system_access::{copy_to_clipboard, show_notification};
+use imports::system_access::{copy_to_clipboard, copy_to_clipboard_notified};
 use imports::text_rendering::{Overflow, pick_text_color};
 
 const PREVIEW_INK_PART: usize = 0; // The preview's index in a row's text slots (see `Renderer::row_text_slots`)
@@ -816,10 +816,7 @@ impl Mode for ClipboardMode {
         let Some(entry) = self.get_selected_entry() else {
             return;
         };
-        match copy_to_clipboard(&entry.text_str) {
-            Ok(()) => show_notification("Copied to clipboard", &entry.text_str, 3000),
-            Err(err) => eprintln!("Failed to copy clipboard entry: {err}"),
-        }
+        let _ = copy_to_clipboard_notified(&entry.text_str);
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
