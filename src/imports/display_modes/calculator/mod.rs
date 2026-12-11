@@ -1,4 +1,4 @@
-pub mod calculator;
+pub mod calculator_mode;
 mod history;
 mod parser;
 mod pretty_formatting;

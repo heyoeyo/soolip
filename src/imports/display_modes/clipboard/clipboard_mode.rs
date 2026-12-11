@@ -680,8 +680,9 @@ mod tests {
         CBUiIcons, ClipboardMode, ClipboardStore, ContentRegions, Mode, RedrawFlags, cbconf, get_tab_rect,
         write_age_and_size, write_lowercase,
     };
-    use crate::imports::display_modes::clipboard::store::StoreKind;
-    use crate::imports::layout::Layout;
+    use crate::imports;
+    use imports::display_modes::clipboard::{clipboard_mode, store::StoreKind};
+    use imports::layout::Layout;
 
     #[test]
     fn multiple_paths_are_shown_under_the_file_tab() {
@@ -689,7 +690,7 @@ mod tests {
         assert_eq!(mode.history_list.preview_strs.get(0), "one.txt, two.txt");
 
         mode.on_horizontal_arrow(1, ""); // All -> File
-        assert_eq!(mode.active_tab, super::ClipboardTab::File);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::File);
         assert_eq!(mode.order, [0, 2]);
         mode.on_horizontal_arrow(1, ""); // -> Url
         mode.on_horizontal_arrow(1, ""); // -> Text
@@ -784,7 +785,7 @@ mod tests {
         // Select the second history entry and favorite it
         mode.change_selection(super::SelectionChangeRequest::JumpRows(1));
         assert!(save_and_clear_query(&mut mode, ""));
-        assert_eq!(mode.active_tab, super::ClipboardTab::Favorite);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::Favorite);
         assert!(!mode.is_query_focused);
         assert_eq!(mode.order, [0]);
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "plain a");
@@ -813,7 +814,7 @@ mod tests {
         mode.change_selection(super::SelectionChangeRequest::JumpRows(1));
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "plain a");
         assert!(save_and_clear_query(&mut mode, ""));
-        assert_eq!(mode.active_tab, super::ClipboardTab::Favorite);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::Favorite);
         assert_eq!(mode.order, [0, 1]);
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "plain a");
         assert_eq!(
@@ -902,13 +903,13 @@ mod tests {
         assert_eq!(mode.order.len(), 1);
         assert!(save_and_clear_query(&mut mode, "beta"));
         assert_eq!(mode.get_selected_entry().unwrap().text_str, "beta");
-        assert_eq!(mode.active_tab, super::ClipboardTab::Favorite);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::Favorite);
         assert_eq!(mode.order, [0]); // The (one) favorite, now listed for the empty query
 
         // Nothing selected: nothing to save
         let mut empty_mode = mode_with_entries(&[]);
         assert!(!save_and_clear_query(&mut empty_mode, ""));
-        assert_eq!(empty_mode.active_tab, super::ClipboardTab::All);
+        assert_eq!(empty_mode.active_tab, clipboard_mode::ClipboardTab::All);
     }
 
     #[test]
@@ -939,7 +940,7 @@ mod tests {
     fn tabs_filter_by_kind_and_combine_with_query() {
         // Note: Newest first, so entry indices follow this order
         let mut mode = mode_with_entries(&["https://a.example", "/home/user/a.txt", "plain a", "https://b.example"]);
-        assert_eq!(mode.active_tab, super::ClipboardTab::All);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::All);
         assert!(!mode.is_query_focused);
         assert_eq!(mode.order.len(), 4);
 
@@ -949,15 +950,15 @@ mod tests {
         assert_eq!(mode.on_horizontal_arrow(-1, ""), tab_change_flags);
         assert!(mode.order.is_empty());
         assert_eq!(mode.on_horizontal_arrow(-1, ""), tab_change_flags);
-        assert_eq!(mode.active_tab, super::ClipboardTab::Text);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::Text);
         assert_eq!(mode.order, [2]);
 
         // Right wraps back to Favorites, then x2 -> All, File
         mode.on_horizontal_arrow(1, "");
-        assert_eq!(mode.active_tab, super::ClipboardTab::Favorite);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::Favorite);
         mode.on_horizontal_arrow(1, "");
         mode.on_horizontal_arrow(1, "");
-        assert_eq!(mode.active_tab, super::ClipboardTab::File);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::File);
         assert_eq!(mode.order, [1]);
         mode.on_horizontal_arrow(1, "");
         assert_eq!(mode.order, [0, 3]);
@@ -979,7 +980,7 @@ mod tests {
 
         let tab_change_flags = RedrawFlags::HEADER | RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER;
         assert_eq!(mode.on_header_clicked(click_pos, ""), tab_change_flags);
-        assert_eq!(mode.active_tab, super::ClipboardTab::File);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::File);
         assert!(!mode.is_query_focused);
 
         // Clicking the active tab again changes nothing (focus was already on the tabs)
@@ -1034,7 +1035,7 @@ mod tests {
         mode.on_query_changed("no stub entry has this text");
         assert!(mode.order.is_empty());
         assert!(
-            mode.change_selection(super::SelectionChangeRequest::JumpRows(1))
+            mode.change_selection(clipboard_mode::SelectionChangeRequest::JumpRows(1))
                 .is_empty()
         );
         assert!(mode.is_query_focused);
@@ -1043,16 +1044,16 @@ mod tests {
         mode.on_query_changed("a");
         assert_eq!(mode.on_horizontal_arrow(1, "a"), None);
         assert!(mode.is_query_focused);
-        assert_eq!(mode.active_tab, super::ClipboardTab::All);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::All);
 
         // With an empty query, an arrow takes focus for the tabs and steps right away
         assert!(mode.on_horizontal_arrow(1, "").is_some());
         assert!(!mode.is_query_focused);
-        assert_eq!(mode.active_tab, super::ClipboardTab::File);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::File);
 
         // Once the tabs have focus, arrows step even with text in the query
         assert!(mode.on_horizontal_arrow(1, "a").is_some());
-        assert_eq!(mode.active_tab, super::ClipboardTab::Url);
+        assert_eq!(mode.active_tab, clipboard_mode::ClipboardTab::Url);
     }
 
     #[test]

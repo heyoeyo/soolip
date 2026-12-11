@@ -1,3 +1,3 @@
 mod hunspell;
 mod results;
-pub mod spellcheck;
+pub mod spellcheck_mode;
