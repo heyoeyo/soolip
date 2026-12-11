@@ -30,11 +30,26 @@ impl CalcLayout {
     }
 }
 
-/// What the header's preview box last showed on screen
+/// What the header's preview box last showed on screen. `text_str` doubles as a scratch buffer,
+/// cleared and refilled on each update so it keeps its capacity instead of re-allocating
 struct LastDrawnPreview {
     text_str: String,
     is_invalid: bool,
     ink_rect: Option<Rect>, // Area affected by last draw
+}
+
+impl LastDrawnPreview {
+    fn new() -> Self {
+        Self { text_str: String::new(), is_invalid: false, ink_rect: None }
+    }
+
+    /// Records what's currently on screen, reusing the text buffer
+    fn record(&mut self, state: &CalcPreviewState, new_ink_rect: Option<Rect>) {
+        self.text_str.clear();
+        self.text_str.push_str(state.get_preview_text());
+        self.is_invalid = state.is_invalid();
+        self.ink_rect = new_ink_rect;
+    }
 }
 
 /// Storage for calculator mode display
@@ -70,6 +85,13 @@ impl CalculatorMode {
             txt_color,
             Overflow::EllipsisLeft,
         )
+    }
+
+    /// Remembers what's currently on screen, for `update_header`'s skip/redraw decision
+    fn record_drawn_preview(&mut self, ink_rect: Option<Rect>) {
+        self.last_drawn_preview
+            .get_or_insert_with(LastDrawnPreview::new)
+            .record(&self.preview_state, ink_rect);
     }
 
     /// Whether `query_str` is a complete expression that evaluates to a valid result
@@ -218,11 +240,7 @@ impl Mode for CalculatorMode {
         let ink_rect = self.draw_preview_text(renderer);
 
         // Remember what's on screen, for `update_header`
-        self.last_drawn_preview = Some(LastDrawnPreview {
-            text_str: self.preview_state.get_preview_text().to_string(),
-            is_invalid: self.preview_state.is_invalid(),
-            ink_rect,
-        });
+        self.record_drawn_preview(ink_rect);
     }
 
     // Only re-draws (and damages) the area around the preview text, and nothing at all if it looks the same
@@ -253,11 +271,7 @@ impl Mode for CalculatorMode {
             .reduce(|acc, rect| acc.get_union(rect));
         renderer.overlay.add_damage_opt(dirty_rect);
 
-        self.last_drawn_preview = Some(LastDrawnPreview {
-            text_str: self.preview_state.get_preview_text().to_string(),
-            is_invalid: self.preview_state.is_invalid(),
-            ink_rect,
-        });
+        self.record_drawn_preview(ink_rect);
     }
 
     fn get_mode_indicator(&self) -> ModeIndicator<'_> {
