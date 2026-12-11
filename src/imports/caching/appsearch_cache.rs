@@ -38,16 +38,15 @@ use imports::caching::binary_io::{
     write_u32,
 };
 use imports::config::appsearch as appconf;
-use imports::display_modes::appsearch::app_data_columns::{
-    AppDataColumns, AppExtras, NUM_EXTRA_COLUMNS, NUM_STRING_COLUMNS,
-};
-use imports::display_modes::appsearch::app_list::AppRuntimeType;
+use imports::display_modes::appsearch::app_data_columns::{AppDataColumns, NUM_STRING_COLUMNS};
+use imports::display_modes::appsearch::app_data_types::AppRuntimeType;
+use imports::display_modes::appsearch::app_data_types::{AppExtras, NUM_EXTRAS_COLUMNS};
 use imports::packed_string::PackedString;
 
 const MAGIC: [u8; 5] = *b"LOIP\n";
 const FORMAT_VERSION: u32 = 6; // Increase whenever the layout of the file changes
 const PARSER_VERSION: u32 = 3; // Increase whenever `parse_desktop_entry` changes what it produces from a file
-const HEADER_LEN: usize = MAGIC.len() + (6 + NUM_STRING_COLUMNS + NUM_EXTRA_COLUMNS) * size_of::<u32>();
+const HEADER_LEN: usize = MAGIC.len() + (6 + NUM_STRING_COLUMNS + NUM_EXTRAS_COLUMNS) * size_of::<u32>();
 const STATE_NOT_LOADED: u8 = 0;
 const STATE_LOADED: u8 = 1;
 const STATE_MISSING: u8 = 2;
@@ -248,7 +247,7 @@ fn map_file(file: &File) -> io::Result<Mmap> {
 struct ExtrasLayout {
     byte_offset: usize,
     byte_len: usize,
-    text_lens: [usize; NUM_EXTRA_COLUMNS],
+    text_lens: [usize; NUM_EXTRAS_COLUMNS],
 }
 
 /// Where the slot sections of a file are, worked out from its header
@@ -355,10 +354,10 @@ struct Header {
     bytes_per_icon: usize,
     entry_count: usize,
     key_len: usize,
-    apps_len: usize,                              // Length of the whole app section
-    extras_len: usize,                            // Length of the whole extras section
-    text_lens: [usize; NUM_STRING_COLUMNS],       // Text length in bytes of each string column
-    extras_text_lens: [usize; NUM_EXTRA_COLUMNS], // Text length in bytes of each extras column
+    apps_len: usize,                               // Length of the whole app section
+    extras_len: usize,                             // Length of the whole extras section
+    text_lens: [usize; NUM_STRING_COLUMNS],        // Text length in bytes of each string column
+    extras_text_lens: [usize; NUM_EXTRAS_COLUMNS], // Text length in bytes of each extras column
 }
 
 impl Header {
@@ -389,7 +388,7 @@ impl Header {
         for text_len in &mut text_lens {
             *text_len = reader.read_u32()? as usize;
         }
-        let mut extras_text_lens = [0usize; NUM_EXTRA_COLUMNS];
+        let mut extras_text_lens = [0usize; NUM_EXTRAS_COLUMNS];
         for text_len in &mut extras_text_lens {
             *text_len = reader.read_u32()? as usize;
         }
@@ -470,7 +469,7 @@ mod tests {
         open_app_cache, parse_file_bytes, read_extras,
     };
     use crate::imports::display_modes::appsearch::app_data_columns::AppDataColumns;
-    use crate::imports::display_modes::appsearch::app_list::{AppRuntimeType, ParsedEntry};
+    use crate::imports::display_modes::appsearch::app_data_types::{AppRuntimeType, ParsedEntry};
 
     const KEY_STR: &str = "parser=1;terminal=true;dirs=/a@1.0";
     const BYTES_PER_ICON: usize = 4;

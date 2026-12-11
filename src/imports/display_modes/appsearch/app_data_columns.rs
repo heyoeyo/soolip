@@ -1,5 +1,6 @@
+use super::app_data_types::{AppDetails, AppExtras, AppRow, AppRuntimeType, ParsedEntry};
+
 use crate::imports;
-use imports::display_modes::appsearch::app_list::{AppDetails, AppRow, AppRuntimeType, ParsedEntry};
 use imports::packed_string::PackedString;
 
 /// The most apps that can be held, since `AppList` stores app indices as `u16`
@@ -7,39 +8,6 @@ pub const MAX_APPS: usize = u16::MAX as usize;
 
 /// How many of the columns hold text (everything except the runtime types)
 pub const NUM_STRING_COLUMNS: usize = 7;
-
-/// The rarely searched text of every app (see `SearchField`). It's kept apart from the main columns because it's
-/// stored in its own section of the app cache file, which is only read when the user first searches by one of these.
-/// Both columns are lowercase, with their `;` separated values turned into spaces (empty for apps without any).
-pub struct AppExtras {
-    pub keywords_lower: PackedString,
-    pub categories_lower: PackedString,
-}
-
-/// How many columns `AppExtras` holds
-pub const NUM_EXTRA_COLUMNS: usize = 2;
-
-impl AppExtras {
-    /// Extras for `num_apps` apps that have no keywords or categories at all
-    pub fn empty(num_apps: usize) -> Self {
-        let make_empty_column = || {
-            let mut column = PackedString::with_capacity(num_apps, 0);
-            for _ in 0..num_apps {
-                column.push("");
-            }
-            column
-        };
-        Self {
-            keywords_lower: make_empty_column(),
-            categories_lower: make_empty_column(),
-        }
-    }
-
-    /// The columns in a fixed order (the order the cache file stores them in)
-    pub fn get_columns(&self) -> [&PackedString; NUM_EXTRA_COLUMNS] {
-        [&self.keywords_lower, &self.categories_lower]
-    }
-}
 
 /// The data of every installed app, stored as parallel columns (index `i` is the same app in all of them).
 /// Each column is only read by the code that needs it: drawing uses `display_names`, `runtime_types` & `icon_names`,
@@ -230,7 +198,7 @@ impl AppDataColumns {
 #[cfg(test)]
 mod tests {
     use super::{AppDataColumns, NUM_STRING_COLUMNS};
-    use crate::imports::display_modes::appsearch::app_list::AppRuntimeType;
+    use crate::imports::display_modes::appsearch::app_data_types::AppRuntimeType;
     use crate::imports::packed_string::PackedString;
 
     fn column_of(texts: &[&str]) -> PackedString {
