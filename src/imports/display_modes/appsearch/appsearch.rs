@@ -1,12 +1,9 @@
-pub mod app_data_columns;
-pub mod app_list;
-pub mod launch;
-mod usage;
-
 use crate::imports;
-use app_list::{AppList, AppRow, AppRuntimeType, SearchField, find_desktop_file};
 use imports::caching::{appsearch_cache, icon_theme_cache};
 use imports::config::{appsearch as appconf, shared as sconf};
+use imports::display_modes::appsearch::app_list::{AppList, AppRow, AppRuntimeType, SearchField, find_desktop_file};
+use imports::display_modes::appsearch::launch::LaunchRequest;
+use imports::display_modes::appsearch::usage::AppUsage;
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::atlas::{IconAtlas, build_icon_key};
 use imports::icons::loader::IconLoader;
@@ -16,8 +13,6 @@ use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_in_file_manager, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
-use launch::LaunchRequest;
-use usage::AppUsage;
 
 const NAME_INK_PART: usize = 0; // The app name's index in a row's text slots (see `Renderer::row_text_slots`)
 const INDICATOR_INK_PART: usize = 1; // The type indicator's index in a row's text slots

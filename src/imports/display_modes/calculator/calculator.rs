@@ -1,10 +1,6 @@
-mod history;
-mod parser;
-mod pretty_formatting;
-mod preview;
+use super::{history::CalcHistory, parser::evaluate, preview::CalcPreviewState};
 
 use crate::imports;
-use history::CalcHistory;
 use imports::config::{calculator as calcconf, shared as sconf};
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
@@ -13,8 +9,6 @@ use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
-use parser::evaluate;
-use preview::CalcPreviewState;
 
 const EXPR_INK_PART: usize = 0; // The expression's index in a row's text slots (see `Renderer::row_text_slots`)
 const RESULT_INK_PART: usize = 1; // The result's index in a row's text slots
@@ -315,7 +309,7 @@ impl Mode for CalculatorMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{CalcPreviewState, CalculatorMode, EnterAction, Mode, history::CalcHistory};
+    use super::{CalcHistory, CalcPreviewState, CalculatorMode, EnterAction, Mode};
     use crate::imports::layout::Layout;
     use crate::imports::rendering::Renderer;
 

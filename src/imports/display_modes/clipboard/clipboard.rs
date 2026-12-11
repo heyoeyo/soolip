@@ -1,9 +1,9 @@
-mod store;
-mod ui_icons;
-pub use store::{ClipboardStore, StoreKind, get_favorites_path, get_history_path};
-
 use std::fmt::Write;
 use std::path::PathBuf;
+
+use super::ClipboardStore;
+use super::store::{ClipboardEntry, EntryKind, get_favorites_path, get_unix_seconds_now};
+use super::ui_icons::{CBUiIcons, UiIconData};
 
 use crate::imports;
 use imports::caching::cb_icon_cache::clear_cb_icon_cache_file;
@@ -20,8 +20,6 @@ use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{InputBadge, ModeIndicator, Renderer};
 use imports::system_access::{copy_to_clipboard, show_notification};
 use imports::text_rendering::{Overflow, pick_text_color};
-use store::{ClipboardEntry, EntryKind, get_unix_seconds_now};
-use ui_icons::{CBUiIcons, UiIconData};
 
 const PREVIEW_INK_PART: usize = 0; // The preview's index in a row's text slots (see `Renderer::row_text_slots`)
 const ICON_PART: usize = 1; // The kind icon's index in a row's text slots (tracked like text, so it can be copied)
@@ -941,10 +939,11 @@ impl Mode for ClipboardMode {
 #[cfg(test)]
 mod tests {
     use super::{
-        CBUiIcons, ClipboardMode, ClipboardStore, ContentRegions, Mode, RedrawFlags, StoreKind, cbconf,
-        write_age_and_size, write_large_text_preview, write_lowercase, write_multi_path_preview, write_path_preview,
+        CBUiIcons, ClipboardMode, ClipboardStore, ContentRegions, Mode, RedrawFlags, cbconf, write_age_and_size,
+        write_large_text_preview, write_lowercase, write_multi_path_preview, write_path_preview,
         write_small_text_preview, write_url_preview,
     };
+    use crate::imports::display_modes::clipboard::store::StoreKind;
     use crate::imports::layout::Layout;
 
     /// Runs one of the preview writers (starting from a dirty buffer, to check it's replaced) and returns the result

@@ -1,12 +1,10 @@
-mod hunspell;
-use hunspell::HunspellProcess;
-
 use std::fmt::{self, Write};
 use std::time::Instant;
 
+use super::hunspell::HunspellProcess;
+
 use crate::imports;
-use imports::config as conf;
-use imports::config::shared as sconf;
+use imports::config::{debug as dbgconf, shared as sconf, spellcheck as splconf};
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
 use imports::layout::{ContentRegions, Layout, Rect};
 use imports::list_selection::ListSelection;
@@ -57,7 +55,7 @@ impl SpellcheckMode {
 
     /// The locale of the dictionary currently in use (e.g. "en_US")
     fn get_locale_str(&self) -> &'static str {
-        conf::spellcheck::LOCALES[self.locale_idx]
+        splconf::LOCALES[self.locale_idx]
     }
 
     /// Asks the persistent hunspell process about `word`, starting it if needed, and fills `self.results` with the
@@ -110,10 +108,10 @@ impl Mode for SpellcheckMode {
 
     /// Tab switches locales, restarting hunspell with it
     fn on_tab(&mut self, query_str: &str) -> RedrawFlags {
-        if conf::spellcheck::LOCALES.len() < 2 {
+        if splconf::LOCALES.len() < 2 {
             return RedrawFlags::NONE;
         }
-        self.locale_idx = (self.locale_idx + 1) % conf::spellcheck::LOCALES.len();
+        self.locale_idx = (self.locale_idx + 1) % splconf::LOCALES.len();
 
         // Note: Dropping the old process kills it. The new one loads its dictionary in the background
         self.hunspell_proc = None;
@@ -135,7 +133,7 @@ impl Mode for SpellcheckMode {
         if let Some(word) = spell_query_word(query_str) {
             let start = Instant::now();
             self.check_word(word);
-            if conf::debug::PRINT_LOAD_TIMES {
+            if dbgconf::PRINT_LOAD_TIMES {
                 println!("Spell-checked '{word}' in {} us", start.elapsed().as_micros());
             }
         }
@@ -187,16 +185,16 @@ impl Mode for SpellcheckMode {
     }
 
     fn get_placeholder(&self) -> &'static str {
-        conf::spellcheck::PLACEHOLDER_TEXT
+        splconf::PLACEHOLDER_TEXT
     }
 
     fn get_input_badge(&self) -> Option<InputBadge> {
-        if self.locale_idx == 0 && !conf::spellcheck::SHOW_DEFAULT_BADGE {
+        if self.locale_idx == 0 && !splconf::SHOW_DEFAULT_BADGE {
             return None;
         }
         Some(InputBadge {
             text_str: self.get_locale_str(),
-            bg_color_bgra: conf::spellcheck::LOCALE_BADGE_BG_BGRA,
+            bg_color_bgra: splconf::LOCALE_BADGE_BG_BGRA,
             txt_color_bgr: sconf::INPUT_BADGE_TXT_BGR,
         })
     }

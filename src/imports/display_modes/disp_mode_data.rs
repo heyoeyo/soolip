@@ -1,9 +1,6 @@
 use crate::imports;
 use imports::config as conf;
-use imports::display_modes::appsearch::AppSearchMode;
-use imports::display_modes::calculator::CalculatorMode;
-use imports::display_modes::clipboard::ClipboardMode;
-use imports::display_modes::spellcheck::SpellcheckMode;
+use imports::display_modes::{AppSearchMode, CalculatorMode, ClipboardMode, SpellcheckMode};
 use imports::display_modes::{EnterAction, Mode};
 use imports::rendering::Renderer;
 
