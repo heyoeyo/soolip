@@ -1,5 +1,6 @@
 use super::app_data_types::{AppRow, AppRuntimeType};
-use super::app_list::{AppList, SearchField, find_desktop_file};
+use super::app_list::{AppList, SearchField};
+use super::desktop_parsing::find_desktop_file;
 use super::{launch::LaunchRequest, usage::AppUsage};
 
 use crate::imports;
