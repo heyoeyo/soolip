@@ -104,3 +104,7 @@ pub const FOOTER_BG_BGRA: [u8; 4] = [55, 55, 55, 255];
 // Launching
 pub const LAUNCHER_NAME: &str = "launcher";
 pub const USE_SYSTEMD: bool = true;
+
+// Copy notifications
+pub const COPY_NOTIFICATION_TIMEOUT_MS: u32 = 3000;
+pub const ENABLE_COPY_NOTIFICATIONS: bool = true;

@@ -11,7 +11,7 @@ use imports::list_selection::ListSelection;
 use imports::packed_string::PackedString;
 use imports::redraw::{RedrawFlags, RowParts};
 use imports::rendering::{InputBadge, ModeIndicator, Renderer};
-use imports::system_access::{copy_to_clipboard, show_notification};
+use imports::system_access::copy_to_clipboard_notified;
 use imports::text_rendering::{Overflow, pick_text_color};
 
 const SUGGESTION_INK_PART: usize = 0; // The suggestion's index in a row's text slots (see `Renderer::row_text_slots`)
@@ -90,11 +90,6 @@ impl SpellcheckMode {
             }
         }
     }
-
-    /// Reports the current number of spellcheck matches (e.g. total row count in UI)
-    pub fn get_num_matches(&self) -> usize {
-        self.results.get_num_rows()
-    }
 }
 
 impl Mode for SpellcheckMode {
@@ -157,26 +152,18 @@ impl Mode for SpellcheckMode {
         let Some(word_str) = self.results.get_selection() else {
             return;
         };
-        match copy_to_clipboard(word_str) {
-            Ok(()) => show_notification("Copied to clipboard", word_str, 3000),
-            Err(err) => eprintln!("Failed to copy '{word_str}': {err}"),
-        }
+        let _ = copy_to_clipboard_notified(word_str);
     }
 
     fn on_enter(&mut self, _query_str: &str) -> EnterAction {
         let Some(word_str) = self.results.get_selection() else {
             return EnterAction::Stay;
         };
-        match copy_to_clipboard(word_str) {
-            Ok(()) => {
-                show_notification("Copied to clipboard", word_str, 3000);
-                EnterAction::Exit
-            }
+        if copy_to_clipboard_notified(word_str).is_ok() {
+            EnterAction::Exit
+        } else {
             // Stay open on failure so the error isn't lost.
-            Err(err) => {
-                eprintln!("Failed to copy '{word_str}': {err}");
-                EnterAction::Stay
-            }
+            EnterAction::Stay
         }
     }
 

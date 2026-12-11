@@ -114,7 +114,7 @@ impl DisplayModeData {
                 ActiveMode::Calculator => false,
                 ActiveMode::AppSearch => modes.appsearch.get_total_rows() == 0,
                 ActiveMode::Spellcheck => {
-                    let few_matches = modes.spellcheck.get_num_matches() <= 1;
+                    let few_matches = modes.spellcheck.get_total_rows() <= 1;
                     few_matches && query_str.chars().any(|c| c.is_ascii_digit())
                 }
             };

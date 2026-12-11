@@ -5,6 +5,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::imports;
+use imports::config::shared as sconf;
+
 /// Puts `text` on the Wayland clipboard using `wl-copy`. The text goes in through
 /// stdin (so a leading `-` isn't read as an option). `wl-copy` forks a background
 /// process that keeps serving the clipboard contents to whatever pastes them, so
@@ -24,6 +27,23 @@ pub fn copy_to_clipboard(text: &str) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::other(format!("wl-copy exited with {status}")))
+    }
+}
+
+/// Copies `text_str` to the clipboard and confirms with a desktop notification
+/// On failure the error is printed and returned, so the caller can decide what to do about it
+pub fn copy_to_clipboard_notified(text_str: &str) -> io::Result<()> {
+    match copy_to_clipboard(text_str) {
+        Ok(()) => {
+            if sconf::ENABLE_COPY_NOTIFICATIONS {
+                show_notification("Copied to clipboard", text_str, sconf::COPY_NOTIFICATION_TIMEOUT_MS);
+            }
+            Ok(())
+        }
+        Err(err) => {
+            eprintln!("Failed to copy to clipboard: {err}");
+            Err(err)
+        }
     }
 }
 
