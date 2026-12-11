@@ -60,8 +60,18 @@ impl RunMode {
 
 fn main() {
     let run_mode = RunMode::from_args().unwrap_or_else(|err_msg| {
+        let usage_args = [
+            conf::shared::OPEN_AS_APPSEARCH_ARG,
+            conf::shared::OPEN_AS_SPELLCHECK_ARG,
+            conf::shared::OPEN_AS_CALCULATOR_ARG,
+            conf::shared::OPEN_AS_CLIPBOARD_ARG,
+            conf::shared::OPEN_AS_DAEMON_ARG,
+            conf::shared::CLEAR_CACHE_ARG,
+        ];
         eprintln!(
-            "{err_msg}\nUsage: launcher [--apps | --spellcheck | --calculator | --clipboard | --daemon | --clear-cache]"
+            "{err_msg}\nUsage: {} [{}]",
+            conf::shared::LAUNCHER_NAME,
+            usage_args.join(" | ")
         );
         std::process::exit(2);
     });

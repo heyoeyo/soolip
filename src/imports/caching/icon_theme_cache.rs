@@ -24,7 +24,7 @@ use imports::caching::binary_io::{
 use imports::config::shared as sconf;
 use imports::packed_string::PackedString;
 
-const MAGIC: [u8; 5] = *b"LOIP\n";
+const MAGIC: [u8; 7] = *b"SOOLIP\n";
 const FORMAT_VERSION: u32 = 1; // Increase whenever the layout of the file changes
 
 /// What a theme scan finds
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn saved_scan_is_loaded_while_fresh() {
-        let dir_path = std::env::temp_dir().join(format!("loip_theme_cache_test_{}", std::process::id()));
+        let dir_path = std::env::temp_dir().join(format!("theme_cache_test_{}", std::process::id()));
         let file_path = dir_path.join("nested").join("themes.bin");
 
         let data = make_data();

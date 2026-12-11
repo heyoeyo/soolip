@@ -520,7 +520,7 @@ mod tests {
 
         let pool_id = create_shm_pool(&mut client, 10, OwnedFd::from(pipe_writer), 4096);
         let buffer_id = create_buffer(&mut client, pool_id, 512, 64, 32, 256);
-        let layer_surface_id = get_overlay_layer_surface(&mut client, 11, 12, "launcher");
+        let layer_surface_id = get_overlay_layer_surface(&mut client, 11, 12, "test-name");
         client.flush().unwrap();
         server.fill().unwrap();
 
@@ -546,7 +546,7 @@ mod tests {
         );
         let args = [(); 4].map(|_| event.read_uint());
         assert_eq!(args, [layer_surface_id, 12, 0, zwlr_layer_shell_v1::LAYER_OVERLAY]);
-        assert_eq!(event.read_string(), "launcher");
+        assert_eq!(event.read_string(), "test-name");
     }
 
     #[test]

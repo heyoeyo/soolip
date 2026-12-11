@@ -20,7 +20,7 @@ use imports::caching::binary_io::{ByteReader, get_cache_file_path, read_file_byt
 use imports::config::shared as sconf;
 use imports::text_rendering::AsciiGlyphStore;
 
-const MAGIC: [u8; 5] = *b"LOIP\n";
+const MAGIC: [u8; 7] = *b"SOOLIP\n";
 const FORMAT_VERSION: u32 = 1; // Increase whenever the layout of the file changes (or of the glyph data inside it)
 const TABLE_ENTRY_LEN: usize = 2 * size_of::<u32>();
 

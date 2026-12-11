@@ -13,7 +13,7 @@ use crate::imports;
 use imports::caching::binary_io::{ByteReader, get_cache_file_path, read_file_bytes, remove_file_if_exists, write_u32};
 use imports::config::shared as sconf;
 
-const MAGIC: [u8; 5] = *b"LOIP\n";
+const MAGIC: [u8; 7] = *b"SOOLIP\n";
 const FORMAT_VERSION: u32 = 1; // Increase whenever the layout of the file changes
 const HEADER_LEN: usize = MAGIC.len() + size_of::<u32>();
 

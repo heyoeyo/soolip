@@ -15,9 +15,9 @@ use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use crate::imports;
 use imports::display_modes::UiKind;
 
-const LAUNCHER_LOCK_NAME: &[u8] = b"com.heyoeyo.loip.lock";
-const CLIPBOARD_LOCK_NAME: &[u8] = b"com.heyoeyo.loip.cb.lock";
-const DAEMON_LOCK_NAME: &[u8] = b"com.heyoeyo.loip.cb-daemon.lock";
+const LAUNCHER_LOCK_NAME: &[u8] = b"soolip.lock";
+const CLIPBOARD_LOCK_NAME: &[u8] = b"soolip.cb.lock";
+const DAEMON_LOCK_NAME: &[u8] = b"soolip.cb-daemon.lock";
 
 fn get_window_lock_name(ui_kind: UiKind) -> &'static [u8] {
     match ui_kind {

@@ -102,6 +102,8 @@ pub fn show_notification(title: &str, body: &str, timeout_ms: u32) {
     match Command::new("notify-send")
         .arg("-t")
         .arg(timeout_ms.to_string())
+        .arg("-a")
+        .arg(sconf::LAUNCHER_NAME)
         .arg("--")
         .arg(title)
         .arg(body)

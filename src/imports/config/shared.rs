@@ -33,9 +33,6 @@ pub const OPEN_AS_CLIPBOARD_ARG: &str = "--clipboard";
 pub const OPEN_AS_DAEMON_ARG: &str = "--daemon";
 pub const CLEAR_CACHE_ARG: &str = "--clear-cache";
 
-// Caching
-pub const DIR_SAVE_NAME: &str = "loip_launcher"; // Folder naming for data saved by this launcher
-
 // Font settings
 pub const FONT_BYTES: &[u8] = include_bytes!("../../resources/SourceCodePro-Regular.ttf");
 pub const LARGE_FONT_SIZE: f32 = 28.0;
@@ -101,10 +98,11 @@ pub const FOOTER_PADDING_X: i32 = LIST_INSET_X + LIST_ROW_PADDING_X;
 pub const FOOTER_STATS_WIDTH: i32 = 6 * EXTRA_SMALL_FONT_SIZE as i32;
 pub const FOOTER_BG_BGRA: [u8; 4] = [55, 55, 55, 255];
 
-// Launching
-pub const LAUNCHER_NAME: &str = "launcher";
-pub const USE_SYSTEMD: bool = true;
-
 // Copy notifications
 pub const COPY_NOTIFICATION_TIMEOUT_MS: u32 = 3000;
 pub const ENABLE_COPY_NOTIFICATIONS: bool = true;
+
+// Miscellaneous
+pub const LAUNCHER_NAME: &str = "soolip";
+pub const DIR_SAVE_NAME: &str = LAUNCHER_NAME;
+pub const USE_SYSTEMD: bool = true;

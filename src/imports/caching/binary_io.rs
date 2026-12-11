@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn whole_files_are_read() {
-        let dir_path = std::env::temp_dir().join(format!("loip_binary_io_test_{}", std::process::id()));
+        let dir_path = std::env::temp_dir().join(format!("binary_io_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir_path).unwrap();
         let file_path = dir_path.join("bytes.bin");
 

@@ -48,7 +48,7 @@ use kbvm::{GroupIndex, Keycode, ModifierMask};
 #[cfg(not(target_endian = "little"))]
 compile_error!("The keymap cache file is little-endian and is not converted when loaded");
 
-const MAGIC: [u8; 8] = *b"LOIP\n\0\0\0";
+const MAGIC: [u8; 8] = *b"SOOLIP\n\0";
 const FORMAT_VERSION: u32 = 6; // Increase whenever the layout of the file changes
 const HEADER_WORDS: usize = 11; // Header size, in u32s
 const MAX_FILE_BYTES: u64 = 1 << 24; // Just to avoid reading in something absurd. The real file is tens of KB
@@ -657,7 +657,7 @@ mod tests {
 
     #[test]
     fn a_mapped_file_gives_the_same_keys_as_the_table_it_was_saved_from() {
-        let dir_path = std::env::temp_dir().join(format!("loip_keymap_cache_test_{}", std::process::id()));
+        let dir_path = std::env::temp_dir().join(format!("keymap_cache_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir_path).unwrap();
         let file_path = dir_path.join("keymap.bin");
 

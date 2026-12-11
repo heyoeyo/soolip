@@ -621,7 +621,7 @@ fn create_buffers<const N: usize>(
     let total_bytes = byte_offsets[N - 1] + layer_whs[N - 1].0 * layer_whs[N - 1].1 * BPP_I32;
 
     // Anonymous in-memory file (no path on disk)
-    let shm_fd = memfd_create("loip-shm", MemfdFlags::CLOEXEC).expect("Failed to create shm memfd");
+    let shm_fd = memfd_create("soolip-shm", MemfdFlags::CLOEXEC).expect("Failed to create shm memfd");
     ftruncate(&shm_fd, total_bytes as u64).expect("Failed to size shm memfd");
 
     // Note: All are pre-faulted. The first frame draws all of the background and most of the overlay's pages, and the

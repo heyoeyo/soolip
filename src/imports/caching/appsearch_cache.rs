@@ -43,7 +43,7 @@ use imports::display_modes::appsearch::app_data_types::AppRuntimeType;
 use imports::display_modes::appsearch::app_data_types::{AppExtras, NUM_EXTRAS_COLUMNS};
 use imports::packed_string::PackedString;
 
-const MAGIC: [u8; 5] = *b"LOIP\n";
+const MAGIC: [u8; 7] = *b"SOOLIP\n";
 const FORMAT_VERSION: u32 = 6; // Increase whenever the layout of the file changes
 const PARSER_VERSION: u32 = 3; // Increase whenever `parse_desktop_entry` changes what it produces from a file
 const HEADER_LEN: usize = MAGIC.len() + (6 + NUM_STRING_COLUMNS + NUM_EXTRAS_COLUMNS) * size_of::<u32>();
@@ -689,7 +689,7 @@ mod tests {
 
     #[test]
     fn saved_icons_are_found_when_the_file_is_opened_again() {
-        let dir_path = std::env::temp_dir().join(format!("loip_app_cache_test_{}", std::process::id()));
+        let dir_path = std::env::temp_dir().join(format!("app_cache_test_{}", std::process::id()));
         let file_path = dir_path.join("nested").join("apps.bin");
         let columns = make_test_columns();
 
