@@ -4,10 +4,10 @@ use std::time::Instant;
 use super::app_data_columns::AppDataColumns;
 use super::app_data_types::{AppDetails, AppExtras, AppRow};
 use super::desktop_parsing::{get_application_dirs, load_from_app_directories};
-use super::usage::{AppUsage, UsageRank};
 
 use crate::imports;
 use imports::caching::appsearch_cache::{self, IconSlots};
+use imports::caching::appsearch_usage::{AppUsage, UsageRank};
 use imports::config as conf;
 use imports::list_selection::{ListSelection, SelectionChangeRequest};
 use imports::query_match::get_match_score;
@@ -363,11 +363,13 @@ impl AppList {
 #[cfg(test)]
 mod tests {
 
-    use super::{AppDataColumns, AppList, AppUsage, SearchField};
+    use super::{AppDataColumns, AppList, SearchField};
 
-    use crate::imports::display_modes::appsearch;
+    use crate::imports;
     use appsearch::app_data_types::{AppRuntimeType, ParsedEntry};
     use appsearch::desktop_parsing::parse_desktop_entry;
+    use imports::caching::appsearch_usage::AppUsage;
+    use imports::display_modes::appsearch;
 
     fn app_with_icon(name: &str, icon: Option<&str>) -> ParsedEntry {
         let icon_line = icon.map(|i| format!("Icon={i}\n")).unwrap_or_default();

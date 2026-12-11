@@ -1,10 +1,10 @@
 use super::app_data_types::{AppRow, AppRuntimeType};
 use super::app_list::{AppList, SearchField};
 use super::desktop_parsing::find_desktop_file;
-use super::{launch::LaunchRequest, usage::AppUsage};
+use super::launch::LaunchRequest;
 
 use crate::imports;
-use imports::caching::{appsearch_cache, icon_theme_cache};
+use imports::caching::{appsearch_cache, appsearch_usage::AppUsage, icon_theme_cache};
 use imports::config::{appsearch as appconf, shared as sconf};
 use imports::display_modes::{ActiveMode, EnterAction, Mode, SelectionChangeRequest};
 use imports::icons::atlas::{IconAtlas, build_icon_key};

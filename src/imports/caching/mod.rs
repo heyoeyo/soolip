@@ -1,4 +1,5 @@
 pub mod appsearch_cache;
+pub mod appsearch_usage;
 pub mod binary_io;
 pub mod calculator_cache;
 pub mod cb_icon_cache;

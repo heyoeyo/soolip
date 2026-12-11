@@ -20,7 +20,7 @@ use imports::xdg_pathing::cache_home;
 const PINNED_MARK: &str = "*";
 
 /// Where the usage is saved. None if there's no cache dir (neither `XDG_CACHE_HOME` nor `HOME` set)
-pub fn get_usage_path() -> Option<PathBuf> {
+fn get_usage_path() -> Option<PathBuf> {
     cache_home().map(|dir_path| {
         dir_path
             .join(sconf::DIR_SAVE_NAME)

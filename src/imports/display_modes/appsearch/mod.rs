@@ -4,4 +4,3 @@ pub mod app_list;
 pub mod appsearch;
 pub(super) mod desktop_parsing;
 pub mod launch;
-mod usage;
