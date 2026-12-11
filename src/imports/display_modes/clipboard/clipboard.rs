@@ -6,7 +6,8 @@ use super::preview_writers::{
     write_large_text_preview, write_multi_path_preview, write_path_preview, write_small_text_preview, write_url_preview,
 };
 use super::store::{ClipboardEntry, EntryKind, get_favorites_path, get_unix_seconds_now};
-use super::ui_icons::{CBUiIcons, UiIconData};
+use super::tabs::{ClipboardTab, draw_tab, get_tab_rect};
+use super::ui_icons::CBUiIcons;
 
 use crate::imports;
 use imports::caching::cb_icon_cache::clear_cb_icon_cache_file;
@@ -89,56 +90,6 @@ fn draw_clipboard_text(
 }
 
 const EMPTY_FAVORITES_HINT_STR: &str = "Use Ctrl+S to save entries to favorites";
-
-/// The category filters shown as tabs above the entries. Declared in display order (left to right)
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum ClipboardTab {
-    Favorite,
-    All,
-    File,
-    Url,
-    Text,
-}
-
-impl ClipboardTab {
-    const TABS: [ClipboardTab; 5] = [
-        ClipboardTab::Favorite,
-        ClipboardTab::All,
-        ClipboardTab::File,
-        ClipboardTab::Url,
-        ClipboardTab::Text,
-    ];
-
-    fn get_label(self) -> &'static str {
-        match self {
-            ClipboardTab::Favorite => "*",
-            ClipboardTab::All => "All",
-            ClipboardTab::File => "Files",
-            ClipboardTab::Url => "URLs",
-            ClipboardTab::Text => "Text",
-        }
-    }
-
-    /// The icon drawn in place of the label, for tabs that have one
-    fn get_icon(self, ui_icons: &CBUiIcons) -> Option<&UiIconData> {
-        match self {
-            ClipboardTab::Favorite => Some(ui_icons.get_favorite_icon()),
-            _ => None,
-        }
-    }
-
-    /// Whether entries of this kind (from the list this tab shows) are shown under this tab
-    /// Note: Favorites aren't split up by kind, so all of them are shown
-    fn matches_kind(self, kind: EntryKind) -> bool {
-        match self {
-            ClipboardTab::Favorite => true,
-            ClipboardTab::All => true,
-            ClipboardTab::File => matches!(kind, EntryKind::Path | EntryKind::MultiPath),
-            ClipboardTab::Url => matches!(kind, EntryKind::Url),
-            ClipboardTab::Text => matches!(kind, EntryKind::SmallText | EntryKind::LargeText),
-        }
-    }
-}
 
 /// Writes a human readable age/timestamp into a re-usable buffer (out_buf)
 fn write_age_and_size(out_buf: &mut String, age_secs: u64, num_bytes: usize) {
@@ -414,79 +365,6 @@ impl ClipboardMode {
         let entry_idx = self.get_selected_entry_idx()?;
         Some(&self.get_active_list().store.get_entries()[entry_idx])
     }
-
-    /// The area of one tab, as columns inset inside the header
-    fn get_tab_rect(&self, tab_idx: usize) -> Rect {
-        let num_tabs = ClipboardTab::TABS.len() as i32;
-        let tab_idx_i32 = tab_idx as i32;
-        let inset_header_rect = self
-            .content_region
-            .header_rect
-            .inset_xy(cbconf::TAB_INSET_X, cbconf::TAB_INSET_Y);
-        let tab_x1 = inset_header_rect.x + (inset_header_rect.w * tab_idx_i32) / num_tabs;
-        let tab_x2 = inset_header_rect.x + (inset_header_rect.w * (tab_idx_i32 + 1)) / num_tabs;
-        Rect { x: tab_x1, w: tab_x2 - tab_x1, ..inset_header_rect }
-    }
-
-    /// Draws one tab over the header's background (clearing whatever was in its area first)
-    fn draw_tab(&self, renderer: &mut Renderer, tab_idx: usize) {
-        let tab = ClipboardTab::TABS[tab_idx];
-        let tab_rect = self.get_tab_rect(tab_idx);
-        renderer.overlay.buffer.fill_rect(tab_rect, cbconf::TAB_BAR_BG_BGRA);
-
-        // Draw the active tab's highlight
-        let is_tab_selected = tab == self.active_tab;
-        if is_tab_selected {
-            renderer.overlay.buffer.fill_rect(tab_rect, cbconf::TAB_FOCUSED_BG_BGRA);
-            renderer.overlay.buffer.draw_rect_outline(
-                tab_rect,
-                cbconf::TAB_FOCUSED_OUTLINE_THICKNESS,
-                cbconf::TAB_FOCUSED_OUTLINE_BGRA,
-            );
-        }
-
-        // Draw tab text label or icon (tinted to match text)
-        let txt_color = pick_text_color(sconf::QUERY_TXT_BGR, sconf::DIM_TXT_BGR, is_tab_selected);
-
-        // Draw left/right arrows on the active tab while the tabs have focus (e.g. left/right switches tabs)
-        if is_tab_selected && !self.is_query_focused {
-            let arrow_size_px = cbconf::TAB_ARROW_ICON_SIZE;
-            let left_arrow_x = tab_rect.x + cbconf::TAB_ARROW_INSET_X;
-            let right_arrow_x = tab_rect.right() - cbconf::TAB_ARROW_INSET_X - arrow_size_px;
-            // Note: Each cell is exactly the arrow's width, so the arrow is only centered vertically
-            let left_cell = Rect::new((left_arrow_x, tab_rect.y), (arrow_size_px, tab_rect.h));
-            let right_cell = Rect::new((right_arrow_x, tab_rect.y), (arrow_size_px, tab_rect.h));
-            let left_arrow = self.ui_icons.get_arrow_left_icon();
-            let right_arrow = self.ui_icons.get_arrow_right_icon();
-            renderer
-                .overlay
-                .buffer
-                .draw_icon_tinted(left_arrow.get_pixels(), arrow_size_px, left_cell, txt_color);
-            renderer
-                .overlay
-                .buffer
-                .draw_icon_tinted(right_arrow.get_pixels(), arrow_size_px, right_cell, txt_color);
-        }
-
-        match tab.get_icon(&self.ui_icons) {
-            Some(icon) => {
-                let icon_size_px = icon.get_size_px();
-                renderer
-                    .overlay
-                    .buffer
-                    .draw_icon_tinted(icon.get_pixels(), icon_size_px, tab_rect, txt_color);
-            }
-            None => {
-                renderer.text.medium.draw_text_center(
-                    &mut renderer.overlay.buffer,
-                    tab.get_label(),
-                    tab_rect,
-                    txt_color,
-                    Overflow::Clip,
-                );
-            }
-        }
-    }
 }
 
 impl Mode for ClipboardMode {
@@ -548,7 +426,7 @@ impl Mode for ClipboardMode {
     /// so a click anywhere down the header's height counts
     fn on_header_clicked(&mut self, pos: (i32, i32), query_str: &str) -> RedrawFlags {
         let Some(tab_idx) = (0..ClipboardTab::TABS.len()).find(|&tab_idx| {
-            let tab_rect = self.get_tab_rect(tab_idx);
+            let tab_rect = get_tab_rect(self.content_region, tab_idx);
             pos.0 >= tab_rect.x && pos.0 < tab_rect.right()
         }) else {
             return RedrawFlags::NONE;
@@ -691,8 +569,16 @@ impl Mode for ClipboardMode {
         );
 
         // Draw each tab, then remember what state they were drawn in
-        for tab_idx in 0..ClipboardTab::TABS.len() {
-            self.draw_tab(renderer, tab_idx);
+        for (tab_idx, tab) in ClipboardTab::TABS.into_iter().enumerate() {
+            let tab_rect = get_tab_rect(self.content_region, tab_idx);
+            draw_tab(
+                renderer,
+                tab,
+                tab_rect,
+                self.active_tab,
+                self.is_query_focused,
+                &self.ui_icons,
+            );
         }
         self.last_drawn_tab = Some((self.active_tab, self.is_query_focused));
     }
@@ -711,8 +597,16 @@ impl Mode for ClipboardMode {
         if is_changed {
             for (tab_idx, tab) in ClipboardTab::TABS.into_iter().enumerate() {
                 if tab == drawn_tab || tab == self.active_tab {
-                    self.draw_tab(renderer, tab_idx);
-                    renderer.overlay.add_damage(self.get_tab_rect(tab_idx));
+                    let tab_rect = get_tab_rect(self.content_region, tab_idx);
+                    draw_tab(
+                        renderer,
+                        tab,
+                        tab_rect,
+                        self.active_tab,
+                        self.is_query_focused,
+                        &self.ui_icons,
+                    );
+                    renderer.overlay.add_damage(tab_rect);
                 }
             }
         }
@@ -783,8 +677,8 @@ impl Mode for ClipboardMode {
 #[cfg(test)]
 mod tests {
     use super::{
-        CBUiIcons, ClipboardMode, ClipboardStore, ContentRegions, Mode, RedrawFlags, cbconf, write_age_and_size,
-        write_lowercase,
+        CBUiIcons, ClipboardMode, ClipboardStore, ContentRegions, Mode, RedrawFlags, cbconf, get_tab_rect,
+        write_age_and_size, write_lowercase,
     };
     use crate::imports::display_modes::clipboard::store::StoreKind;
     use crate::imports::layout::Layout;
@@ -1080,7 +974,7 @@ mod tests {
     fn clicking_a_tab_switches_to_it_and_focuses_the_tabs() {
         let mut mode = mode_with_entries(&["https://a.example", "plain a"]);
         mode.is_query_focused = true;
-        let file_tab_rect = mode.get_tab_rect(2);
+        let file_tab_rect = get_tab_rect(mode.content_region, 2);
         let click_pos = (file_tab_rect.x + file_tab_rect.w / 2, file_tab_rect.y);
 
         let tab_change_flags = RedrawFlags::HEADER | RedrawFlags::PARTIAL_LIST_ROWS | RedrawFlags::FOOTER;
