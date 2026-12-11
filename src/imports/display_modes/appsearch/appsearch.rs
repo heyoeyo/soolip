@@ -115,11 +115,6 @@ impl AppSearchMode {
         }
     }
 
-    /// Get total count of entries in the current (filtered) listing
-    pub fn get_num_queried(&self) -> usize {
-        self.apps_list.get_num_queried()
-    }
-
     /// Prints (and shows a notification of) where the selected app's icon is
     pub fn debug_icon_path(&self, icon_loader: &mut IconLoader) {
         if let Some((app, _)) = self.apps_list.get_selection() {

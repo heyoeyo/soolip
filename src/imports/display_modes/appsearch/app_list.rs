@@ -174,11 +174,6 @@ impl AppList {
         self.app_data.get_len()
     }
 
-    /// Number of ordered entries after filtering by query
-    pub fn get_num_queried(&self) -> usize {
-        return self.order.len();
-    }
-
     /// Recomputes which apps match `query` (case-insensitive, see `query_match`) and
     /// their order, best first: apps matched by name come before apps matched only by their
     /// generic name, which come before apps matched only by the start of their runtime type

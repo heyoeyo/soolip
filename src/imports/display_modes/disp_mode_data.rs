@@ -112,7 +112,7 @@ impl DisplayModeData {
         if let DisplayModeData::Launcher(modes) = self {
             let may_need_calculator_switch = match modes.active_mode {
                 ActiveMode::Calculator => false,
-                ActiveMode::AppSearch => modes.appsearch.get_num_queried() == 0,
+                ActiveMode::AppSearch => modes.appsearch.get_total_rows() == 0,
                 ActiveMode::Spellcheck => {
                     let few_matches = modes.spellcheck.get_num_matches() <= 1;
                     few_matches && query_str.chars().any(|c| c.is_ascii_digit())
